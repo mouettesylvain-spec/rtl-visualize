@@ -1,0 +1,9 @@
+---
+source: crates/rtlv-layout/tests/layout.rs
+expression: render(&p)
+---
+bounds 0.0 0.0 150.0 36.0 fallback=false
+node 0 @(6.0,6.0) 60x30
+node 1 @(90.0,6.0) 60x30
+edge 0: (66.0,21.0) (72.0,21.0) (72.0,0.0) (0.0,0.0) (0.0,21.0) (6.0,21.0)
+edge 1: (66.0,21.0) (90.0,21.0)

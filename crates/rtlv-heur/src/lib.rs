@@ -1,0 +1,31 @@
+//! Heuristics: conventions engine and bundled port view (contract 04).
+
+mod conventions;
+mod view;
+
+pub use conventions::{
+    ConventionError, ConventionSet, ConventionWarning, PRESET_APB, Rule, builtin_presets,
+};
+pub use view::{Bundle, BundleOrigin, BundleRole, BundledView, PortItem, ViewOptions, build_view};
+
+mod edges;
+mod globals;
+pub use edges::{
+    InstanceEdge, merge_parallel_edges, merge_parallel_edges_excluding, merge_parallel_edges_with,
+};
+pub use globals::{
+    DEFAULT_K, Forward, GlobalOptions, PassChain, Rail, default_global_patterns, find_global_nets,
+    pass_through_chains, rails, try_find_global_nets,
+};
+
+mod collapse;
+mod presets;
+
+pub use collapse::{
+    CollapseOptions, TypedField, TypedKind, collapse_typed_ports, collapse_typed_ports_with,
+    typed_fields, typed_kind,
+};
+pub use presets::{
+    PRESET_AHB, PRESET_AXI, PRESET_CSR, PRESET_DMI, PRESET_RVFI, PRESET_SOURCES, PRESET_TILELINK,
+    PRESET_WISHBONE, all_presets,
+};

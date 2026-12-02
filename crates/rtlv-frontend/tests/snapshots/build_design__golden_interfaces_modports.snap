@@ -1,0 +1,162 @@
+---
+source: crates/rtlv-frontend/tests/build_design.rs
+expression: golden_text(& b)
+---
+##### im_top
+module im_top (schema v3)
+key H0
+iface H1
+source <fx>/interfaces_modports/ifc.sv:35-35
+type 0: Scalar { width: 1, signed: false }
+port 0 clk Input ty=0 net=0
+port 1 go Input ty=0 net=1
+port 2 seen Output ty=0 net=2
+net 0 clk Port ty=0 w=1
+net 1 go Port ty=0 w=1
+net 2 seen Port ty=0 w=1
+inst 0 b0 gen='' [AW=8,DW=16] resolved key=H2 iface=H3
+inst 1 b1 gen='' [AW=4,DW=8] resolved key=H4 iface=H3
+inst 2 u_m0 gen='' [] resolved key=H5 iface=H6
+inst 3 u_s0 gen='' [] resolved key=H7 iface=H8
+inst 4 u_mon gen='' [] resolved key=H9 iface=H10
+inst 5 u_m1 gen='' [] resolved key=H5 iface=H6
+inst 6 u_s1 gen='' [] resolved key=H7 iface=H8
+conn i0.p0 <- n0[0:0]
+conn i1.p0 <- n0[0:0]
+conn i2.p0 <- 
+conn i2.p1 <- n1[0:0]
+conn i3.p0 <- 
+conn i4.p0 <- 
+conn i4.p1 <- n2[0:0]
+conn i5.p0 <- 
+conn i5.p1 <- n1[0:0]
+conn i6.p0 <- 
+cflag i2.bus InterfaceConnection 'interface instance `b0` modport `master`'
+cflag i3.bus InterfaceConnection 'interface instance `b0` modport `slave`'
+cflag i4.bus InterfaceConnection 'interface instance `b0` modport `monitor`'
+cflag i5.bus InterfaceConnection 'interface instance `b1` modport `master`'
+cflag i6.bus InterfaceConnection 'interface instance `b1` modport `slave`'
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 InstanceOutput #4 [0:0]
+REPORT InterfaceConnection inst=Some("u_m0") port=Some("bus") line=38 interface instance `b0` modport `master`
+REPORT InterfaceConnection inst=Some("u_s0") port=Some("bus") line=39 interface instance `b0` modport `slave`
+REPORT InterfaceConnection inst=Some("u_mon") port=Some("bus") line=40 interface instance `b0` modport `monitor`
+REPORT InterfaceConnection inst=Some("u_m1") port=Some("bus") line=41 interface instance `b1` modport `master`
+REPORT InterfaceConnection inst=Some("u_s1") port=Some("bus") line=42 interface instance `b1` modport `slave`
+##### im_bus
+module im_bus (schema v3)
+key H2
+iface H3
+source <fx>/interfaces_modports/ifc.sv:1-1
+param AW Param ty=0 = 8 overridden=true
+param DW Param ty=0 = 16 overridden=true
+type 0: Scalar { width: 32, signed: true }
+type 1: Scalar { width: 1, signed: false }
+type 2: Scalar { width: 8, signed: false }
+type 3: Scalar { width: 16, signed: false }
+port 0 clk Input ty=1 net=0
+net 0 clk Port ty=1 w=1
+net 1 addr Reg ty=2 w=8
+net 2 wdata Reg ty=3 w=16
+net 3 rdata Reg ty=3 w=16
+net 4 we Reg ty=1 w=1
+net 5 req Reg ty=1 w=1
+net 6 ack Reg ty=1 w=1
+drv n0 Port #0 [0:0]
+##### im_bus
+module im_bus (schema v3)
+key H4
+iface H3
+source <fx>/interfaces_modports/ifc.sv:1-1
+param AW Param ty=0 = 4 overridden=true
+param DW Param ty=0 = 8 overridden=true
+type 0: Scalar { width: 32, signed: true }
+type 1: Scalar { width: 1, signed: false }
+type 2: Scalar { width: 4, signed: false }
+type 3: Scalar { width: 8, signed: false }
+port 0 clk Input ty=1 net=0
+net 0 clk Port ty=1 w=1
+net 1 addr Reg ty=2 w=4
+net 2 wdata Reg ty=3 w=8
+net 3 rdata Reg ty=3 w=8
+net 4 we Reg ty=1 w=1
+net 5 req Reg ty=1 w=1
+net 6 ack Reg ty=1 w=1
+drv n0 Port #0 [0:0]
+##### im_master
+module im_master (schema v3)
+key H5
+iface H6
+source <fx>/interfaces_modports/ifc.sv:13-13
+type 0: Interface { def: StrId(4), modport: Some(StrId(5)) }
+type 1: Scalar { width: 1, signed: false }
+type 2: Scalar { width: 8, signed: false }
+type 3: Scalar { width: 16, signed: false }
+port 0 bus InOut ty=0 net=0
+port 1 go Input ty=1 net=1
+net 0 bus Port ty=0 w=1
+net 1 go Port ty=1 w=1
+net 2 bus.req Wire ty=1 w=1
+net 3 bus.we Wire ty=1 w=1
+net 4 bus.addr Wire ty=2 w=8
+net 5 bus.wdata Wire ty=3 w=16
+net 6 bus.rdata Wire ty=3 w=16
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 Process #0 [0:0]
+drv n3 Process #0 [0:0]
+drv n4 Process #0 [7:0]
+drv n5 Process #0 [15:0]
+flow n1[0:0] -> n2[0:0] ProcessSeq #0
+flow n4[7:0] -> n4[7:0] ProcessSeq #0
+flow n6[15:0] -> n5[15:0] ProcessSeq #0
+##### im_slave
+module im_slave (schema v3)
+key H7
+iface H8
+source <fx>/interfaces_modports/ifc.sv:22-22
+type 0: Interface { def: StrId(4), modport: Some(StrId(5)) }
+type 1: Scalar { width: 16, signed: false }
+type 2: UnpackedArray { elem: TypeId(1), len: 4 }
+type 3: Scalar { width: 1, signed: false }
+type 4: Scalar { width: 8, signed: false }
+port 0 bus InOut ty=0 net=0
+net 0 bus Port ty=0 w=1
+net 1 mem Reg ty=2 w=64
+net 2 bus.ack Wire ty=3 w=1
+net 3 bus.req Wire ty=3 w=1
+net 4 bus.rdata Wire ty=1 w=16
+net 5 bus.addr Wire ty=4 w=8
+net 6 bus.we Wire ty=3 w=1
+net 7 bus.wdata Wire ty=1 w=16
+drv n0 Port #0 [0:0]
+drv n1 Process #0 [63:0]
+drv n2 Process #0 [0:0]
+drv n4 Process #0 [15:0]
+flow n1[63:0] -> n4[15:0] ProcessSeq #0
+flow n3[0:0] -> n2[0:0] ProcessSeq #0
+flow n3[0:0] -> n1[63:0] ProcessSeq #0
+flow n5[1:0] -> n4[15:0] ProcessSeq #0
+flow n5[1:0] -> n1[63:0] ProcessSeq #0
+flow n6[0:0] -> n1[63:0] ProcessSeq #0
+flow n7[15:0] -> n1[63:0] ProcessSeq #0
+REPORT DynamicIndex inst=None port=None line=26 non-constant element select: whole object used
+REPORT DynamicIndex inst=None port=None line=27 non-constant element select: whole object used
+##### im_mon
+module im_mon (schema v3)
+key H9
+iface H10
+source <fx>/interfaces_modports/ifc.sv:31-31
+type 0: Interface { def: StrId(4), modport: Some(StrId(5)) }
+type 1: Scalar { width: 1, signed: false }
+port 0 bus InOut ty=0 net=0
+port 1 seen Output ty=1 net=1
+net 0 bus Port ty=0 w=1
+net 1 seen Port ty=1 w=1
+net 2 bus.req Wire ty=1 w=1
+net 3 bus.ack Wire ty=1 w=1
+drv n0 Port #0 [0:0]
+drv n1 Assign #0 [0:0]
+flow n2[0:0] -> n1[0:0] Assign #0
+flow n3[0:0] -> n1[0:0] Assign #0

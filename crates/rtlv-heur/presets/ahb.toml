@@ -1,0 +1,25 @@
+schema_version = 1
+
+# AHB-Lite listed first so it wins ties; full AHB wins only with arbitration signals.
+
+[[bundle]]
+name = "AHB-Lite"
+match = '^(?P<pfx>.*?)(?P<sig>haddr|htrans|hwrite|hsize|hburst|hprot|hwdata|hrdata|hready|hreadyout|hresp|hsel|hmastlock|hnonsec|hexcl|hexokay|hauser|hwuser|hruser)$'
+group_by = "pfx"
+min_members = 3
+required = ["haddr", "htrans"]
+color = "accent-ahb"
+[bundle.roles]
+master = ["haddr", "htrans", "hwrite", "hsize", "hburst", "hprot", "hwdata", "hmastlock", "hnonsec", "hexcl", "hauser", "hwuser", "hsel"]
+slave = ["hrdata", "hready", "hreadyout", "hresp", "hexokay", "hruser"]
+
+[[bundle]]
+name = "AHB"
+match = '^(?P<pfx>.*?)(?P<sig>haddr|htrans|hwrite|hsize|hburst|hprot|hwdata|hrdata|hready|hreadyout|hresp|hsel|hmastlock|hnonsec|hexcl|hexokay|hauser|hwuser|hruser|hbusreq|hgrant|hlock|hmaster|hsplit)$'
+group_by = "pfx"
+min_members = 3
+required = ["haddr", "htrans"]
+color = "accent-ahb"
+[bundle.roles]
+master = ["haddr", "htrans", "hwrite", "hsize", "hburst", "hprot", "hwdata", "hmastlock", "hnonsec", "hexcl", "hauser", "hwuser", "hsel", "hbusreq", "hlock"]
+slave = ["hrdata", "hready", "hreadyout", "hresp", "hexokay", "hruser", "hgrant", "hsplit"]

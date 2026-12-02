@@ -1,0 +1,17 @@
+---
+source: crates/rtlv-db/tests/t1d_v3.rs
+expression: m.debug_dump()
+---
+module top (schema v3)
+key f4c664ac99a3d1b2ca4b7d2da38d0dca4ffbbbadd8b56ebecd73e81356b2dd82
+iface 4d4987887c738f7b5ba312dd47e938b215432f2e3a74e9447f4f8fd5852c74e7
+source :0-0 slang ''
+type 0: Scalar { width: 4, signed: false }
+port 0 x Input ty=0 net=0
+net 0 x Port ty=0 w=4
+net 1 y Wire ty=0 w=4
+inst 0 g gen='' [] unresolved Ghost
+uconn i0.din Some(Input) <- n0[3:0]
+uconn i0.dout None <- n1[3:2] n0[1:0]
+cflag i0.din ComplexExpr 'a + b'
+cflag i0.bus DynamicIndex 'v[i]'

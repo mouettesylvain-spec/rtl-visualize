@@ -1,0 +1,1083 @@
+//! Per-module structure + layout (cached by module key, conventions fingerprint and expand
+//! state). Contains no instance-path dependent data, so every instance of a module shares it.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
+
+use rtlv_db::{ChildRef, Design, InstId, ModuleDb, ModuleKey, NetId, ParamKind, PortDir, PortId};
+use rtlv_heur::{
+    BundleRole, ConventionSet, InstanceEdge, PortItem, ViewOptions, build_view,
+    collapse_typed_ports, find_global_nets, merge_parallel_edges_excluding, rails,
+};
+use rtlv_layout::{EdgeSpec, LayoutInput, NodeKind, NodeSpec, Placed, PortSpec, layout};
+use rtlv_render::text::{Face, measure};
+
+use crate::logic::{Cue, Logic, alias_classes};
+use crate::metrics::*;
+use crate::model::{ExpandKey, SceneError, SceneOptions};
+
+/// Shared immutable context of one build.
+pub(crate) struct Ctx {
+    pub design: Arc<Design>,
+    pub conv: Arc<ConventionSet>,
+    pub opts: SceneOptions,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ItemBody {
+    Single(PortId),
+    Bundle {
+        key: String,
+        name: String,
+        kind: String,
+        role: BundleRole,
+        members: Vec<PortId>,
+        incomplete: bool,
+    },
+    Ghost(String),
+}
+
+/// One pin-bearing item of a node: a port, a bundle of ports or a ghost port.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ItemDef {
+    pub body: ItemBody,
+    /// Full label used in info records (`din[7:0]`, `u0 APB`).
+    pub label: String,
+    /// Name as drawn on the canvas (may be empty for a bundle named like its protocol).
+    pub name: String,
+    /// Bit range drawn after the name (`[31:0]`), empty for scalars and bundles.
+    pub suffix: String,
+    /// Count chip of a bundle (`APB \u{b7} 11`).
+    pub chip: Option<String>,
+    /// Protocol / struct kind of a collapsed bundle or of an expanded member.
+    pub group: Option<String>,
+    pub width: u32,
+    /// 0 = source-like (output / master), 1 = mixed, 2 = sink-like (input / slave).
+    pub rank: u8,
+    /// Set when every connection goes to global nets: shown as rail dots, not as a row.
+    pub rail: Option<usize>,
+    /// One member of a collapsed bundle shown on its own because it is wired on its own.
+    pub tap: bool,
+    /// Not wired to another box, but connected through logic or tied off.
+    pub cue: Option<Cue>,
+}
+
+impl ItemDef {
+    pub fn is_bundle(&self) -> bool {
+        matches!(self.body, ItemBody::Bundle { .. })
+    }
+}
+
+/// A port row of a box: indices of the items labelled on the left / right.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub left: Option<u32>,
+    pub right: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct NodeDef {
+    /// Instance this node shows (`None` for the two boundary nodes).
+    pub inst: Option<InstId>,
+    pub name: String,
+    pub def_name: String,
+    pub child: Option<ModuleKey>,
+    pub ghost: bool,
+    /// The child has instances of its own (it is worth diving into).
+    pub expandable: bool,
+    pub items: Vec<ItemDef>,
+    pub chips: Vec<String>,
+    /// Rails (global nets) this box is connected to.
+    pub rails: Vec<usize>,
+    /// Items with a pin on the input / output side (ascending).
+    pub in_pins: Vec<u32>,
+    pub out_pins: Vec<u32>,
+    pub rows: Vec<Row>,
+    /// Per item: has a pin on both sides (and is labelled on both).
+    pub dual: Vec<bool>,
+    /// Room taken by logic stubs left / right of the box.
+    pub stub_l: f32,
+    pub stub_r: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl NodeDef {
+    /// Second header line.
+    pub fn def_line(&self) -> String {
+        if self.ghost {
+            format!("{} \u{b7} unresolved", self.def_name)
+        } else {
+            self.def_name.clone()
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Signal {
+    pub net: NetId,
+    pub src_port: Option<PortId>,
+    pub dst_port: Option<PortId>,
+}
+
+/// Pin-level merged edge: all signals between one (src item, dst item) pair.
+#[derive(Debug, Clone)]
+pub(crate) struct Group {
+    pub src: (u32, u32),
+    pub dst: (u32, u32),
+    pub signals: Vec<Signal>,
+    /// One thick wire standing for several signals or a bundle-to-bundle connection.
+    pub bundled: bool,
+    /// Wire label of a bundled group (`APB \u{b7} 7`).
+    pub label: Option<String>,
+    /// Protocol / struct kind, if either end belongs to one.
+    pub kind: Option<String>,
+    /// The label sits at the target end (several wires leave the source port).
+    pub label_at_dst: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RailDef {
+    pub net: NetId,
+    pub name: String,
+    pub insts: Vec<InstId>,
+    /// Pill caption (`clk \u{b7} 6`).
+    pub caption: String,
+    /// Offset and width of the legend pill from the legend's left edge.
+    pub pill: (f32, f32),
+}
+
+/// Cached, instance-path independent result for one module key.
+pub struct ModuleLayout {
+    pub key: ModuleKey,
+    pub(crate) nodes: Vec<NodeDef>,
+    pub(crate) groups: Vec<Group>,
+    pub(crate) rails: Vec<RailDef>,
+    /// Instance-level merged edges (`rtlv_heur::merge_parallel_edges`).
+    pub merged: Vec<InstanceEdge>,
+    pub placed: Arc<Placed>,
+    /// Frame (focus module box) rect `[x, y, w, h]`.
+    pub frame: [f32; 4],
+    /// Offset added to every `placed` coordinate.
+    pub origin: (f32, f32),
+    pub(crate) legend_w: f32,
+    /// Second title line of the frame.
+    pub(crate) subtitle: String,
+}
+
+impl ModuleLayout {
+    /// Number of pin-level merged edges.
+    pub fn group_count(&self) -> usize {
+        self.groups.len()
+    }
+    /// Number of layout nodes (2 boundary nodes + one per instance).
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
+pub(crate) fn single_item(db: &ModuleDb, p: PortId, group: Option<&str>) -> ItemDef {
+    let port = &db.ports[p.idx()];
+    let width = db.nets[port.net.idx()].width;
+    let name = db.string(port.name).to_string();
+    let suffix = if width > 1 {
+        format!("[{}:0]", width - 1)
+    } else {
+        String::new()
+    };
+    ItemDef {
+        body: ItemBody::Single(p),
+        label: format!("{name}{suffix}"),
+        name,
+        suffix,
+        chip: None,
+        group: group.map(str::to_string),
+        width,
+        rank: match port.dir {
+            PortDir::Output => 0,
+            PortDir::Input => 2,
+            _ => 1,
+        },
+        rail: None,
+        tap: false,
+        cue: None,
+    }
+}
+
+/// Port items of a module after bundling, typed-port collapse and the expand state.
+pub(crate) fn items_for(ctx: &Ctx, db: &ModuleDb, key: &ModuleKey) -> Vec<ItemDef> {
+    let view = build_view(
+        db,
+        &ctx.conv,
+        &ViewOptions {
+            apply_conventions: ctx.opts.apply_conventions,
+            expand_all: false,
+        },
+    );
+    let view = if ctx.opts.collapse_typed {
+        collapse_typed_ports(db, &view)
+    } else {
+        view
+    };
+    let mut out = Vec::with_capacity(view.items.len());
+    for it in &view.items {
+        match it {
+            PortItem::Single(p) => out.push(single_item(db, *p, None)),
+            PortItem::Bundle(b) => {
+                let bkey = format!("{}:{}", b.kind, b.name);
+                let ek = ExpandKey {
+                    module: *key,
+                    bundle: bkey.clone(),
+                };
+                if ctx.opts.expanded.contains(&ek) {
+                    out.extend(b.members.iter().map(|m| single_item(db, *m, Some(&b.kind))));
+                } else {
+                    let width = b
+                        .members
+                        .iter()
+                        .map(|m| db.nets[db.ports[m.idx()].net.idx()].width)
+                        .sum();
+                    let mut label = if b.name == b.kind {
+                        b.name.clone()
+                    } else {
+                        format!("{} {}", b.name, b.kind)
+                    };
+                    // a single typed port needs no count
+                    let mut chip = if b.members.len() == 1 {
+                        b.kind.clone()
+                    } else {
+                        format!("{} \u{b7} {}", b.kind, b.members.len())
+                    };
+                    if b.incomplete {
+                        label.push_str(" !");
+                        chip.push_str(" !");
+                    }
+                    out.push(ItemDef {
+                        label,
+                        name: if b.name == b.kind {
+                            String::new()
+                        } else {
+                            b.name.clone()
+                        },
+                        suffix: String::new(),
+                        chip: Some(chip),
+                        group: Some(b.kind.clone()),
+                        rail: None,
+                        tap: false,
+                        cue: None,
+                        width,
+                        rank: match b.role {
+                            BundleRole::Master => 0,
+                            BundleRole::Mixed => 1,
+                            BundleRole::Slave => 2,
+                        },
+                        body: ItemBody::Bundle {
+                            key: bkey,
+                            name: b.name.clone(),
+                            kind: b.kind.clone(),
+                            role: b.role,
+                            members: b.members.clone(),
+                            incomplete: b.incomplete,
+                        },
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Child definition summary shared by every instance of the same child.
+struct ChildInfo {
+    db: Arc<ModuleDb>,
+    items: Vec<ItemDef>,
+    /// PortId -> item index.
+    port_item: Vec<u32>,
+    chips: Vec<String>,
+}
+
+fn child_info(
+    ctx: &Ctx,
+    cache: &mut HashMap<ModuleKey, Arc<ChildInfo>>,
+    key: &ModuleKey,
+) -> Result<Arc<ChildInfo>, SceneError> {
+    if let Some(c) = cache.get(key) {
+        return Ok(c.clone());
+    }
+    let db = ctx.design.module(key)?;
+    let items = items_for(ctx, &db, key);
+    let port_item = port_item_map(db.ports.len(), &items);
+    let mut chips: Vec<String> = db
+        .params
+        .iter()
+        .filter(|p| p.is_overridden && p.kind == ParamKind::Param)
+        .map(|p| format!("{}={}", db.string(p.name), db.string(p.value_str)))
+        .collect();
+    if chips.len() > ctx.opts.max_chips {
+        let extra = chips.len() - ctx.opts.max_chips;
+        chips.truncate(ctx.opts.max_chips);
+        chips.push(format!("+{extra}"));
+    }
+    let ci = Arc::new(ChildInfo {
+        db,
+        items,
+        port_item,
+        chips,
+    });
+    cache.insert(*key, ci.clone());
+    Ok(ci)
+}
+
+fn port_item_map(n: usize, items: &[ItemDef]) -> Vec<u32> {
+    let mut v = vec![u32::MAX; n];
+    for (i, it) in items.iter().enumerate() {
+        match &it.body {
+            ItemBody::Single(p) => v[p.idx()] = i as u32,
+            ItemBody::Bundle { members, .. } => {
+                for m in members {
+                    v[m.idx()] = i as u32;
+                }
+            }
+            ItemBody::Ghost(_) => {}
+        }
+    }
+    v
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Drv,
+    Load,
+    Unk,
+}
+
+#[derive(Clone, Copy)]
+struct Pin {
+    node: u32,
+    item: u32,
+    port: Option<PortId>,
+    role: Role,
+    lo: u32,
+    hi: u32,
+}
+
+fn role_of(dir: PortDir) -> Role {
+    match dir {
+        PortDir::Output => Role::Drv,
+        PortDir::Input => Role::Load,
+        _ => Role::Unk,
+    }
+}
+
+fn overlap(a: &Pin, b: &Pin) -> bool {
+    a.lo <= b.hi && b.lo <= a.hi
+}
+
+pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout, SceneError> {
+    let design = &ctx.design;
+    let db = design.module(key)?;
+    let mut cache: HashMap<ModuleKey, Arc<ChildInfo>> = HashMap::new();
+
+    // ---- nodes --------------------------------------------------------------------------
+    let mut nodes: Vec<NodeDef> = Vec::with_capacity(db.instances.len() + 2);
+    let blank = |name: &str| NodeDef {
+        inst: None,
+        name: name.into(),
+        def_name: String::new(),
+        child: None,
+        ghost: false,
+        expandable: false,
+        items: vec![],
+        chips: vec![],
+        rails: vec![],
+        in_pins: vec![],
+        out_pins: vec![],
+        rows: vec![],
+        dual: vec![],
+        stub_l: 0.0,
+        stub_r: 0.0,
+        w: 0.0,
+        h: 0.0,
+    };
+    nodes.push(blank("<in>"));
+    nodes.push(blank("<out>"));
+    // boundary items, split by side
+    let focus_items = items_for(ctx, &db, key);
+    let mut bport: Vec<(u32, u32)> = vec![(0, u32::MAX); db.ports.len()];
+    for it in focus_items {
+        let node = if it.rank == 0 { 1 } else { 0 };
+        let ii = nodes[node].items.len() as u32;
+        match &it.body {
+            ItemBody::Single(p) => bport[p.idx()] = (node as u32, ii),
+            ItemBody::Bundle { members, .. } => {
+                for m in members {
+                    bport[m.idx()] = (node as u32, ii);
+                }
+            }
+            ItemBody::Ghost(_) => {}
+        }
+        nodes[node].items.push(it);
+    }
+    // ghost connections per instance
+    let mut ghosts: BTreeMap<InstId, Vec<usize>> = BTreeMap::new();
+    for (i, u) in db.unresolved_conns.iter().enumerate() {
+        ghosts.entry(u.inst).or_default().push(i);
+    }
+    let mut ghost_item: HashMap<(InstId, u32), u32> = HashMap::new(); // (inst, port_name StrId) -> item
+    let mut child_of: Vec<Option<Arc<ChildInfo>>> = Vec::with_capacity(db.instances.len());
+    for (i, inst) in db.instances.iter().enumerate() {
+        let iid = InstId(i as u32);
+        let name = if db.string(inst.gen_path).is_empty() {
+            db.string(inst.name).to_string()
+        } else {
+            db.string(inst.gen_path).to_string()
+        };
+        match inst.child {
+            ChildRef::Resolved { key: ck, .. } => {
+                let ci = child_info(ctx, &mut cache, &ck)?;
+                nodes.push(NodeDef {
+                    inst: Some(iid),
+                    name,
+                    def_name: ci.db.def_name().to_string(),
+                    child: Some(ck),
+                    ghost: false,
+                    expandable: !ci.db.instances.is_empty(),
+                    items: ci.items.clone(),
+                    chips: ci.chips.clone(),
+                    rails: vec![],
+                    rows: vec![],
+                    dual: vec![],
+                    stub_l: 0.0,
+                    stub_r: 0.0,
+                    in_pins: vec![],
+                    out_pins: vec![],
+                    w: 0.0,
+                    h: 0.0,
+                });
+                child_of.push(Some(ci));
+            }
+            ChildRef::Unresolved { def_name } => {
+                let mut items: Vec<ItemDef> = Vec::new();
+                for &ui in ghosts.get(&iid).map(Vec::as_slice).unwrap_or(&[]) {
+                    let u = &db.unresolved_conns[ui];
+                    if ghost_item.contains_key(&(iid, u.port_name.0)) {
+                        continue;
+                    }
+                    ghost_item.insert((iid, u.port_name.0), items.len() as u32);
+                    let pn = db.string(u.port_name).to_string();
+                    let width: u32 = db
+                        .unresolved_slices(u)
+                        .iter()
+                        .map(|s| s.msb.abs_diff(s.lsb) + 1)
+                        .sum();
+                    items.push(ItemDef {
+                        label: pn.clone(),
+                        name: pn.clone(),
+                        suffix: String::new(),
+                        chip: None,
+                        group: None,
+                        rail: None,
+                        tap: false,
+                        cue: None,
+                        body: ItemBody::Ghost(pn),
+                        width,
+                        rank: match u.dir_hint {
+                            Some(PortDir::Output) => 0,
+                            Some(PortDir::Input) => 2,
+                            _ => 1,
+                        },
+                    });
+                }
+                nodes.push(NodeDef {
+                    inst: Some(iid),
+                    name,
+                    def_name: db.string(def_name).to_string(),
+                    child: None,
+                    ghost: true,
+                    expandable: false,
+                    rails: vec![],
+                    rows: vec![],
+                    dual: vec![],
+                    stub_l: 0.0,
+                    stub_r: 0.0,
+                    items,
+                    chips: vec![],
+                    in_pins: vec![],
+                    out_pins: vec![],
+                    w: 0.0,
+                    h: 0.0,
+                });
+                child_of.push(None);
+            }
+        }
+    }
+
+    // ---- nets, globals, rails -----------------------------------------------------------
+    let globals = find_global_nets(&db, &ctx.opts.global);
+    let global_set: BTreeSet<NetId> = globals.iter().copied().collect();
+    let rep = alias_classes(&db, ctx.opts.follow_assigns);
+    let mut global_class = vec![false; db.nets.len()];
+    for g in &globals {
+        global_class[rep[g.idx()].0 as usize] = true;
+    }
+    let rail_defs: Vec<RailDef> = rails(&db, &globals)
+        .into_iter()
+        .filter(|r| !r.insts.is_empty())
+        .map(|r| {
+            let name = db.string(db.nets[r.net.idx()].name).to_string();
+            RailDef {
+                net: r.net,
+                caption: format!("{name} \u{b7} {}", r.insts.len()),
+                name,
+                insts: r.insts,
+                pill: (0.0, 0.0),
+            }
+        })
+        .collect();
+    let merged = merge_parallel_edges_excluding(&db, &global_set);
+
+    // ---- pins ---------------------------------------------------------------------------
+    let mut pins: Vec<(u32, Pin)> = Vec::with_capacity(db.conn_slices.len() + db.ports.len());
+    for (pi, p) in db.ports.iter().enumerate() {
+        let (node, item) = bport[pi];
+        if item == u32::MAX {
+            continue;
+        }
+        let w = db.nets[p.net.idx()].width.max(1);
+        let (class, offset) = rep[p.net.idx()];
+        pins.push((
+            class,
+            Pin {
+                node,
+                item,
+                port: Some(PortId(pi as u32)),
+                // seen from inside the module, an input port drives and an output port loads
+                role: match role_of(p.dir) {
+                    Role::Drv => Role::Load,
+                    Role::Load => Role::Drv,
+                    Role::Unk => Role::Unk,
+                },
+                lo: offset,
+                hi: offset + w - 1,
+            },
+        ));
+    }
+    for c in &db.connections {
+        let Some(ci) = child_of[c.inst.idx()].as_ref() else {
+            continue;
+        };
+        let cport = &ci.db.ports[c.child_port.idx()];
+        let item = ci.port_item[c.child_port.idx()];
+        for s in db.slices(c) {
+            let (class, offset) = rep[s.net.idx()];
+            pins.push((
+                class,
+                Pin {
+                    node: 2 + c.inst.0,
+                    item,
+                    port: Some(c.child_port),
+                    role: role_of(cport.dir),
+                    lo: offset + s.lsb.min(s.msb),
+                    hi: offset + s.lsb.max(s.msb),
+                },
+            ));
+        }
+    }
+    for u in &db.unresolved_conns {
+        let item = ghost_item[&(u.inst, u.port_name.0)];
+        let role = u.dir_hint.map_or(Role::Unk, role_of);
+        for s in db.unresolved_slices(u) {
+            let (class, offset) = rep[s.net.idx()];
+            pins.push((
+                class,
+                Pin {
+                    node: 2 + u.inst.0,
+                    item,
+                    port: None,
+                    role,
+                    lo: offset + s.lsb.min(s.msb),
+                    hi: offset + s.lsb.max(s.msb),
+                },
+            ));
+        }
+    }
+    pins.sort_by_key(|(n, p)| (*n, p.node, p.item, p.port.map(|x| x.0)));
+
+    // ---- groups -------------------------------------------------------------------------
+    // effective rank used to orient bundled edges (boundary items are seen from the inside)
+    let eff_rank = |node: u32, item: u32| -> u8 {
+        let r = nodes[node as usize].items[item as usize].rank;
+        if node < 2 { 2 - r } else { r }
+    };
+    let is_bundle = |node: u32, item: u32| nodes[node as usize].items[item as usize].is_bundle();
+    type Key = ((u32, u32), (u32, u32));
+    let mut acc: BTreeMap<Key, Vec<Signal>> = BTreeMap::new();
+    let mut i = 0;
+    while i < pins.len() {
+        let net = pins[i].0;
+        let mut j = i;
+        while j < pins.len() && pins[j].0 == net {
+            j += 1;
+        }
+        let grp: Vec<Pin> = pins[i..j].iter().map(|(_, p)| *p).collect();
+        i = j;
+        if global_class[net as usize] || grp.len() < 2 {
+            continue;
+        }
+        let (mut drv, mut loads, mut unk) = (vec![], vec![], vec![]);
+        for p in grp {
+            match p.role {
+                Role::Drv => drv.push(p),
+                Role::Load => loads.push(p),
+                Role::Unk => unk.push(p),
+            }
+        }
+        if drv.is_empty() && !unk.is_empty() {
+            drv.push(unk.remove(0));
+        }
+        loads.extend(unk);
+        if drv.is_empty() || loads.is_empty() {
+            continue;
+        }
+        let quad = drv.len() * loads.len() <= 4096;
+        for l in &loads {
+            let mut conn = |d: &Pin| {
+                if d.node == l.node && d.item == l.item {
+                    return;
+                }
+                let (mut s, mut t) = ((d.node, d.item), (l.node, l.item));
+                let mut sig = Signal {
+                    net: NetId(net),
+                    src_port: d.port,
+                    dst_port: l.port,
+                };
+                // protocol connections are drawn master -> slave whatever each signal does
+                if is_bundle(d.node, d.item) && is_bundle(l.node, l.item) {
+                    let (rs, rt) = (eff_rank(s.0, s.1), eff_rank(t.0, t.1));
+                    if (rt, t) < (rs, s) {
+                        std::mem::swap(&mut s, &mut t);
+                        std::mem::swap(&mut sig.src_port, &mut sig.dst_port);
+                    }
+                }
+                acc.entry((s, t)).or_default().push(sig);
+            };
+            if quad {
+                for d in drv.iter().filter(|d| overlap(d, l)) {
+                    conn(d);
+                }
+            } else {
+                conn(&drv[0]);
+            }
+        }
+    }
+    let mut groups: Vec<Group> = Vec::with_capacity(acc.len());
+    for ((src, dst), mut sigs) in acc {
+        sigs.sort_by_key(|s| (s.net.0, s.src_port.map(|p| p.0), s.dst_port.map(|p| p.0)));
+        sigs.dedup();
+        let item = |e: (u32, u32)| &nodes[e.0 as usize].items[e.1 as usize];
+        let (a, b) = (item(src), item(dst));
+        let bundled = sigs.len() > 1 || (a.is_bundle() && b.is_bundle());
+        let bundle_end = [a, b].into_iter().find(|i| i.is_bundle());
+        // only protocol wires look like protocol wires: a thick one, or an expanded member
+        let kind = if bundled {
+            bundle_end
+                .or_else(|| [a, b].into_iter().find(|i| i.group.is_some()))
+                .and_then(|i| i.group.clone())
+        } else {
+            [a, b]
+                .into_iter()
+                .find(|i| !i.is_bundle() && i.group.is_some())
+                .and_then(|i| i.group.clone())
+        };
+        let label = bundled.then(|| match bundle_end.map(|i| &i.body) {
+            Some(ItemBody::Bundle { kind, name, .. }) => {
+                // typed ports are named by the signal, protocols by the protocol
+                let what = if kind.chars().next().is_some_and(char::is_lowercase) {
+                    name
+                } else {
+                    kind
+                };
+                format!("{what} \u{b7} {}", sigs.len())
+            }
+            _ => format!("\u{d7}{}", sigs.len()),
+        });
+        groups.push(Group {
+            src,
+            dst,
+            signals: sigs,
+            bundled,
+            label,
+            kind,
+            label_at_dst: false,
+        });
+    }
+    // side an item is labelled on
+    let default_out = |ni: usize, it: &ItemDef| match ni {
+        0 => true,
+        1 => false,
+        _ => it.rank == 0,
+    };
+
+    // ---- single members of collapsed bundles wired on their own get their own labelled pin ----
+    let mut taps: HashMap<(u32, PortId), u32> = HashMap::new();
+    for g in &mut groups {
+        if g.bundled {
+            continue;
+        }
+        for at_src in [true, false] {
+            let (end, other) = if at_src {
+                (g.src, g.dst)
+            } else {
+                (g.dst, g.src)
+            };
+            let item = &nodes[end.0 as usize].items[end.1 as usize];
+            let ItemBody::Bundle { members, .. } = &item.body else {
+                continue;
+            };
+            if members.len() < 2 {
+                continue;
+            }
+            let ni = end.0 as usize;
+            // would the wire leave from the side the bundle has no label on?
+            let against = at_src != default_out(ni, item);
+            let peer = &nodes[other.0 as usize].items[other.1 as usize];
+            if !(against || (!peer.is_bundle() && peer.group.is_none())) {
+                continue;
+            }
+            let signal = &g.signals[0];
+            let Some(port) = (if at_src {
+                signal.src_port
+            } else {
+                signal.dst_port
+            }) else {
+                continue;
+            };
+            // boundary pins live in the node of their side
+            let node = if ni < 2 {
+                if at_src { 0 } else { 1 }
+            } else {
+                ni
+            };
+            let index = match taps.get(&(node as u32, port)) {
+                Some(&i) => i,
+                None => {
+                    let owner = match nodes[ni].inst {
+                        Some(inst) => &child_of[inst.idx()].as_ref().expect("resolved").db,
+                        None => &db,
+                    };
+                    let mut tap = single_item(owner, port, None);
+                    tap.tap = true;
+                    tap.rank = if at_src { 0 } else { 2 };
+                    let i = nodes[node].items.len() as u32;
+                    nodes[node].items.push(tap);
+                    taps.insert((node as u32, port), i);
+                    i
+                }
+            };
+            if at_src {
+                g.src = (node as u32, index);
+            } else {
+                g.dst = (node as u32, index);
+            }
+        }
+        let expanded = [g.src, g.dst]
+            .into_iter()
+            .map(|e| &nodes[e.0 as usize].items[e.1 as usize])
+            .find(|i| !i.is_bundle() && i.group.is_some());
+        g.kind = expanded.and_then(|i| i.group.clone());
+    }
+
+    let mut fan: HashMap<(u32, u32), usize> = HashMap::new();
+    for g in groups.iter().filter(|g| g.bundled) {
+        *fan.entry(g.src).or_default() += 1;
+    }
+    for g in &mut groups {
+        g.label_at_dst = g.bundled && fan[&g.src] > 1;
+    }
+
+    // ---- items wired only to global nets become rail dots ----------------------------------
+    let rail_of: HashMap<u32, usize> = rail_defs
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (rep[r.net.idx()].0, i))
+        .collect();
+    // (node, item) -> (rail, has an ordinary connection)
+    let mut seen: HashMap<(u32, u32), (Option<usize>, bool)> = HashMap::new();
+    let mut node_rails: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); nodes.len()];
+    for (net, p) in &pins {
+        let e = seen.entry((p.node, p.item)).or_insert((None, false));
+        match rail_of.get(net) {
+            Some(&r) => {
+                e.0.get_or_insert(r);
+                node_rails[p.node as usize].insert(r);
+            }
+            None => e.1 = true,
+        }
+    }
+    for ((n, i), (rail, other)) in seen {
+        if !other {
+            nodes[n as usize].items[i as usize].rail = rail;
+        }
+    }
+    for (n, r) in nodes.iter_mut().zip(node_rails) {
+        if n.inst.is_some() {
+            n.rails = r.into_iter().collect();
+        }
+    }
+
+    // ---- unwired pins that logic connects ---------------------------------------------------
+    let wired: BTreeSet<(u32, u32)> = groups.iter().flat_map(|g| [g.src, g.dst]).collect();
+    let logic = Logic::new(&db);
+    let mut conn_of: HashMap<(InstId, PortId), usize> = HashMap::new();
+    for (i, c) in db.connections.iter().enumerate() {
+        conn_of.insert((c.inst, c.child_port), i);
+    }
+    for (ni, n) in nodes.iter_mut().enumerate() {
+        let inst = n.inst;
+        for (ii, it) in n.items.iter_mut().enumerate() {
+            if it.rail.is_some() || it.tap || wired.contains(&(ni as u32, ii as u32)) {
+                continue;
+            }
+            let members: Vec<PortId> = match &it.body {
+                ItemBody::Single(p) => vec![*p],
+                ItemBody::Bundle { members, .. } => members.clone(),
+                ItemBody::Ghost(_) => continue,
+            };
+            let cues: Vec<Cue> = members
+                .iter()
+                .filter_map(|&p| match inst {
+                    None => {
+                        let port = &db.ports[p.idx()];
+                        match port.dir {
+                            PortDir::Input => logic.boundary(true, port.net),
+                            PortDir::Output => logic.boundary(false, port.net),
+                            _ => logic
+                                .boundary(true, port.net)
+                                .or_else(|| logic.boundary(false, port.net)),
+                        }
+                    }
+                    Some(i) => {
+                        let child = &child_of[i.idx()].as_ref()?.db;
+                        let port = &child.ports[p.idx()];
+                        let c = &db.connections[*conn_of.get(&(i, p))?];
+                        let flagged = db
+                            .flags_of(i)
+                            .any(|f| db.string(f.child_port) == child.string(port.name));
+                        logic.child_pin(port.dir != PortDir::Output, db.slices(c), flagged)
+                    }
+                })
+                .collect();
+            it.cue = match cues.as_slice() {
+                [] => None,
+                [one] => Some(one.clone()),
+                [first, rest @ ..] if rest.iter().all(|c| c.net == first.net) => {
+                    Some(first.clone())
+                }
+                [first, ..] => Some(Cue {
+                    text: format!("logic \u{d7}{}", cues.len()),
+                    net: first.net,
+                    constant: false,
+                }),
+            };
+        }
+    }
+
+    // ---- pin sides, rows and node sizes ----------------------------------------------------
+    let mut in_set: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); nodes.len()];
+    let mut out_set: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); nodes.len()];
+    for (ni, n) in nodes.iter().enumerate() {
+        for (ii, it) in n.items.iter().enumerate() {
+            if it.rail.is_some() {
+                continue;
+            }
+            if default_out(ni, it) {
+                out_set[ni].insert(ii as u32);
+            } else {
+                in_set[ni].insert(ii as u32);
+            }
+        }
+    }
+    for g in &groups {
+        out_set[g.src.0 as usize].insert(g.src.1);
+        in_set[g.dst.0 as usize].insert(g.dst.1);
+    }
+    for (ni, n) in nodes.iter_mut().enumerate() {
+        n.in_pins = in_set[ni].iter().copied().collect();
+        n.out_pins = out_set[ni].iter().copied().collect();
+        // an item with pins on both sides gets a row of its own
+        let both = |i: u32| in_set[ni].contains(&i) && out_set[ni].contains(&i);
+        let (mut left, mut right) = (vec![], vec![]);
+        for (ii, it) in n.items.iter().enumerate() {
+            if it.rail.is_none() {
+                if default_out(ni, it) {
+                    right.push(ii as u32);
+                } else {
+                    left.push(ii as u32);
+                }
+            }
+        }
+        let (mut l, mut r) = (0, 0);
+        while l < left.len() || r < right.len() {
+            let a = left.get(l).copied();
+            let b = right.get(r).copied();
+            let row = match (a, b) {
+                (Some(a), _) if both(a) => Row {
+                    left: Some(a),
+                    right: None,
+                },
+                (_, Some(b)) if both(b) => Row {
+                    left: None,
+                    right: Some(b),
+                },
+                _ => Row { left: a, right: b },
+            };
+            l += row.left.is_some() as usize;
+            r += row.right.is_some() as usize;
+            n.rows.push(row);
+        }
+        for it in &n.items {
+            let Some(cue) = &it.cue else { continue };
+            let reach = stub_w(&stub_text(cue));
+            if default_out(ni, it) {
+                n.stub_r = n.stub_r.max(reach);
+            } else {
+                n.stub_l = n.stub_l.max(reach);
+            }
+        }
+        let dual: Vec<bool> = (0..n.items.len() as u32).map(both).collect();
+        n.dual = dual;
+        if ni < 2 {
+            let w = n
+                .rows
+                .iter()
+                .flat_map(|r| [r.left, r.right])
+                .flatten()
+                .map(|i| item_w(&n.items[i as usize]))
+                .fold(0.0, f32::max);
+            n.w = (w + 2.0 * INSET + 4.0).ceil().clamp(TAG_MIN_W, TAG_MAX_W);
+            n.h = n.rows.len() as f32 * TAG_ROW;
+        } else {
+            n.w = card_w(n);
+            n.h = card_h(n);
+        }
+    }
+
+    // ---- layout -------------------------------------------------------------------------
+    let mut specs: Vec<NodeSpec> = Vec::new();
+    for (ni, n) in nodes.iter().enumerate() {
+        if ni < 2 && n.in_pins.is_empty() && n.out_pins.is_empty() {
+            continue;
+        }
+        let mut s = NodeSpec::new(ni as u32, n.w, n.h);
+        let spec = |i: u32, out: bool| PortSpec {
+            id: i * 2 + out as u32,
+            order_hint: i as i32,
+        };
+        s.in_ports = n.in_pins.iter().map(|&i| spec(i, false)).collect();
+        s.out_ports = n.out_pins.iter().map(|&i| spec(i, true)).collect();
+        for (r, row) in n.rows.iter().enumerate() {
+            let y = if ni < 2 {
+                TAG_ROW * (r as f32 + 0.5)
+            } else {
+                row_y(n, r)
+            };
+            for i in [row.left, row.right].into_iter().flatten() {
+                if n.in_pins.contains(&i) {
+                    s.port_y.push((i * 2, true, y));
+                }
+                if n.out_pins.contains(&i) {
+                    s.port_y.push((i * 2 + 1, false, y));
+                }
+            }
+        }
+        s.label_gap = n.stub_r;
+        s.label_gap_in = n.stub_l;
+        for g in &groups {
+            let Some(label) = &g.label else { continue };
+            let need = label_pill_w(label) + LABEL_ROOM;
+            if !g.label_at_dst && g.src.0 == ni as u32 {
+                s.label_gap = s.label_gap.max(need);
+            }
+            if g.label_at_dst && g.dst.0 == ni as u32 {
+                s.label_gap_in = s.label_gap_in.max(need);
+            }
+        }
+        s.kind = match ni {
+            0 => NodeKind::BoundaryIn,
+            1 => NodeKind::BoundaryOut,
+            _ => NodeKind::Normal,
+        };
+        specs.push(s);
+    }
+    let edge_specs: Vec<EdgeSpec> = groups
+        .iter()
+        .enumerate()
+        .map(|(gi, g)| EdgeSpec {
+            id: gi as u32,
+            from: (g.src.0, g.src.1 * 2 + 1),
+            to: (g.dst.0, g.dst.1 * 2),
+            weight: g.signals.len() as f32,
+        })
+        .collect();
+    let placed = Arc::new(layout(&LayoutInput {
+        nodes: specs,
+        edges: edge_specs,
+        options: ctx.opts.layout.clone(),
+    }));
+
+    // ---- frame --------------------------------------------------------------------------
+    let mut b = placed.bounds;
+    // logic stubs stick out of their boxes
+    let mut right = b.x + b.w;
+    for p in &placed.nodes {
+        let n = &nodes[p.id as usize];
+        b.x = b.x.min(p.rect.x - n.stub_l);
+        right = right.max(p.rect.x + p.rect.w + n.stub_r);
+    }
+    b.w = right - b.x;
+    let (bw, bh) = if placed.nodes.is_empty() {
+        (0.0, 0.0)
+    } else {
+        (b.w, b.h)
+    };
+    let logic_used = nodes.iter().any(|n| n.stub_l > 0.0 || n.stub_r > 0.0);
+    let mut rail_defs = rail_defs;
+    let mut legend_w = 0.0f32;
+    for r in &mut rail_defs {
+        let w = measure(Face::Semibold, RAIL_SIZE, &r.caption) + RAIL_D + 28.0;
+        r.pill = (legend_w, w);
+        legend_w += w + RAIL_PILL_GAP;
+    }
+    legend_w = (legend_w - RAIL_PILL_GAP).max(0.0);
+    let subtitle = if logic_used {
+        format!(
+            "module {}  \u{b7}  \u{192} = through internal logic",
+            db.def_name()
+        )
+    } else {
+        format!("module {}", db.def_name())
+    };
+    let title_w = measure(Face::Semibold, TITLE_SIZE, db.def_name())
+        .max(measure(Face::Regular, SUBTITLE_SIZE, &subtitle))
+        .max(200.0);
+    let frame_w = (bw + 2.0 * FRAME_PAD)
+        .max(title_w + legend_w + 3.0 * FRAME_PAD)
+        .max(360.0)
+        .ceil();
+    let top = TITLE_H + CONTENT_TOP;
+    let frame_h = (top + bh + FRAME_PAD).max(top + 80.0).ceil();
+    // centre a narrow drawing in a frame widened by its header
+    let ox = ((frame_w - bw) * 0.5).floor() - b.x;
+    Ok(ModuleLayout {
+        key: *key,
+        nodes,
+        groups,
+        rails: rail_defs,
+        merged,
+        placed,
+        frame: [0.0, 0.0, frame_w, frame_h],
+        origin: (ox, top - b.y),
+        legend_w,
+        subtitle,
+    })
+}

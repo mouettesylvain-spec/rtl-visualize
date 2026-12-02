@@ -1,0 +1,1283 @@
+---
+source: crates/rtlv-frontend/tests/build_design.rs
+expression: golden_text(& b)
+---
+##### rv_top
+module rv_top (schema v3)
+key H0
+iface H1
+source <fx>/mini_riscv/rv_top.sv:2-2
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 8, signed: false }
+type 2: Scalar { width: 32, signed: false }
+type 3: Scalar { width: 8192, signed: false }
+port 0 clk Input ty=0 net=0
+port 1 rst_n Input ty=0 net=1
+port 2 gpio_o Output ty=1 net=2
+port 3 halted Output ty=0 net=3
+net 0 clk Port ty=0 w=1
+net 1 rst_n Port ty=0 w=1
+net 2 gpio_o Port ty=1 w=8
+net 3 halted Port ty=0 w=1
+net 4 imem_addr Reg ty=2 w=32
+net 5 imem_rdata Reg ty=2 w=32
+net 6 dmem_valid Reg ty=0 w=1
+net 7 dmem_write Reg ty=0 w=1
+net 8 dmem_ready Reg ty=0 w=1
+net 9 irq_timer Reg ty=0 w=1
+net 10 dmem_addr Reg ty=2 w=32
+net 11 dmem_wdata Reg ty=2 w=32
+net 12 dmem_rdata Reg ty=2 w=32
+net 13 rom Reg ty=3 w=8192
+net 14 is_ram Reg ty=0 w=1
+net 15 is_apb Reg ty=0 w=1
+net 16 ram Reg ty=3 w=8192
+net 17 ram_rdata Reg ty=2 w=32
+net 18 apb_psel Reg ty=0 w=1
+net 19 apb_penable Reg ty=0 w=1
+net 20 apb_pwrite Reg ty=0 w=1
+net 21 apb_pready Reg ty=0 w=1
+net 22 apb_pslverr Reg ty=0 w=1
+net 23 apb_paddr Reg ty=2 w=32
+net 24 apb_pwdata Reg ty=2 w=32
+net 25 apb_prdata Reg ty=2 w=32
+net 26 t0_psel Reg ty=0 w=1
+net 27 t0_penable Reg ty=0 w=1
+net 28 t0_pwrite Reg ty=0 w=1
+net 29 t0_pready Reg ty=0 w=1
+net 30 t0_paddr Reg ty=2 w=32
+net 31 t0_pwdata Reg ty=2 w=32
+net 32 t0_prdata Reg ty=2 w=32
+net 33 t1_psel Reg ty=0 w=1
+net 34 t1_penable Reg ty=0 w=1
+net 35 t1_pwrite Reg ty=0 w=1
+net 36 t1_pready Reg ty=0 w=1
+net 37 t1_paddr Reg ty=2 w=32
+net 38 t1_pwdata Reg ty=2 w=32
+net 39 t1_prdata Reg ty=2 w=32
+net 40 apb_ready Reg ty=0 w=1
+net 41 apb_rdata Reg ty=2 w=32
+inst 0 u_core gen='' [] resolved key=H2 iface=H3
+inst 1 u_bridge gen='' [] resolved key=H4 iface=H5
+inst 2 u_xbar gen='' [] resolved key=H6 iface=H7
+inst 3 u_timer gen='' [] resolved key=H8 iface=H9
+inst 4 u_gpio gen='' [N=8] resolved key=H10 iface=H11
+conn i0.p0 <- n0[0:0]
+conn i0.p1 <- n1[0:0]
+conn i0.p2 <- n4[31:0]
+conn i0.p3 <- n5[31:0]
+conn i0.p4 <- n6[0:0]
+conn i0.p5 <- n7[0:0]
+conn i0.p6 <- n10[31:0]
+conn i0.p7 <- n11[31:0]
+conn i0.p8 <- n8[0:0]
+conn i0.p9 <- n12[31:0]
+conn i0.p10 <- n9[0:0]
+conn i1.p0 <- n0[0:0]
+conn i1.p1 <- n1[0:0]
+conn i1.p2 <- 
+conn i1.p3 <- n7[0:0]
+conn i1.p4 <- n10[31:0]
+conn i1.p5 <- n11[31:0]
+conn i1.p6 <- n40[0:0]
+conn i1.p7 <- n41[31:0]
+conn i1.p8 <- n18[0:0]
+conn i1.p9 <- n19[0:0]
+conn i1.p10 <- n20[0:0]
+conn i1.p11 <- n23[31:0]
+conn i1.p12 <- n24[31:0]
+conn i1.p13 <- n21[0:0]
+conn i1.p14 <- n25[31:0]
+conn i1.p15 <- n22[0:0]
+conn i2.p0 <- n0[0:0]
+conn i2.p1 <- n1[0:0]
+conn i2.p2 <- n18[0:0]
+conn i2.p3 <- n19[0:0]
+conn i2.p4 <- n20[0:0]
+conn i2.p5 <- n23[31:0]
+conn i2.p6 <- n24[31:0]
+conn i2.p7 <- n21[0:0]
+conn i2.p8 <- n25[31:0]
+conn i2.p9 <- n22[0:0]
+conn i2.p10 <- n26[0:0]
+conn i2.p11 <- n27[0:0]
+conn i2.p12 <- n28[0:0]
+conn i2.p13 <- n30[31:0]
+conn i2.p14 <- n31[31:0]
+conn i2.p15 <- n29[0:0]
+conn i2.p16 <- n32[31:0]
+conn i2.p17 <- n33[0:0]
+conn i2.p18 <- n34[0:0]
+conn i2.p19 <- n35[0:0]
+conn i2.p20 <- n37[31:0]
+conn i2.p21 <- n38[31:0]
+conn i2.p22 <- n36[0:0]
+conn i2.p23 <- n39[31:0]
+conn i3.p0 <- n0[0:0]
+conn i3.p1 <- n1[0:0]
+conn i3.p2 <- n26[0:0]
+conn i3.p3 <- n27[0:0]
+conn i3.p4 <- n28[0:0]
+conn i3.p5 <- n30[31:0]
+conn i3.p6 <- n31[31:0]
+conn i3.p7 <- n29[0:0]
+conn i3.p8 <- n32[31:0]
+conn i3.p9 <- n9[0:0]
+conn i4.p0 <- n0[0:0]
+conn i4.p1 <- n1[0:0]
+conn i4.p2 <- n33[0:0]
+conn i4.p3 <- n34[0:0]
+conn i4.p4 <- n35[0:0]
+conn i4.p5 <- n37[31:0]
+conn i4.p6 <- n38[31:0]
+conn i4.p7 <- n36[0:0]
+conn i4.p8 <- n39[31:0]
+conn i4.p9 <- n2[7:0]
+cflag i1.req_valid ComplexExpr 'unsupported expression `BinaryOp` (BinaryAnd)'
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 InstanceOutput #4 [7:0]
+drv n3 Assign #6 [0:0]
+drv n4 InstanceOutput #0 [31:0]
+drv n5 Assign #0 [31:0]
+drv n6 InstanceOutput #0 [0:0]
+drv n7 InstanceOutput #0 [0:0]
+drv n8 Assign #4 [0:0]
+drv n9 InstanceOutput #3 [0:0]
+drv n10 InstanceOutput #0 [31:0]
+drv n11 InstanceOutput #0 [31:0]
+drv n12 Assign #5 [31:0]
+drv n14 Assign #1 [0:0]
+drv n15 Assign #2 [0:0]
+drv n16 Process #3 [8191:0]
+drv n17 Process #3 [31:0]
+drv n18 InstanceOutput #1 [0:0]
+drv n19 InstanceOutput #1 [0:0]
+drv n20 InstanceOutput #1 [0:0]
+drv n21 InstanceOutput #2 [0:0]
+drv n22 InstanceOutput #2 [0:0]
+drv n23 InstanceOutput #1 [31:0]
+drv n24 InstanceOutput #1 [31:0]
+drv n25 InstanceOutput #2 [31:0]
+drv n26 InstanceOutput #2 [0:0]
+drv n27 InstanceOutput #2 [0:0]
+drv n28 InstanceOutput #2 [0:0]
+drv n29 InstanceOutput #3 [0:0]
+drv n30 InstanceOutput #2 [31:0]
+drv n31 InstanceOutput #2 [31:0]
+drv n32 InstanceOutput #3 [31:0]
+drv n33 InstanceOutput #2 [0:0]
+drv n34 InstanceOutput #2 [0:0]
+drv n35 InstanceOutput #2 [0:0]
+drv n36 InstanceOutput #4 [0:0]
+drv n37 InstanceOutput #2 [31:0]
+drv n38 InstanceOutput #2 [31:0]
+drv n39 InstanceOutput #4 [31:0]
+drv n40 InstanceOutput #1 [0:0]
+drv n41 InstanceOutput #1 [31:0]
+flow n4[9:2] -> n5[31:0] Assign #0
+flow n6[0:0] -> n16[8191:0] ProcessSeq #3
+flow n7[0:0] -> n16[8191:0] ProcessSeq #3
+flow n10[31:28] -> n14[0:0] Assign #1
+flow n10[9:2] -> n16[8191:0] ProcessSeq #3
+flow n10[9:2] -> n17[31:0] ProcessSeq #3
+flow n11[31:0] -> n16[8191:0] ProcessSeq #3
+flow n13[8191:0] -> n5[31:0] Assign #0
+flow n14[0:0] -> n15[0:0] Assign #2
+flow n14[0:0] -> n16[8191:0] ProcessSeq #3
+flow n14[0:0] -> n8[0:0] Assign #4
+flow n14[0:0] -> n12[31:0] Assign #5
+flow n16[8191:0] -> n17[31:0] ProcessSeq #3
+flow n17[31:0] -> n12[31:0] Assign #5
+flow n22[0:0] -> n3[0:0] Assign #6
+flow n40[0:0] -> n8[0:0] Assign #4
+flow n41[31:0] -> n12[31:0] Assign #5
+REPORT DynamicIndex inst=None port=None line=16 non-constant element select: whole object used
+REPORT DynamicIndex inst=None port=None line=33 non-constant element select: whole object used
+REPORT DynamicIndex inst=None port=None line=34 non-constant element select: whole object used
+REPORT ComplexExpr inst=Some("u_bridge") port=Some("req_valid") line=49 unsupported expression `BinaryOp` (BinaryAnd)
+##### rv_core
+module rv_core (schema v3)
+key H2
+iface H3
+source <fx>/mini_riscv/rv_core.sv:2-2
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 32, signed: false }
+type 2: PackedStruct { fields: [StructField { name: StrId(15), ty: TypeId(1), msb: 64, lsb: 33 }, StructField { name: StrId(22), ty: TypeId(1), msb: 32, lsb: 1 }, StructField { name: StrId(23), ty: TypeId(0), msb: 0, lsb: 0 }] }
+type 3: Scalar { width: 5, signed: false }
+type 4: Scalar { width: 4, signed: false }
+type 5: Enum { base: TypeId(4), members: [EnumMember { name: StrId(34), value: 0 }, EnumMember { name: StrId(35), value: 1 }, EnumMember { name: StrId(36), value: 2 }, EnumMember { name: StrId(37), value: 3 }, EnumMember { name: StrId(38), value: 4 }, EnumMember { name: StrId(39), value: 5 }, EnumMember { name: StrId(40), value: 6 }, EnumMember { name: StrId(41), value: 7 }, EnumMember { name: StrId(42), value: 8 }, EnumMember { name: StrId(43), value: 9 }, EnumMember { name: StrId(44), value: 10 }, EnumMember { name: StrId(45), value: 11 }] }
+type 6: Scalar { width: 3, signed: false }
+type 7: Scalar { width: 2, signed: false }
+type 8: Enum { base: TypeId(7), members: [EnumMember { name: StrId(56), value: 0 }, EnumMember { name: StrId(57), value: 1 }, EnumMember { name: StrId(58), value: 2 }, EnumMember { name: StrId(59), value: 3 }] }
+type 9: PackedStruct { fields: [StructField { name: StrId(33), ty: TypeId(5), msb: 19, lsb: 16 }, StructField { name: StrId(46), ty: TypeId(0), msb: 15, lsb: 15 }, StructField { name: StrId(47), ty: TypeId(0), msb: 14, lsb: 14 }, StructField { name: StrId(48), ty: TypeId(0), msb: 13, lsb: 13 }, StructField { name: StrId(49), ty: TypeId(0), msb: 12, lsb: 12 }, StructField { name: StrId(50), ty: TypeId(6), msb: 11, lsb: 9 }, StructField { name: StrId(51), ty: TypeId(0), msb: 8, lsb: 8 }, StructField { name: StrId(52), ty: TypeId(0), msb: 7, lsb: 7 }, StructField { name: StrId(53), ty: TypeId(0), msb: 6, lsb: 6 }, StructField { name: StrId(54), ty: TypeId(0), msb: 5, lsb: 5 }, StructField { name: StrId(55), ty: TypeId(8), msb: 4, lsb: 3 }, StructField { name: StrId(60), ty: TypeId(0), msb: 2, lsb: 2 }, StructField { name: StrId(61), ty: TypeId(0), msb: 1, lsb: 1 }, StructField { name: StrId(62), ty: TypeId(0), msb: 0, lsb: 0 }] }
+type 10: PackedStruct { fields: [StructField { name: StrId(15), ty: TypeId(1), msb: 163, lsb: 132 }, StructField { name: StrId(26), ty: TypeId(1), msb: 131, lsb: 100 }, StructField { name: StrId(27), ty: TypeId(1), msb: 99, lsb: 68 }, StructField { name: StrId(28), ty: TypeId(1), msb: 67, lsb: 36 }, StructField { name: StrId(29), ty: TypeId(3), msb: 35, lsb: 31 }, StructField { name: StrId(30), ty: TypeId(3), msb: 30, lsb: 26 }, StructField { name: StrId(31), ty: TypeId(3), msb: 25, lsb: 21 }, StructField { name: StrId(32), ty: TypeId(9), msb: 20, lsb: 1 }, StructField { name: StrId(23), ty: TypeId(0), msb: 0, lsb: 0 }] }
+type 11: PackedStruct { fields: [StructField { name: StrId(65), ty: TypeId(1), msb: 121, lsb: 90 }, StructField { name: StrId(27), ty: TypeId(1), msb: 89, lsb: 58 }, StructField { name: StrId(17), ty: TypeId(1), msb: 57, lsb: 26 }, StructField { name: StrId(31), ty: TypeId(3), msb: 25, lsb: 21 }, StructField { name: StrId(32), ty: TypeId(9), msb: 20, lsb: 1 }, StructField { name: StrId(23), ty: TypeId(0), msb: 0, lsb: 0 }] }
+type 12: PackedStruct { fields: [StructField { name: StrId(68), ty: TypeId(1), msb: 38, lsb: 7 }, StructField { name: StrId(31), ty: TypeId(3), msb: 6, lsb: 2 }, StructField { name: StrId(51), ty: TypeId(0), msb: 1, lsb: 1 }, StructField { name: StrId(23), ty: TypeId(0), msb: 0, lsb: 0 }] }
+type 13: Scalar { width: 12, signed: false }
+type 14: Scalar { width: 7, signed: false }
+type 15: PackedStruct { fields: [StructField { name: StrId(23), ty: TypeId(0), msb: 74, lsb: 74 }, StructField { name: StrId(91), ty: TypeId(6), msb: 73, lsb: 71 }, StructField { name: StrId(92), ty: TypeId(14), msb: 70, lsb: 64 }, StructField { name: StrId(29), ty: TypeId(1), msb: 63, lsb: 32 }, StructField { name: StrId(30), ty: TypeId(1), msb: 31, lsb: 0 }] }
+type 16: PackedStruct { fields: [StructField { name: StrId(94), ty: TypeId(0), msb: 33, lsb: 33 }, StructField { name: StrId(95), ty: TypeId(0), msb: 32, lsb: 32 }, StructField { name: StrId(31), ty: TypeId(1), msb: 31, lsb: 0 }] }
+port 0 clk Input ty=0 net=0
+port 1 rst_n Input ty=0 net=1
+port 2 imem_addr Output ty=1 net=2
+port 3 imem_rdata Input ty=1 net=3
+port 4 dmem_valid Output ty=0 net=4
+port 5 dmem_write Output ty=0 net=5
+port 6 dmem_addr Output ty=1 net=6
+port 7 dmem_wdata Output ty=1 net=7
+port 8 dmem_ready Input ty=0 net=8
+port 9 dmem_rdata Input ty=1 net=9
+port 10 irq_ext Input ty=0 net=10
+net 0 clk Port ty=0 w=1
+net 1 rst_n Port ty=0 w=1
+net 2 imem_addr Port ty=1 w=32
+net 3 imem_rdata Port ty=1 w=32
+net 4 dmem_valid Port ty=0 w=1
+net 5 dmem_write Port ty=0 w=1
+net 6 dmem_addr Port ty=1 w=32
+net 7 dmem_wdata Port ty=1 w=32
+net 8 dmem_ready Port ty=0 w=1
+net 9 dmem_rdata Port ty=1 w=32
+net 10 irq_ext Port ty=0 w=1
+net 11 pc Reg ty=1 w=32
+net 12 pc_next Reg ty=1 w=32
+net 13 pc4 Reg ty=1 w=32
+net 14 stall Reg ty=0 w=1
+net 15 flush Reg ty=0 w=1
+net 16 redirect Reg ty=0 w=1
+net 17 redirect_pc Reg ty=1 w=32
+net 18 if_id_d Reg ty=2 w=65
+net 19 if_id_q Reg ty=2 w=65
+net 20 id_ex_d Reg ty=10 w=164
+net 21 id_ex_q Reg ty=10 w=164
+net 22 ex_mem_d Reg ty=11 w=122
+net 23 ex_mem_q Reg ty=11 w=122
+net 24 mem_wb_d Reg ty=12 w=39
+net 25 mem_wb_q Reg ty=12 w=39
+net 26 dec_rs1 Reg ty=3 w=5
+net 27 dec_rs2 Reg ty=3 w=5
+net 28 dec_rd Reg ty=3 w=5
+net 29 dec_imm Reg ty=1 w=32
+net 30 rf_rd1 Reg ty=1 w=32
+net 31 rf_rd2 Reg ty=1 w=32
+net 32 dec_ctrl Reg ty=9 w=20
+net 33 dec_csr_addr Reg ty=13 w=12
+net 34 wb_w Reg ty=12 w=39
+net 35 load_use Reg ty=0 w=1
+net 36 mem_stall Reg ty=0 w=1
+net 37 ext_stall Reg ty=0 w=1
+net 38 fwd_a Reg ty=1 w=32
+net 39 fwd_b Reg ty=1 w=32
+net 40 alu_a Reg ty=1 w=32
+net 41 alu_b Reg ty=1 w=32
+net 42 alu_y Reg ty=1 w=32
+net 43 ext_y Reg ty=1 w=32
+net 44 alu_zero Reg ty=0 w=1
+net 45 alu_lt Reg ty=0 w=1
+net 46 alu_ltu Reg ty=0 w=1
+net 47 ext_req Reg ty=15 w=75
+net 48 ext_rsp Reg ty=16 w=34
+net 49 br_taken Reg ty=0 w=1
+net 50 csr_rdata Reg ty=1 w=32
+net 51 csr_wdata Reg ty=1 w=32
+net 52 csr_mtvec Reg ty=1 w=32
+net 53 csr_mepc Reg ty=1 w=32
+net 54 csr_mie Reg ty=0 w=1
+net 55 csr_irq Reg ty=0 w=1
+net 56 trap Reg ty=0 w=1
+net 57 load_val Reg ty=1 w=32
+inst 0 u_dec gen='' [] resolved key=H12 iface=H13
+inst 1 u_rf gen='' [] resolved key=H14 iface=H15
+inst 2 u_ext gen='' [] resolved key=H16 iface=H17
+inst 3 u_alu gen='' [] resolved key=H18 iface=H19
+inst 4 u_csr gen='' [] resolved key=H20 iface=H21
+conn i0.p0 <- n19[32:1]
+conn i0.p1 <- n26[4:0]
+conn i0.p2 <- n27[4:0]
+conn i0.p3 <- n28[4:0]
+conn i0.p4 <- n29[31:0]
+conn i0.p5 <- n32[19:0]
+conn i0.p6 <- n33[11:0]
+conn i1.p0 <- n0[0:0]
+conn i1.p1 <- n1[0:0]
+conn i1.p2 <- n26[4:0]
+conn i1.p3 <- n27[4:0]
+conn i1.p4 <- n30[31:0]
+conn i1.p5 <- n31[31:0]
+conn i1.p6 <- 
+conn i1.p7 <- n34[6:2]
+conn i1.p8 <- n34[38:7]
+conn i2.p0 <- n0[0:0]
+conn i2.p1 <- n1[0:0]
+conn i2.p2 <- n47[74:0]
+conn i2.p3 <- n48[33:0]
+conn i3.p0 <- n21[20:17]
+conn i3.p1 <- n40[31:0]
+conn i3.p2 <- n41[31:0]
+conn i3.p3 <- n43[31:0]
+conn i3.p4 <- n42[31:0]
+conn i3.p5 <- n44[0:0]
+conn i3.p6 <- n45[0:0]
+conn i3.p7 <- n46[0:0]
+conn i4.p0 <- n0[0:0]
+conn i4.p1 <- n1[0:0]
+conn i4.p2 <- 
+conn i4.p3 <- n21[47:36]
+conn i4.p4 <- n51[31:0]
+conn i4.p5 <- n50[31:0]
+conn i4.p6 <- n56[0:0]
+conn i4.p7 <- n21[163:132]
+conn i4.p8 <- 
+conn i4.p9 <- 
+conn i4.p10 <- n52[31:0]
+conn i4.p11 <- n53[31:0]
+conn i4.p12 <- n54[0:0]
+conn i4.p13 <- n25[0:0]
+conn i4.p14 <- n10[0:0]
+conn i4.p15 <- n55[0:0]
+cflag i1.we ComplexExpr 'unsupported expression `BinaryOp` (BinaryAnd)'
+cflag i4.op ComplexExpr 'unsupported expression `ConditionalOp`'
+cflag i4.trap_cause ComplexExpr 'unsupported expression `ConditionalOp`'
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 Assign #2 [31:0]
+drv n3 Port #3 [31:0]
+drv n4 Assign #25 [0:0]
+drv n5 Assign #26 [0:0]
+drv n6 Assign #27 [31:0]
+drv n7 Assign #28 [31:0]
+drv n8 Port #8 [0:0]
+drv n9 Port #9 [31:0]
+drv n10 Port #10 [0:0]
+drv n11 Process #3 [31:0]
+drv n12 Assign #1 [31:0]
+drv n13 Assign #0 [31:0]
+drv n14 Assign #8 [0:0]
+drv n15 Assign #22 [0:0]
+drv n16 Assign #20 [0:0]
+drv n17 Assign #21 [31:0]
+drv n18 Assign #4 [64:0]
+drv n19 Process #5 [64:0]
+drv n20 Assign #9 [163:0]
+drv n21 Process #10 [163:0]
+drv n22 Assign #23 [121:0]
+drv n23 Process #24 [121:0]
+drv n24 Assign #30 [38:0]
+drv n25 Process #31 [38:0]
+drv n26 InstanceOutput #0 [4:0]
+drv n27 InstanceOutput #0 [4:0]
+drv n28 InstanceOutput #0 [4:0]
+drv n29 InstanceOutput #0 [31:0]
+drv n30 InstanceOutput #1 [31:0]
+drv n31 InstanceOutput #1 [31:0]
+drv n32 InstanceOutput #0 [19:0]
+drv n33 InstanceOutput #0 [11:0]
+drv n34 Assign #32 [38:0]
+drv n35 Assign #6 [0:0]
+drv n36 Assign #7 [0:0]
+drv n37 Assign #16 [0:0]
+drv n38 Process #11 [31:0]
+drv n39 Process #11 [31:0]
+drv n40 Assign #12 [31:0]
+drv n41 Assign #13 [31:0]
+drv n42 InstanceOutput #3 [31:0]
+drv n43 Assign #15 [31:0]
+drv n44 InstanceOutput #3 [0:0]
+drv n45 InstanceOutput #3 [0:0]
+drv n46 InstanceOutput #3 [0:0]
+drv n47 Assign #14 [74:0]
+drv n48 InstanceOutput #2 [33:0]
+drv n49 Process #17 [0:0]
+drv n50 InstanceOutput #4 [31:0]
+drv n51 Assign #18 [31:0]
+drv n52 InstanceOutput #4 [31:0]
+drv n53 InstanceOutput #4 [31:0]
+drv n54 InstanceOutput #4 [0:0]
+drv n55 InstanceOutput #4 [0:0]
+drv n56 Assign #19 [0:0]
+drv n57 Process #29 [31:0]
+flow n1[0:0] -> n11[31:0] ProcessSeq #3
+flow n1[0:0] -> n19[64:0] ProcessSeq #5
+flow n1[0:0] -> n21[163:0] ProcessSeq #10
+flow n1[0:0] -> n23[121:0] ProcessSeq #24
+flow n1[0:0] -> n25[38:0] ProcessSeq #31
+flow n3[31:0] -> n18[64:0] Assign #4
+flow n8[0:0] -> n36[0:0] Assign #7
+flow n9[7:0] -> n57[31:0] ProcessComb #29
+flow n9[7:7] -> n57[31:0] ProcessComb #29
+flow n9[15:0] -> n57[31:0] ProcessComb #29
+flow n9[15:15] -> n57[31:0] ProcessComb #29
+flow n9[31:0] -> n57[31:0] ProcessComb #29
+flow n11[31:0] -> n13[31:0] Assign #0
+flow n11[31:0] -> n2[31:0] Assign #2
+flow n11[31:0] -> n18[64:0] Assign #4
+flow n12[31:0] -> n11[31:0] ProcessSeq #3
+flow n13[31:0] -> n12[31:0] Assign #1
+flow n14[0:0] -> n11[31:0] ProcessSeq #3
+flow n14[0:0] -> n19[64:0] ProcessSeq #5
+flow n15[0:0] -> n19[64:0] ProcessSeq #5
+flow n15[0:0] -> n21[163:0] ProcessSeq #10
+flow n16[0:0] -> n12[31:0] Assign #1
+flow n16[0:0] -> n15[0:0] Assign #22
+flow n17[31:0] -> n12[31:0] Assign #1
+flow n18[64:0] -> n19[64:0] ProcessSeq #5
+flow n19[0:0] -> n20[163:0] Assign #9
+flow n19[64:33] -> n20[163:0] Assign #9
+flow n20[163:0] -> n21[163:0] ProcessSeq #10
+flow n21[0:0] -> n35[0:0] Assign #6
+flow n21[14:14] -> n35[0:0] Assign #6
+flow n21[25:21] -> n35[0:0] Assign #6
+flow n21[131:100] -> n38[31:0] ProcessComb #11
+flow n21[99:68] -> n39[31:0] ProcessComb #11
+flow n21[35:31] -> n38[31:0] ProcessComb #11
+flow n21[30:26] -> n39[31:0] ProcessComb #11
+flow n21[15:15] -> n40[31:0] Assign #12
+flow n21[163:132] -> n40[31:0] Assign #12
+flow n21[16:16] -> n41[31:0] Assign #13
+flow n21[67:36] -> n41[31:0] Assign #13
+flow n21[0:0] -> n47[74:0] Assign #14
+flow n21[2:2] -> n47[74:0] Assign #14
+flow n21[12:10] -> n47[74:0] Assign #14
+flow n21[47:41] -> n47[74:0] Assign #14
+flow n21[12:10] -> n49[0:0] ProcessComb #17
+flow n21[3:3] -> n51[31:0] Assign #18
+flow n21[35:31] -> n51[31:0] Assign #18
+flow n21[0:0] -> n56[0:0] Assign #19
+flow n21[1:1] -> n56[0:0] Assign #19
+flow n21[0:0] -> n16[0:0] Assign #20
+flow n21[6:6] -> n16[0:0] Assign #20
+flow n21[7:7] -> n16[0:0] Assign #20
+flow n21[8:8] -> n16[0:0] Assign #20
+flow n21[6:6] -> n17[31:0] Assign #21
+flow n21[67:36] -> n17[31:0] Assign #21
+flow n21[163:132] -> n17[31:0] Assign #21
+flow n21[0:0] -> n22[121:0] Assign #23
+flow n21[5:4] -> n22[121:0] Assign #23
+flow n21[20:1] -> n22[121:0] Assign #23
+flow n21[25:21] -> n22[121:0] Assign #23
+flow n21[163:132] -> n22[121:0] Assign #23
+flow n22[121:0] -> n23[121:0] ProcessSeq #24
+flow n23[0:0] -> n36[0:0] Assign #7
+flow n23[13:13] -> n36[0:0] Assign #7
+flow n23[14:14] -> n36[0:0] Assign #7
+flow n23[0:0] -> n38[31:0] ProcessComb #11
+flow n23[9:9] -> n38[31:0] ProcessComb #11
+flow n23[14:14] -> n38[31:0] ProcessComb #11
+flow n23[25:21] -> n38[31:0] ProcessComb #11
+flow n23[121:90] -> n38[31:0] ProcessComb #11
+flow n23[0:0] -> n39[31:0] ProcessComb #11
+flow n23[9:9] -> n39[31:0] ProcessComb #11
+flow n23[14:14] -> n39[31:0] ProcessComb #11
+flow n23[25:21] -> n39[31:0] ProcessComb #11
+flow n23[121:90] -> n39[31:0] ProcessComb #11
+flow n23[0:0] -> n4[0:0] Assign #25
+flow n23[13:13] -> n4[0:0] Assign #25
+flow n23[14:14] -> n4[0:0] Assign #25
+flow n23[13:13] -> n5[0:0] Assign #26
+flow n23[121:90] -> n6[31:0] Assign #27
+flow n23[89:58] -> n7[31:0] Assign #28
+flow n23[12:10] -> n57[31:0] ProcessComb #29
+flow n23[0:0] -> n24[38:0] Assign #30
+flow n23[6:6] -> n24[38:0] Assign #30
+flow n23[7:7] -> n24[38:0] Assign #30
+flow n23[9:9] -> n24[38:0] Assign #30
+flow n23[14:14] -> n24[38:0] Assign #30
+flow n23[25:21] -> n24[38:0] Assign #30
+flow n23[57:26] -> n24[38:0] Assign #30
+flow n23[121:90] -> n24[38:0] Assign #30
+flow n24[38:0] -> n25[38:0] ProcessSeq #31
+flow n25[0:0] -> n38[31:0] ProcessComb #11
+flow n25[1:1] -> n38[31:0] ProcessComb #11
+flow n25[6:2] -> n38[31:0] ProcessComb #11
+flow n25[38:7] -> n38[31:0] ProcessComb #11
+flow n25[0:0] -> n39[31:0] ProcessComb #11
+flow n25[1:1] -> n39[31:0] ProcessComb #11
+flow n25[6:2] -> n39[31:0] ProcessComb #11
+flow n25[38:7] -> n39[31:0] ProcessComb #11
+flow n25[38:0] -> n34[38:0] Assign #32
+flow n26[4:0] -> n35[0:0] Assign #6
+flow n26[4:0] -> n20[163:0] Assign #9
+flow n27[4:0] -> n35[0:0] Assign #6
+flow n27[4:0] -> n20[163:0] Assign #9
+flow n28[4:0] -> n20[163:0] Assign #9
+flow n29[31:0] -> n20[163:0] Assign #9
+flow n30[31:0] -> n20[163:0] Assign #9
+flow n31[31:0] -> n20[163:0] Assign #9
+flow n32[19:0] -> n20[163:0] Assign #9
+flow n35[0:0] -> n14[0:0] Assign #8
+flow n35[0:0] -> n20[163:0] Assign #9
+flow n35[0:0] -> n21[163:0] ProcessSeq #10
+flow n36[0:0] -> n14[0:0] Assign #8
+flow n36[0:0] -> n21[163:0] ProcessSeq #10
+flow n36[0:0] -> n23[121:0] ProcessSeq #24
+flow n36[0:0] -> n24[38:0] Assign #30
+flow n37[0:0] -> n14[0:0] Assign #8
+flow n37[0:0] -> n21[163:0] ProcessSeq #10
+flow n37[0:0] -> n22[121:0] Assign #23
+flow n38[31:0] -> n40[31:0] Assign #12
+flow n38[31:0] -> n47[74:0] Assign #14
+flow n38[31:0] -> n49[0:0] ProcessComb #17
+flow n38[31:0] -> n51[31:0] Assign #18
+flow n39[31:0] -> n41[31:0] Assign #13
+flow n39[31:0] -> n47[74:0] Assign #14
+flow n39[31:0] -> n49[0:0] ProcessComb #17
+flow n39[31:0] -> n22[121:0] Assign #23
+flow n42[31:0] -> n17[31:0] Assign #21
+flow n42[31:0] -> n22[121:0] Assign #23
+flow n47[74:74] -> n37[0:0] Assign #16
+flow n48[31:0] -> n43[31:0] Assign #15
+flow n48[33:33] -> n37[0:0] Assign #16
+flow n49[0:0] -> n16[0:0] Assign #20
+flow n50[31:0] -> n22[121:0] Assign #23
+flow n52[31:0] -> n17[31:0] Assign #21
+flow n55[0:0] -> n56[0:0] Assign #19
+flow n56[0:0] -> n16[0:0] Assign #20
+flow n56[0:0] -> n17[31:0] Assign #21
+flow n57[31:0] -> n24[38:0] Assign #30
+REPORT ComplexExpr inst=Some("u_rf") port=Some("we") line=57 unsupported expression `BinaryOp` (BinaryAnd)
+REPORT ComplexExpr inst=Some("u_csr") port=Some("op") line=132 unsupported expression `ConditionalOp`
+REPORT ComplexExpr inst=Some("u_csr") port=Some("trap_cause") line=135 unsupported expression `ConditionalOp`
+##### rv_decode
+module rv_decode (schema v3)
+key H12
+iface H13
+source <fx>/mini_riscv/rv_decode.sv:1-1
+type 0: Scalar { width: 32, signed: false }
+type 1: Scalar { width: 5, signed: false }
+type 2: Scalar { width: 4, signed: false }
+type 3: Enum { base: TypeId(2), members: [EnumMember { name: StrId(10), value: 0 }, EnumMember { name: StrId(11), value: 1 }, EnumMember { name: StrId(12), value: 2 }, EnumMember { name: StrId(13), value: 3 }, EnumMember { name: StrId(14), value: 4 }, EnumMember { name: StrId(15), value: 5 }, EnumMember { name: StrId(16), value: 6 }, EnumMember { name: StrId(17), value: 7 }, EnumMember { name: StrId(18), value: 8 }, EnumMember { name: StrId(19), value: 9 }, EnumMember { name: StrId(20), value: 10 }, EnumMember { name: StrId(21), value: 11 }] }
+type 4: Scalar { width: 1, signed: false }
+type 5: Scalar { width: 3, signed: false }
+type 6: Scalar { width: 2, signed: false }
+type 7: Enum { base: TypeId(6), members: [EnumMember { name: StrId(32), value: 0 }, EnumMember { name: StrId(33), value: 1 }, EnumMember { name: StrId(34), value: 2 }, EnumMember { name: StrId(35), value: 3 }] }
+type 8: PackedStruct { fields: [StructField { name: StrId(9), ty: TypeId(3), msb: 19, lsb: 16 }, StructField { name: StrId(22), ty: TypeId(4), msb: 15, lsb: 15 }, StructField { name: StrId(23), ty: TypeId(4), msb: 14, lsb: 14 }, StructField { name: StrId(24), ty: TypeId(4), msb: 13, lsb: 13 }, StructField { name: StrId(25), ty: TypeId(4), msb: 12, lsb: 12 }, StructField { name: StrId(26), ty: TypeId(5), msb: 11, lsb: 9 }, StructField { name: StrId(27), ty: TypeId(4), msb: 8, lsb: 8 }, StructField { name: StrId(28), ty: TypeId(4), msb: 7, lsb: 7 }, StructField { name: StrId(29), ty: TypeId(4), msb: 6, lsb: 6 }, StructField { name: StrId(30), ty: TypeId(4), msb: 5, lsb: 5 }, StructField { name: StrId(31), ty: TypeId(7), msb: 4, lsb: 3 }, StructField { name: StrId(36), ty: TypeId(4), msb: 2, lsb: 2 }, StructField { name: StrId(37), ty: TypeId(4), msb: 1, lsb: 1 }, StructField { name: StrId(38), ty: TypeId(4), msb: 0, lsb: 0 }] }
+type 9: Scalar { width: 12, signed: false }
+type 10: Scalar { width: 7, signed: false }
+port 0 instr Input ty=0 net=0
+port 1 rs1 Output ty=1 net=1
+port 2 rs2 Output ty=1 net=2
+port 3 rd Output ty=1 net=3
+port 4 imm Output ty=0 net=4
+port 5 ctrl Output ty=8 net=5
+port 6 csr_addr Output ty=9 net=6
+net 0 instr Port ty=0 w=32
+net 1 rs1 Port ty=1 w=5
+net 2 rs2 Port ty=1 w=5
+net 3 rd Port ty=1 w=5
+net 4 imm Port ty=0 w=32
+net 5 ctrl Port ty=8 w=20
+net 6 csr_addr Port ty=9 w=12
+net 7 opc Reg ty=10 w=7
+net 8 f3 Reg ty=5 w=3
+net 9 f7 Reg ty=10 w=7
+net 10 imm_i Reg ty=0 w=32
+net 11 imm_s Reg ty=0 w=32
+net 12 imm_b Reg ty=0 w=32
+net 13 imm_u Reg ty=0 w=32
+net 14 imm_j Reg ty=0 w=32
+drv n0 Port #0 [31:0]
+drv n1 Assign #4 [4:0]
+drv n2 Assign #5 [4:0]
+drv n3 Assign #3 [4:0]
+drv n4 Process #12 [31:0]
+drv n5 Process #12 [19:0]
+drv n5 Process #12 [11:9]
+drv n5 Process #12 [19:16]
+drv n5 Process #12 [15:15]
+drv n5 Process #12 [8:8]
+drv n5 Process #12 [14:14]
+drv n5 Process #12 [6:6]
+drv n5 Process #12 [5:5]
+drv n5 Process #12 [7:7]
+drv n5 Process #12 [13:13]
+drv n5 Process #12 [12:12]
+drv n5 Process #12 [2:2]
+drv n5 Process #12 [4:3]
+drv n5 Process #12 [1:1]
+drv n5 Process #12 [0:0]
+drv n6 Assign #6 [11:0]
+drv n7 Assign #0 [6:0]
+drv n8 Assign #1 [2:0]
+drv n9 Assign #2 [6:0]
+drv n10 Assign #7 [31:0]
+drv n11 Assign #8 [31:0]
+drv n12 Assign #9 [31:0]
+drv n13 Assign #10 [31:0]
+drv n14 Assign #11 [31:0]
+flow n0[6:0] -> n7[6:0] Assign #0
+flow n0[14:12] -> n8[2:0] Assign #1
+flow n0[31:25] -> n9[6:0] Assign #2
+flow n0[11:7] -> n3[4:0] Assign #3
+flow n0[19:15] -> n1[4:0] Assign #4
+flow n0[24:20] -> n2[4:0] Assign #5
+flow n0[31:20] -> n6[11:0] Assign #6
+flow n0[31:20] -> n10[31:0] Assign #7
+flow n0[31:31] -> n10[31:0] Assign #7
+flow n0[11:7] -> n11[31:0] Assign #8
+flow n0[31:25] -> n11[31:0] Assign #8
+flow n0[31:31] -> n11[31:0] Assign #8
+flow n0[7:7] -> n12[31:0] Assign #9
+flow n0[11:8] -> n12[31:0] Assign #9
+flow n0[30:25] -> n12[31:0] Assign #9
+flow n0[31:31] -> n12[31:0] Assign #9
+flow n0[31:12] -> n13[31:0] Assign #10
+flow n0[19:12] -> n14[31:0] Assign #11
+flow n0[20:20] -> n14[31:0] Assign #11
+flow n0[30:21] -> n14[31:0] Assign #11
+flow n0[31:31] -> n14[31:0] Assign #11
+flow n7[6:0] -> n4[31:0] ProcessComb #12
+flow n7[6:0] -> n5[19:16] ProcessComb #12
+flow n7[6:0] -> n5[15:15] ProcessComb #12
+flow n7[6:0] -> n5[8:8] ProcessComb #12
+flow n7[6:0] -> n5[14:14] ProcessComb #12
+flow n7[6:0] -> n5[6:6] ProcessComb #12
+flow n7[6:0] -> n5[5:5] ProcessComb #12
+flow n7[6:0] -> n5[7:7] ProcessComb #12
+flow n7[6:0] -> n5[13:13] ProcessComb #12
+flow n7[6:0] -> n5[12:12] ProcessComb #12
+flow n7[6:0] -> n5[2:2] ProcessComb #12
+flow n7[6:0] -> n5[4:3] ProcessComb #12
+flow n7[6:0] -> n5[1:1] ProcessComb #12
+flow n7[6:0] -> n5[0:0] ProcessComb #12
+flow n8[2:0] -> n5[11:9] ProcessComb #12
+flow n8[2:0] -> n5[19:16] ProcessComb #12
+flow n8[2:0] -> n5[8:8] ProcessComb #12
+flow n8[2:2] -> n5[2:2] ProcessComb #12
+flow n8[1:0] -> n5[4:3] ProcessComb #12
+flow n9[5:5] -> n5[19:16] ProcessComb #12
+flow n10[31:0] -> n4[31:0] ProcessComb #12
+flow n11[31:0] -> n4[31:0] ProcessComb #12
+flow n12[31:0] -> n4[31:0] ProcessComb #12
+flow n13[31:0] -> n4[31:0] ProcessComb #12
+flow n14[31:0] -> n4[31:0] ProcessComb #12
+##### rv_regfile
+module rv_regfile (schema v3)
+key H14
+iface H15
+source <fx>/mini_riscv/rv_regfile.sv:2-2
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 5, signed: false }
+type 2: Scalar { width: 32, signed: false }
+type 3: Scalar { width: 1024, signed: false }
+port 0 clk Input ty=0 net=0
+port 1 rst_n Input ty=0 net=1
+port 2 raddr1 Input ty=1 net=2
+port 3 raddr2 Input ty=1 net=3
+port 4 rdata1 Output ty=2 net=4
+port 5 rdata2 Output ty=2 net=5
+port 6 we Input ty=0 net=6
+port 7 waddr Input ty=1 net=7
+port 8 wdata Input ty=2 net=8
+net 0 clk Port ty=0 w=1
+net 1 rst_n Port ty=0 w=1
+net 2 raddr1 Port ty=1 w=5
+net 3 raddr2 Port ty=1 w=5
+net 4 rdata1 Port ty=2 w=32
+net 5 rdata2 Port ty=2 w=32
+net 6 we Port ty=0 w=1
+net 7 waddr Port ty=1 w=5
+net 8 wdata Port ty=2 w=32
+net 9 regs Reg ty=3 w=1024
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 Port #2 [4:0]
+drv n3 Port #3 [4:0]
+drv n4 Process #1 [31:0]
+drv n5 Process #1 [31:0]
+drv n6 Port #6 [0:0]
+drv n7 Port #7 [4:0]
+drv n8 Port #8 [31:0]
+drv n9 Process #0 [1023:0]
+flow n1[0:0] -> n9[1023:0] ProcessSeq #0
+flow n2[4:0] -> n4[31:0] ProcessComb #1
+flow n3[4:0] -> n5[31:0] ProcessComb #1
+flow n6[0:0] -> n9[1023:0] ProcessSeq #0
+flow n6[0:0] -> n4[31:0] ProcessComb #1
+flow n6[0:0] -> n5[31:0] ProcessComb #1
+flow n7[4:0] -> n9[1023:0] ProcessSeq #0
+flow n7[4:0] -> n4[31:0] ProcessComb #1
+flow n7[4:0] -> n5[31:0] ProcessComb #1
+flow n8[31:0] -> n9[1023:0] ProcessSeq #0
+flow n8[31:0] -> n4[31:0] ProcessComb #1
+flow n8[31:0] -> n5[31:0] ProcessComb #1
+flow n9[1023:0] -> n4[31:0] ProcessComb #1
+flow n9[1023:0] -> n5[31:0] ProcessComb #1
+REPORT DynamicIndex inst=None port=None line=19 non-constant element select: whole object used
+REPORT DynamicIndex inst=None port=None line=21 non-constant element select: whole object used
+REPORT DynamicIndex inst=None port=None line=26 non-constant element select: whole object used
+REPORT DynamicIndex inst=None port=None line=27 non-constant element select: whole object used
+##### ext_custom
+module ext_custom (schema v3)
+key H16
+iface H17
+source <fx>/mini_riscv/rv_ext_custom.sv:4-4
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 3, signed: false }
+type 2: Scalar { width: 7, signed: false }
+type 3: Scalar { width: 32, signed: false }
+type 4: PackedStruct { fields: [StructField { name: StrId(6), ty: TypeId(0), msb: 74, lsb: 74 }, StructField { name: StrId(7), ty: TypeId(1), msb: 73, lsb: 71 }, StructField { name: StrId(8), ty: TypeId(2), msb: 70, lsb: 64 }, StructField { name: StrId(9), ty: TypeId(3), msb: 63, lsb: 32 }, StructField { name: StrId(10), ty: TypeId(3), msb: 31, lsb: 0 }] }
+type 5: PackedStruct { fields: [StructField { name: StrId(12), ty: TypeId(0), msb: 33, lsb: 33 }, StructField { name: StrId(13), ty: TypeId(0), msb: 32, lsb: 32 }, StructField { name: StrId(14), ty: TypeId(3), msb: 31, lsb: 0 }] }
+type 6: Scalar { width: 33, signed: false }
+type 7: Scalar { width: 2, signed: false }
+type 8: Enum { base: TypeId(7), members: [EnumMember { name: StrId(21), value: 0 }, EnumMember { name: StrId(22), value: 1 }, EnumMember { name: StrId(23), value: 2 }] }
+type 9: Scalar { width: 64, signed: false }
+port 0 clk Input ty=0 net=0
+port 1 rst_n Input ty=0 net=1
+port 2 req Input ty=4 net=2
+port 3 rsp Output ty=5 net=3
+net 0 clk Port ty=0 w=1
+net 1 rst_n Port ty=0 w=1
+net 2 req Port ty=4 w=75
+net 3 rsp Port ty=5 w=34
+net 4 popcnt Reg ty=3 w=32
+net 5 brev Reg ty=3 w=32
+net 6 sat_sum Reg ty=3 w=32
+net 7 comb_rd Reg ty=3 w=32
+net 8 wide_sum Reg ty=6 w=33
+net 9 st Reg ty=8 w=2
+net 10 acc Reg ty=3 w=32
+net 11 prod Reg ty=9 w=64
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 Port #2 [74:0]
+drv n3 Process #2 [31:0]
+drv n3 Process #2 [32:32]
+drv n3 Process #2 [33:33]
+drv n4 Process #0 [31:0]
+drv n5 Process #0 [31:0]
+drv n6 Process #0 [31:0]
+drv n7 Process #2 [31:0]
+drv n8 Process #0 [32:0]
+drv n9 Process #1 [1:0]
+drv n10 Process #1 [31:0]
+drv n11 Process #1 [63:0]
+flow n1[0:0] -> n9[1:0] ProcessSeq #1
+flow n1[0:0] -> n10[31:0] ProcessSeq #1
+flow n1[0:0] -> n11[63:0] ProcessSeq #1
+flow n2[63:32] -> n4[31:0] ProcessComb #0
+flow n2[63:32] -> n5[31:0] ProcessComb #0
+flow n2[31:0] -> n8[32:0] ProcessComb #0
+flow n2[63:32] -> n8[32:0] ProcessComb #0
+flow n2[31:0] -> n11[63:0] ProcessSeq #1
+flow n2[63:32] -> n11[63:0] ProcessSeq #1
+flow n2[73:71] -> n11[63:0] ProcessSeq #1
+flow n2[74:74] -> n11[63:0] ProcessSeq #1
+flow n2[73:71] -> n9[1:0] ProcessSeq #1
+flow n2[74:74] -> n9[1:0] ProcessSeq #1
+flow n2[73:71] -> n7[31:0] ProcessComb #2
+flow n2[73:71] -> n3[32:32] ProcessComb #2
+flow n2[74:74] -> n3[32:32] ProcessComb #2
+flow n2[73:71] -> n3[33:33] ProcessComb #2
+flow n4[31:0] -> n4[31:0] ProcessComb #0
+flow n4[31:0] -> n7[31:0] ProcessComb #2
+flow n5[31:0] -> n7[31:0] ProcessComb #2
+flow n6[31:0] -> n7[31:0] ProcessComb #2
+flow n7[31:0] -> n3[31:0] ProcessComb #2
+flow n8[31:0] -> n6[31:0] ProcessComb #0
+flow n8[32:32] -> n6[31:0] ProcessComb #0
+flow n9[1:0] -> n11[63:0] ProcessSeq #1
+flow n9[1:0] -> n9[1:0] ProcessSeq #1
+flow n9[1:0] -> n10[31:0] ProcessSeq #1
+flow n9[1:0] -> n3[32:32] ProcessComb #2
+flow n9[1:0] -> n3[33:33] ProcessComb #2
+flow n10[31:0] -> n10[31:0] ProcessSeq #1
+flow n10[31:0] -> n7[31:0] ProcessComb #2
+flow n11[31:0] -> n10[31:0] ProcessSeq #1
+REPORT DynamicIndex inst=None port=None line=16 non-constant element select: whole object used
+REPORT DynamicIndex inst=None port=None line=17 non-constant element select: whole object used
+##### rv_alu
+module rv_alu (schema v3)
+key H18
+iface H19
+source <fx>/mini_riscv/rv_alu.sv:1-1
+type 0: Scalar { width: 4, signed: false }
+type 1: Enum { base: TypeId(0), members: [EnumMember { name: StrId(4), value: 0 }, EnumMember { name: StrId(5), value: 1 }, EnumMember { name: StrId(6), value: 2 }, EnumMember { name: StrId(7), value: 3 }, EnumMember { name: StrId(8), value: 4 }, EnumMember { name: StrId(9), value: 5 }, EnumMember { name: StrId(10), value: 6 }, EnumMember { name: StrId(11), value: 7 }, EnumMember { name: StrId(12), value: 8 }, EnumMember { name: StrId(13), value: 9 }, EnumMember { name: StrId(14), value: 10 }, EnumMember { name: StrId(15), value: 11 }] }
+type 2: Scalar { width: 32, signed: false }
+type 3: Scalar { width: 1, signed: false }
+type 4: Scalar { width: 5, signed: false }
+port 0 op Input ty=1 net=0
+port 1 a Input ty=2 net=1
+port 2 b Input ty=2 net=2
+port 3 ext_y Input ty=2 net=3
+port 4 y Output ty=2 net=4
+port 5 zero Output ty=3 net=5
+port 6 lt Output ty=3 net=6
+port 7 ltu Output ty=3 net=7
+net 0 op Port ty=1 w=4
+net 1 a Port ty=2 w=32
+net 2 b Port ty=2 w=32
+net 3 ext_y Port ty=2 w=32
+net 4 y Port ty=2 w=32
+net 5 zero Port ty=3 w=1
+net 6 lt Port ty=3 w=1
+net 7 ltu Port ty=3 w=1
+net 8 shamt Reg ty=4 w=5
+drv n0 Port #0 [3:0]
+drv n1 Port #1 [31:0]
+drv n2 Port #2 [31:0]
+drv n3 Port #3 [31:0]
+drv n4 Process #4 [31:0]
+drv n5 Assign #1 [0:0]
+drv n6 Assign #2 [0:0]
+drv n7 Assign #3 [0:0]
+drv n8 Assign #0 [4:0]
+flow n0[3:0] -> n4[31:0] ProcessComb #4
+flow n1[31:0] -> n5[0:0] Assign #1
+flow n1[31:0] -> n6[0:0] Assign #2
+flow n1[31:0] -> n7[0:0] Assign #3
+flow n1[31:0] -> n4[31:0] ProcessComb #4
+flow n2[4:0] -> n8[4:0] Assign #0
+flow n2[31:0] -> n5[0:0] Assign #1
+flow n2[31:0] -> n6[0:0] Assign #2
+flow n2[31:0] -> n7[0:0] Assign #3
+flow n2[31:0] -> n4[31:0] ProcessComb #4
+flow n3[31:0] -> n4[31:0] ProcessComb #4
+flow n6[0:0] -> n4[31:0] ProcessComb #4
+flow n7[0:0] -> n4[31:0] ProcessComb #4
+flow n8[4:0] -> n4[31:0] ProcessComb #4
+##### rv_csr
+module rv_csr (schema v3)
+key H20
+iface H21
+source <fx>/mini_riscv/rv_csr.sv:2-2
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 2, signed: false }
+type 2: Enum { base: TypeId(1), members: [EnumMember { name: StrId(6), value: 0 }, EnumMember { name: StrId(7), value: 1 }, EnumMember { name: StrId(8), value: 2 }, EnumMember { name: StrId(9), value: 3 }] }
+type 3: Scalar { width: 12, signed: false }
+type 4: Scalar { width: 32, signed: false }
+type 5: Scalar { width: 64, signed: false }
+port 0 clk Input ty=0 net=0
+port 1 rst_n Input ty=0 net=1
+port 2 op Input ty=2 net=2
+port 3 addr Input ty=3 net=3
+port 4 wdata Input ty=4 net=4
+port 5 rdata Output ty=4 net=5
+port 6 trap_valid Input ty=0 net=6
+port 7 trap_pc Input ty=4 net=7
+port 8 trap_cause Input ty=4 net=8
+port 9 mret Input ty=0 net=9
+port 10 mtvec_o Output ty=4 net=10
+port 11 mepc_o Output ty=4 net=11
+port 12 mie_o Output ty=0 net=12
+port 13 instret_pulse Input ty=0 net=13
+port 14 irq_ext Input ty=0 net=14
+port 15 irq_pending Output ty=0 net=15
+net 0 clk Port ty=0 w=1
+net 1 rst_n Port ty=0 w=1
+net 2 op Port ty=2 w=2
+net 3 addr Port ty=3 w=12
+net 4 wdata Port ty=4 w=32
+net 5 rdata Port ty=4 w=32
+net 6 trap_valid Port ty=0 w=1
+net 7 trap_pc Port ty=4 w=32
+net 8 trap_cause Port ty=4 w=32
+net 9 mret Port ty=0 w=1
+net 10 mtvec_o Port ty=4 w=32
+net 11 mepc_o Port ty=4 w=32
+net 12 mie_o Port ty=0 w=1
+net 13 instret_pulse Port ty=0 w=1
+net 14 irq_ext Port ty=0 w=1
+net 15 irq_pending Port ty=0 w=1
+net 16 mstatus Reg ty=4 w=32
+net 17 mtvec Reg ty=4 w=32
+net 18 mepc Reg ty=4 w=32
+net 19 mcause Reg ty=4 w=32
+net 20 mie_r Reg ty=4 w=32
+net 21 mip Reg ty=4 w=32
+net 22 mcycle Reg ty=5 w=64
+net 23 minstret Reg ty=5 w=64
+net 24 wval Reg ty=4 w=32
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 Port #2 [1:0]
+drv n3 Port #3 [11:0]
+drv n4 Port #4 [31:0]
+drv n5 Process #0 [31:0]
+drv n6 Port #6 [0:0]
+drv n7 Port #7 [31:0]
+drv n8 Port #8 [31:0]
+drv n9 Port #9 [0:0]
+drv n10 Assign #4 [31:0]
+drv n11 Assign #5 [31:0]
+drv n12 Assign #6 [0:0]
+drv n13 Port #13 [0:0]
+drv n14 Port #14 [0:0]
+drv n15 Assign #3 [0:0]
+drv n16 Process #7 [31:0]
+drv n16 Process #7 [7:7]
+drv n16 Process #7 [3:3]
+drv n17 Process #7 [31:0]
+drv n18 Process #7 [31:0]
+drv n19 Process #7 [31:0]
+drv n20 Process #7 [31:0]
+drv n21 Assign #2 [31:0]
+drv n22 Process #7 [63:0]
+drv n23 Process #7 [63:0]
+drv n24 Process #1 [31:0]
+flow n1[0:0] -> n16[31:0] ProcessSeq #7
+flow n1[0:0] -> n17[31:0] ProcessSeq #7
+flow n1[0:0] -> n18[31:0] ProcessSeq #7
+flow n1[0:0] -> n19[31:0] ProcessSeq #7
+flow n1[0:0] -> n20[31:0] ProcessSeq #7
+flow n1[0:0] -> n22[63:0] ProcessSeq #7
+flow n1[0:0] -> n23[63:0] ProcessSeq #7
+flow n1[0:0] -> n16[7:7] ProcessSeq #7
+flow n1[0:0] -> n16[3:3] ProcessSeq #7
+flow n2[1:0] -> n24[31:0] ProcessComb #1
+flow n2[1:0] -> n16[31:0] ProcessSeq #7
+flow n2[1:0] -> n17[31:0] ProcessSeq #7
+flow n2[1:0] -> n18[31:0] ProcessSeq #7
+flow n2[1:0] -> n19[31:0] ProcessSeq #7
+flow n2[1:0] -> n20[31:0] ProcessSeq #7
+flow n3[11:0] -> n5[31:0] ProcessComb #0
+flow n3[11:0] -> n16[31:0] ProcessSeq #7
+flow n3[11:0] -> n17[31:0] ProcessSeq #7
+flow n3[11:0] -> n18[31:0] ProcessSeq #7
+flow n3[11:0] -> n19[31:0] ProcessSeq #7
+flow n3[11:0] -> n20[31:0] ProcessSeq #7
+flow n4[31:0] -> n24[31:0] ProcessComb #1
+flow n5[31:0] -> n24[31:0] ProcessComb #1
+flow n6[0:0] -> n18[31:0] ProcessSeq #7
+flow n6[0:0] -> n19[31:0] ProcessSeq #7
+flow n6[0:0] -> n16[7:7] ProcessSeq #7
+flow n6[0:0] -> n16[3:3] ProcessSeq #7
+flow n6[0:0] -> n16[31:0] ProcessSeq #7
+flow n6[0:0] -> n17[31:0] ProcessSeq #7
+flow n6[0:0] -> n20[31:0] ProcessSeq #7
+flow n7[31:0] -> n18[31:0] ProcessSeq #7
+flow n8[31:0] -> n19[31:0] ProcessSeq #7
+flow n9[0:0] -> n16[3:3] ProcessSeq #7
+flow n9[0:0] -> n16[7:7] ProcessSeq #7
+flow n9[0:0] -> n16[31:0] ProcessSeq #7
+flow n9[0:0] -> n17[31:0] ProcessSeq #7
+flow n9[0:0] -> n18[31:0] ProcessSeq #7
+flow n9[0:0] -> n19[31:0] ProcessSeq #7
+flow n9[0:0] -> n20[31:0] ProcessSeq #7
+flow n13[0:0] -> n23[63:0] ProcessSeq #7
+flow n14[0:0] -> n21[31:0] Assign #2
+flow n16[31:0] -> n5[31:0] ProcessComb #0
+flow n16[3:3] -> n15[0:0] Assign #3
+flow n16[3:3] -> n12[0:0] Assign #6
+flow n16[3:3] -> n16[7:7] ProcessSeq #7
+flow n16[7:7] -> n16[3:3] ProcessSeq #7
+flow n17[31:0] -> n5[31:0] ProcessComb #0
+flow n17[31:0] -> n10[31:0] Assign #4
+flow n18[31:0] -> n5[31:0] ProcessComb #0
+flow n18[31:0] -> n11[31:0] Assign #5
+flow n19[31:0] -> n5[31:0] ProcessComb #0
+flow n20[31:0] -> n5[31:0] ProcessComb #0
+flow n20[31:0] -> n15[0:0] Assign #3
+flow n21[31:0] -> n5[31:0] ProcessComb #0
+flow n21[31:0] -> n15[0:0] Assign #3
+flow n22[31:0] -> n5[31:0] ProcessComb #0
+flow n22[63:0] -> n22[63:0] ProcessSeq #7
+flow n23[31:0] -> n5[31:0] ProcessComb #0
+flow n23[63:0] -> n23[63:0] ProcessSeq #7
+flow n24[31:0] -> n16[31:0] ProcessSeq #7
+flow n24[31:0] -> n17[31:0] ProcessSeq #7
+flow n24[31:0] -> n18[31:0] ProcessSeq #7
+flow n24[31:0] -> n19[31:0] ProcessSeq #7
+flow n24[31:0] -> n20[31:0] ProcessSeq #7
+##### rv_apb_bridge
+module rv_apb_bridge (schema v3)
+key H4
+iface H5
+source <fx>/mini_riscv/rv_apb.sv:2-2
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 32, signed: false }
+type 2: Scalar { width: 2, signed: false }
+type 3: Enum { base: TypeId(2), members: [EnumMember { name: StrId(20), value: 0 }, EnumMember { name: StrId(21), value: 1 }, EnumMember { name: StrId(22), value: 2 }] }
+port 0 clk Input ty=0 net=0
+port 1 rst_n Input ty=0 net=1
+port 2 req_valid Input ty=0 net=2
+port 3 req_write Input ty=0 net=3
+port 4 req_addr Input ty=1 net=4
+port 5 req_wdata Input ty=1 net=5
+port 6 req_ready Output ty=0 net=6
+port 7 req_rdata Output ty=1 net=7
+port 8 apb_psel Output ty=0 net=8
+port 9 apb_penable Output ty=0 net=9
+port 10 apb_pwrite Output ty=0 net=10
+port 11 apb_paddr Output ty=1 net=11
+port 12 apb_pwdata Output ty=1 net=12
+port 13 apb_pready Input ty=0 net=13
+port 14 apb_prdata Input ty=1 net=14
+port 15 apb_pslverr Input ty=0 net=15
+net 0 clk Port ty=0 w=1
+net 1 rst_n Port ty=0 w=1
+net 2 req_valid Port ty=0 w=1
+net 3 req_write Port ty=0 w=1
+net 4 req_addr Port ty=1 w=32
+net 5 req_wdata Port ty=1 w=32
+net 6 req_ready Port ty=0 w=1
+net 7 req_rdata Port ty=1 w=32
+net 8 apb_psel Port ty=0 w=1
+net 9 apb_penable Port ty=0 w=1
+net 10 apb_pwrite Port ty=0 w=1
+net 11 apb_paddr Port ty=1 w=32
+net 12 apb_pwdata Port ty=1 w=32
+net 13 apb_pready Port ty=0 w=1
+net 14 apb_prdata Port ty=1 w=32
+net 15 apb_pslverr Port ty=0 w=1
+net 16 st Reg ty=3 w=2
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 Port #2 [0:0]
+drv n3 Port #3 [0:0]
+drv n4 Port #4 [31:0]
+drv n5 Port #5 [31:0]
+drv n6 Assign #1 [0:0]
+drv n7 Process #0 [31:0]
+drv n8 Process #0 [0:0]
+drv n9 Process #0 [0:0]
+drv n10 Process #0 [0:0]
+drv n11 Process #0 [31:0]
+drv n12 Process #0 [31:0]
+drv n13 Port #13 [0:0]
+drv n14 Port #14 [31:0]
+drv n15 Port #15 [0:0]
+drv n16 Process #0 [1:0]
+flow n1[0:0] -> n16[1:0] ProcessSeq #0
+flow n1[0:0] -> n8[0:0] ProcessSeq #0
+flow n1[0:0] -> n9[0:0] ProcessSeq #0
+flow n1[0:0] -> n10[0:0] ProcessSeq #0
+flow n1[0:0] -> n11[31:0] ProcessSeq #0
+flow n1[0:0] -> n12[31:0] ProcessSeq #0
+flow n1[0:0] -> n7[31:0] ProcessSeq #0
+flow n2[0:0] -> n8[0:0] ProcessSeq #0
+flow n2[0:0] -> n10[0:0] ProcessSeq #0
+flow n2[0:0] -> n11[31:0] ProcessSeq #0
+flow n2[0:0] -> n12[31:0] ProcessSeq #0
+flow n2[0:0] -> n16[1:0] ProcessSeq #0
+flow n3[0:0] -> n10[0:0] ProcessSeq #0
+flow n4[31:0] -> n11[31:0] ProcessSeq #0
+flow n5[31:0] -> n12[31:0] ProcessSeq #0
+flow n13[0:0] -> n8[0:0] ProcessSeq #0
+flow n13[0:0] -> n9[0:0] ProcessSeq #0
+flow n13[0:0] -> n7[31:0] ProcessSeq #0
+flow n13[0:0] -> n16[1:0] ProcessSeq #0
+flow n13[0:0] -> n6[0:0] Assign #1
+flow n14[31:0] -> n7[31:0] ProcessSeq #0
+flow n16[1:0] -> n8[0:0] ProcessSeq #0
+flow n16[1:0] -> n10[0:0] ProcessSeq #0
+flow n16[1:0] -> n11[31:0] ProcessSeq #0
+flow n16[1:0] -> n12[31:0] ProcessSeq #0
+flow n16[1:0] -> n16[1:0] ProcessSeq #0
+flow n16[1:0] -> n9[0:0] ProcessSeq #0
+flow n16[1:0] -> n7[31:0] ProcessSeq #0
+flow n16[1:0] -> n6[0:0] Assign #1
+##### rv_apb_xbar
+module rv_apb_xbar (schema v3)
+key H6
+iface H7
+source <fx>/mini_riscv/rv_apb.sv:48-48
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 32, signed: false }
+port 0 clk Input ty=0 net=0
+port 1 rst_n Input ty=0 net=1
+port 2 m_psel Input ty=0 net=2
+port 3 m_penable Input ty=0 net=3
+port 4 m_pwrite Input ty=0 net=4
+port 5 m_paddr Input ty=1 net=5
+port 6 m_pwdata Input ty=1 net=6
+port 7 m_pready Output ty=0 net=7
+port 8 m_prdata Output ty=1 net=8
+port 9 m_pslverr Output ty=0 net=9
+port 10 t0_psel Output ty=0 net=10
+port 11 t0_penable Output ty=0 net=11
+port 12 t0_pwrite Output ty=0 net=12
+port 13 t0_paddr Output ty=1 net=13
+port 14 t0_pwdata Output ty=1 net=14
+port 15 t0_pready Input ty=0 net=15
+port 16 t0_prdata Input ty=1 net=16
+port 17 t1_psel Output ty=0 net=17
+port 18 t1_penable Output ty=0 net=18
+port 19 t1_pwrite Output ty=0 net=19
+port 20 t1_paddr Output ty=1 net=20
+port 21 t1_pwdata Output ty=1 net=21
+port 22 t1_pready Input ty=0 net=22
+port 23 t1_prdata Input ty=1 net=23
+net 0 clk Port ty=0 w=1
+net 1 rst_n Port ty=0 w=1
+net 2 m_psel Port ty=0 w=1
+net 3 m_penable Port ty=0 w=1
+net 4 m_pwrite Port ty=0 w=1
+net 5 m_paddr Port ty=1 w=32
+net 6 m_pwdata Port ty=1 w=32
+net 7 m_pready Port ty=0 w=1
+net 8 m_prdata Port ty=1 w=32
+net 9 m_pslverr Port ty=0 w=1
+net 10 t0_psel Port ty=0 w=1
+net 11 t0_penable Port ty=0 w=1
+net 12 t0_pwrite Port ty=0 w=1
+net 13 t0_paddr Port ty=1 w=32
+net 14 t0_pwdata Port ty=1 w=32
+net 15 t0_pready Port ty=0 w=1
+net 16 t0_prdata Port ty=1 w=32
+net 17 t1_psel Port ty=0 w=1
+net 18 t1_penable Port ty=0 w=1
+net 19 t1_pwrite Port ty=0 w=1
+net 20 t1_paddr Port ty=1 w=32
+net 21 t1_pwdata Port ty=1 w=32
+net 22 t1_pready Port ty=0 w=1
+net 23 t1_prdata Port ty=1 w=32
+net 24 sel0 Reg ty=0 w=1
+net 25 sel1 Reg ty=0 w=1
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 Port #2 [0:0]
+drv n3 Port #3 [0:0]
+drv n4 Port #4 [0:0]
+drv n5 Port #5 [31:0]
+drv n6 Port #6 [31:0]
+drv n7 Assign #12 [0:0]
+drv n8 Assign #13 [31:0]
+drv n9 Assign #14 [0:0]
+drv n10 Assign #2 [0:0]
+drv n11 Assign #4 [0:0]
+drv n12 Assign #6 [0:0]
+drv n13 Assign #8 [31:0]
+drv n14 Assign #10 [31:0]
+drv n15 Port #15 [0:0]
+drv n16 Port #16 [31:0]
+drv n17 Assign #3 [0:0]
+drv n18 Assign #5 [0:0]
+drv n19 Assign #7 [0:0]
+drv n20 Assign #9 [31:0]
+drv n21 Assign #11 [31:0]
+drv n22 Port #22 [0:0]
+drv n23 Port #23 [31:0]
+drv n24 Assign #0 [0:0]
+drv n25 Assign #1 [0:0]
+flow n2[0:0] -> n10[0:0] Assign #2
+flow n2[0:0] -> n17[0:0] Assign #3
+flow n2[0:0] -> n9[0:0] Assign #14
+flow n3[0:0] -> n11[0:0] Assign #4
+flow n3[0:0] -> n18[0:0] Assign #5
+flow n3[0:0] -> n9[0:0] Assign #14
+flow n4[0:0] -> n12[0:0] Assign #6
+flow n4[0:0] -> n19[0:0] Assign #7
+flow n5[15:12] -> n24[0:0] Assign #0
+flow n5[15:12] -> n25[0:0] Assign #1
+flow n5[31:0] -> n13[31:0] Assign #8
+flow n5[31:0] -> n20[31:0] Assign #9
+flow n6[31:0] -> n14[31:0] Assign #10
+flow n6[31:0] -> n21[31:0] Assign #11
+flow n15[0:0] -> n7[0:0] Assign #12
+flow n16[31:0] -> n8[31:0] Assign #13
+flow n22[0:0] -> n7[0:0] Assign #12
+flow n23[31:0] -> n8[31:0] Assign #13
+flow n24[0:0] -> n10[0:0] Assign #2
+flow n24[0:0] -> n7[0:0] Assign #12
+flow n24[0:0] -> n8[31:0] Assign #13
+flow n24[0:0] -> n9[0:0] Assign #14
+flow n25[0:0] -> n17[0:0] Assign #3
+flow n25[0:0] -> n7[0:0] Assign #12
+flow n25[0:0] -> n8[31:0] Assign #13
+flow n25[0:0] -> n9[0:0] Assign #14
+##### rv_apb_timer
+module rv_apb_timer (schema v3)
+key H8
+iface H9
+source <fx>/mini_riscv/rv_apb.sv:87-87
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 32, signed: false }
+port 0 pclk Input ty=0 net=0
+port 1 presetn Input ty=0 net=1
+port 2 s_psel Input ty=0 net=2
+port 3 s_penable Input ty=0 net=3
+port 4 s_pwrite Input ty=0 net=4
+port 5 s_paddr Input ty=1 net=5
+port 6 s_pwdata Input ty=1 net=6
+port 7 s_pready Output ty=0 net=7
+port 8 s_prdata Output ty=1 net=8
+port 9 irq Output ty=0 net=9
+net 0 pclk Port ty=0 w=1
+net 1 presetn Port ty=0 w=1
+net 2 s_psel Port ty=0 w=1
+net 3 s_penable Port ty=0 w=1
+net 4 s_pwrite Port ty=0 w=1
+net 5 s_paddr Port ty=1 w=32
+net 6 s_pwdata Port ty=1 w=32
+net 7 s_pready Port ty=0 w=1
+net 8 s_prdata Port ty=1 w=32
+net 9 irq Port ty=0 w=1
+net 10 cnt Reg ty=1 w=32
+net 11 cmp Reg ty=1 w=32
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 Port #2 [0:0]
+drv n3 Port #3 [0:0]
+drv n4 Port #4 [0:0]
+drv n5 Port #5 [31:0]
+drv n6 Port #6 [31:0]
+drv n7 Assign #1 [0:0]
+drv n8 Assign #2 [31:0]
+drv n9 Assign #3 [0:0]
+drv n10 Process #0 [31:0]
+drv n11 Process #0 [31:0]
+flow n1[0:0] -> n10[31:0] ProcessSeq #0
+flow n1[0:0] -> n11[31:0] ProcessSeq #0
+flow n2[0:0] -> n10[31:0] ProcessSeq #0
+flow n2[0:0] -> n11[31:0] ProcessSeq #0
+flow n3[0:0] -> n10[31:0] ProcessSeq #0
+flow n3[0:0] -> n11[31:0] ProcessSeq #0
+flow n4[0:0] -> n10[31:0] ProcessSeq #0
+flow n4[0:0] -> n11[31:0] ProcessSeq #0
+flow n5[3:2] -> n10[31:0] ProcessSeq #0
+flow n5[3:2] -> n11[31:0] ProcessSeq #0
+flow n5[3:2] -> n8[31:0] Assign #2
+flow n6[31:0] -> n10[31:0] ProcessSeq #0
+flow n6[31:0] -> n11[31:0] ProcessSeq #0
+flow n10[31:0] -> n10[31:0] ProcessSeq #0
+flow n10[31:0] -> n8[31:0] Assign #2
+flow n10[31:0] -> n9[0:0] Assign #3
+flow n11[31:0] -> n8[31:0] Assign #2
+flow n11[31:0] -> n9[0:0] Assign #3
+##### rv_apb_gpio
+module rv_apb_gpio (schema v3)
+key H10
+iface H11
+source <fx>/mini_riscv/rv_apb.sv:115-115
+param N Param ty=0 = 8 overridden=true
+type 0: Scalar { width: 32, signed: true }
+type 1: Scalar { width: 1, signed: false }
+type 2: Scalar { width: 32, signed: false }
+type 3: Scalar { width: 8, signed: false }
+port 0 pclk Input ty=1 net=0
+port 1 presetn Input ty=1 net=1
+port 2 s_psel Input ty=1 net=2
+port 3 s_penable Input ty=1 net=3
+port 4 s_pwrite Input ty=1 net=4
+port 5 s_paddr Input ty=2 net=5
+port 6 s_pwdata Input ty=2 net=6
+port 7 s_pready Output ty=1 net=7
+port 8 s_prdata Output ty=2 net=8
+port 9 gpio_o Output ty=3 net=9
+net 0 pclk Port ty=1 w=1
+net 1 presetn Port ty=1 w=1
+net 2 s_psel Port ty=1 w=1
+net 3 s_penable Port ty=1 w=1
+net 4 s_pwrite Port ty=1 w=1
+net 5 s_paddr Port ty=2 w=32
+net 6 s_pwdata Port ty=2 w=32
+net 7 s_pready Port ty=1 w=1
+net 8 s_prdata Port ty=2 w=32
+net 9 gpio_o Port ty=3 w=8
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [0:0]
+drv n2 Port #2 [0:0]
+drv n3 Port #3 [0:0]
+drv n4 Port #4 [0:0]
+drv n5 Port #5 [31:0]
+drv n6 Port #6 [31:0]
+drv n7 Assign #1 [0:0]
+drv n8 Assign #2 [31:0]
+drv n9 Process #0 [7:0]
+flow n1[0:0] -> n9[7:0] ProcessSeq #0
+flow n2[0:0] -> n9[7:0] ProcessSeq #0
+flow n3[0:0] -> n9[7:0] ProcessSeq #0
+flow n4[0:0] -> n9[7:0] ProcessSeq #0
+flow n6[7:0] -> n9[7:0] ProcessSeq #0
+flow n9[7:0] -> n8[31:0] Assign #2

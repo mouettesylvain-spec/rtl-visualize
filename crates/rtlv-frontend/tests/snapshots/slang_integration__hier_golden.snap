@@ -1,0 +1,12 @@
+---
+source: crates/rtlv-frontend/tests/slang_integration.rs
+expression: dump(&d)
+---
+[0] top #() @ ../../tests/fixtures/hier.sv:12
+[1] mid #(N=3,W=16) @ ../../tests/fixtures/hier.sv:4
+[2] leaf #(W=16) @ ../../tests/fixtures/hier.sv:1
+edge 0 -u_mid[]-> 1
+edge 1 -u[g[0].u]-> 2
+edge 1 -u[g[1].u]-> 2
+edge 1 -u[g[2].u]-> 2
+unresolved: []

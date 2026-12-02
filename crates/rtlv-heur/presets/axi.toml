@@ -1,0 +1,47 @@
+schema_version = 1
+
+# Order matters for ties: Lite < AXI4 < ACE-lite (a superset wins by member count).
+
+[[bundle]]
+name = "AXI4-Lite"
+match = '^(?P<pfx>.*?)(?P<sig>awaddr|awprot|awvalid|awready|wdata|wstrb|wvalid|wready|bresp|bvalid|bready|araddr|arprot|arvalid|arready|rdata|rresp|rvalid|rready)$'
+group_by = "pfx"
+min_members = 4
+required = ["awvalid", "wvalid", "bvalid", "arvalid", "rvalid"]
+color = "accent-axi"
+[bundle.roles]
+master = ["awaddr", "awprot", "awvalid", "wdata", "wstrb", "wvalid", "bready", "araddr", "arprot", "arvalid", "rready"]
+slave = ["awready", "wready", "bresp", "bvalid", "arready", "rdata", "rresp", "rvalid"]
+
+[[bundle]]
+name = "AXI4"
+match = '^(?P<pfx>.*?)(?P<sig>aw(?:id|addr|len|size|burst|lock|cache|prot|qos|region|user|valid|ready)|ar(?:id|addr|len|size|burst|lock|cache|prot|qos|region|user|valid|ready)|w(?:id|data|strb|last|user|valid|ready)|b(?:id|resp|user|valid|ready)|r(?:id|data|resp|last|user|valid|ready))$'
+group_by = "pfx"
+min_members = 4
+required = ["awvalid", "wvalid", "bvalid", "arvalid", "rvalid"]
+color = "accent-axi"
+[bundle.roles]
+master = ["awid", "awaddr", "awlen", "awsize", "awburst", "awlock", "awcache", "awprot", "awqos", "awregion", "awuser", "awvalid", "wid", "wdata", "wstrb", "wlast", "wuser", "wvalid", "bready", "arid", "araddr", "arlen", "arsize", "arburst", "arlock", "arcache", "arprot", "arqos", "arregion", "aruser", "arvalid", "rready"]
+slave = ["awready", "wready", "bid", "bresp", "buser", "bvalid", "arready", "rid", "rdata", "rresp", "rlast", "ruser", "rvalid"]
+
+[[bundle]]
+name = "ACE-lite"
+match = '^(?P<pfx>.*?)(?P<sig>aw(?:id|addr|len|size|burst|lock|cache|prot|qos|region|user|valid|ready|snoop|domain|bar|unique)|ar(?:id|addr|len|size|burst|lock|cache|prot|qos|region|user|valid|ready|snoop|domain|bar)|w(?:id|data|strb|last|user|valid|ready)|b(?:id|resp|user|valid|ready)|r(?:id|data|resp|last|user|valid|ready))$'
+group_by = "pfx"
+min_members = 4
+required = ["awvalid", "wvalid", "bvalid", "arvalid", "rvalid"]
+color = "accent-axi"
+[bundle.roles]
+master = ["awid", "awaddr", "awlen", "awsize", "awburst", "awlock", "awcache", "awprot", "awqos", "awregion", "awuser", "awvalid", "awsnoop", "awdomain", "awbar", "awunique", "wid", "wdata", "wstrb", "wlast", "wuser", "wvalid", "bready", "arid", "araddr", "arlen", "arsize", "arburst", "arlock", "arcache", "arprot", "arqos", "arregion", "aruser", "arvalid", "arsnoop", "ardomain", "arbar", "rready"]
+slave = ["awready", "wready", "bid", "bresp", "buser", "bvalid", "arready", "rid", "rdata", "rresp", "rlast", "ruser", "rvalid"]
+
+[[bundle]]
+name = "AXI-Stream"
+match = '^(?P<pfx>.*?)(?P<sig>tdata|tvalid|tready|tlast|tkeep|tstrb|tid|tdest|tuser|twakeup)$'
+group_by = "pfx"
+min_members = 3
+required = ["tvalid"]
+color = "accent-axis"
+[bundle.roles]
+master = ["tdata", "tvalid", "tlast", "tkeep", "tstrb", "tid", "tdest", "tuser", "twakeup"]
+slave = ["tready"]

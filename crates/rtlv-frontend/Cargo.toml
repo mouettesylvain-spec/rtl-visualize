@@ -1,0 +1,16 @@
+[package]
+name = "rtlv-frontend"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+thiserror = "2"
+serde_json = "1.0.154"
+serde = { version = "1.0.229", features = ["derive"] }
+tempfile = "3"
+rtlv-db = { path = "../rtlv-db" }
+rayon = "1"
+blake3 = "1"
+
+[dev-dependencies]
+insta = "1"

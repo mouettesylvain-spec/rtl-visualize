@@ -1,0 +1,41 @@
+---
+source: crates/rtlv-frontend/tests/build_design.rs
+expression: golden_text(& b)
+---
+##### mc_top
+module mc_top (schema v3)
+key H0
+iface H1
+source <fx>/missing_child/top.sv:5-5
+type 0: Scalar { width: 1, signed: false }
+port 0 a Input ty=0 net=0
+port 1 y Output ty=0 net=1
+port 2 z Output ty=0 net=2
+net 0 a Port ty=0 w=1
+net 1 y Port ty=0 w=1
+net 2 z Port ty=0 w=1
+net 3 w Reg ty=0 w=1
+inst 0 u_ok gen='' [] resolved key=H2 iface=H3
+inst 1 u_ghost gen='' [] unresolved mc_ghost
+conn i0.p0 <- n0[0:0]
+conn i0.p1 <- n1[0:0]
+uconn i1.in Some(Input) <- n0[0:0]
+uconn i1.out Some(Output) <- n3[0:0]
+drv n0 Port #0 [0:0]
+drv n1 InstanceOutput #0 [0:0]
+drv n2 Assign #0 [0:0]
+flow n3[0:0] -> n2[0:0] Assign #0
+REPORT UnresolvedInstance inst=Some("u_ghost") port=None line=9 definition `mc_ghost` not found; 2 connection(s) recorded by port name
+##### mc_leaf
+module mc_leaf (schema v3)
+key H2
+iface H3
+source <fx>/missing_child/top.sv:1-1
+type 0: Scalar { width: 1, signed: false }
+port 0 a Input ty=0 net=0
+port 1 y Output ty=0 net=1
+net 0 a Port ty=0 w=1
+net 1 y Port ty=0 w=1
+drv n0 Port #0 [0:0]
+drv n1 Assign #0 [0:0]
+flow n0[0:0] -> n1[0:0] Assign #0

@@ -1,0 +1,20 @@
+# 07 Testing policy  _(owner: qa-engineer · status: v1)_
+**No task is DONE without the tests listed in its brief.** QA agent reviews coverage vs acceptance criteria.
+- Unit tests in owning crate; `proptest` for round-trips, hash stability, losslessness (expand(collapse(x))==x), regex edge cases.
+- Golden/snapshot (`insta`) for ModuleDb dumps, bundled views, layout output.
+- Incremental: leaf body change -> parent DB bytes identical; leaf port change -> parent rebuilt.
+- Frontend integration vs real slang (`RTLV_SLANG`; skip with explicit message if absent).
+- Fixtures (`tests/fixtures/`): hier (exists), generates/params, packages, structs, interfaces+modports, APB/AXI/AHB prefixed buses, missing child, recursive params, mini-RISC-V core (pipeline + CSR + custom-extension unit).
+- Benchmarks (`criterion`) with thresholds from 00; synthetic generator for N instances / M nets.
+- Render: headless wgpu (software adapter) snapshots per theme; picking. UI: egui interaction tests. Theme contrast unit tests.
+- Gate: `scripts/check.sh` = fmt, clippy -D warnings, test, bench-smoke.
+
+## Fixture validation (T7a)
+`scripts/validate_fixtures.sh` runs slang on every fixture (top from each README `**Top:**` line; `RTLV_SLANG` overrides binary) plus the synthetic generator at 100 and 10000 instances; `errors/*.sv` must fail. Exits non-zero on any mismatch. Fixture catalog: `tests/fixtures/README.md`; per-fixture `expected.md` lists the DB content a correct frontend must produce.
+
+## Benchmarks and CI gate (T7b)
+- Crate `crates/rtlv-bench` (depends on db, frontend, heur, layout only). `benches/budgets.rs` (no statistics, plain main) measures each workload (median of 5) and exits non-zero in release when a budget is exceeded; `benches/criterion.rs` holds the statistical criterion benches (`-- --test` = run once, smoke).
+- Budgets enforced: db write+open 100k nets < 1 s (T1); `Design::trace` 1k instances < 100 ms cold and warm (00); `build_view` 10k ports with `all_presets()` < 50 ms (T3a); `merge_parallel_edges` 10k instances < 100 ms (T3c); layout 500 nodes/1000 edges < 200 ms (00); frontend build of `gen_synthetic` 10k instances < 90 s (00 cold-build budget, slang+build). Info only: db open, mini_riscv build.
+- Frontend benches/tests need slang (`RTLV_SLANG`) and python3; they skip with a message otherwise. Debug builds report but do not enforce budgets.
+- `scripts/bench_smoke.sh` = budgets bench + criterion `--test`. `scripts/check.sh [--bench]` = fmt, clippy -D warnings, test, and with `--bench` the smoke run.
+- Cross-crate integration tests: `crates/rtlv-bench/tests/cross_crate.rs` (slang -> frontend -> Design/trace -> heur with `all_presets()` -> layout on the fixture corpus). Coverage review of finished tasks: `docs/handoffs/T7b-review.md`.

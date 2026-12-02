@@ -1,0 +1,474 @@
+//! Canvas abstraction: the app talks to the central view only through [`CanvasBackend`], so the
+//! panels are testable with [`FakeCanvas`] and the wgpu renderer is plugged in by [`RenderCanvas`].
+//! Camera and input behaviour live in [`crate::view`].
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
+
+use rtlv_render::{Id, Theme};
+use rtlv_scene::{IdTarget, ModuleScene};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasEvent {
+    Click(Id),
+    DoubleClick(Id),
+    Background,
+    /// Wheel / pinch zoomed far into a box: dive.
+    ZoomInto(Id),
+    /// Wheel / pinch zoomed far out of the focus module: go up.
+    ZoomOut,
+}
+
+/// Camera commands issued by buttons and keys.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CanvasCmd {
+    Fit,
+    ZoomIn,
+    ZoomOut,
+    /// 100 %: one world unit per logical pixel.
+    ActualSize,
+    /// Glide in a direction (unit vector, screen axes).
+    Pan(f32, f32),
+}
+
+/// Observable camera state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewInfo {
+    pub viewport_px: [f32; 2],
+    /// Logical pixels per world unit.
+    pub zoom: f32,
+    pub target: [f32; 2],
+    /// Zoom that would fit the focus module.
+    pub fit_zoom: f32,
+    pub animating: bool,
+    /// A resize refits (the user has not moved the view since the last fit).
+    pub following_fit: bool,
+}
+
+pub trait CanvasBackend {
+    /// A new focus scene replaces the previous one (the camera flies or stays).
+    fn set_scene(&mut self, scene: Arc<ModuleScene>);
+    fn set_selection(&mut self, id: Option<Id>);
+    /// Colours to draw with (called every frame while a theme cross-fade runs).
+    fn set_theme(&mut self, theme: &Theme);
+    /// Animate the camera to the item.
+    fn fly_to(&mut self, id: Id);
+    /// Items drawn with the trace highlight (replaces the previous set; empty clears).
+    fn set_highlight(&mut self, ids: HashSet<Id>);
+    fn command(&mut self, cmd: CanvasCmd);
+    /// Draw into `ui` (the whole central area) and report user interaction.
+    fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent>;
+    /// One-line frame statistics for the HUD.
+    fn hud(&self) -> String;
+    /// Camera state, if this backend has a camera.
+    fn view_info(&self) -> Option<ViewInfo> {
+        None
+    }
+}
+
+/// Record of everything the app did to a [`FakeCanvas`] (shared with the test).
+#[derive(Default, Debug)]
+pub struct FakeState {
+    pub scenes: usize,
+    pub boxes: Vec<String>,
+    pub selection: Option<Id>,
+    pub dark: Option<bool>,
+    pub flies: Vec<Id>,
+    pub highlight: HashSet<Id>,
+    pub shows: usize,
+    pub commands: Vec<CanvasCmd>,
+    /// Events returned by the next `show`.
+    pub queued: Vec<CanvasEvent>,
+}
+
+#[derive(Clone, Default)]
+pub struct FakeCanvas(pub Arc<Mutex<FakeState>>);
+
+impl CanvasBackend for FakeCanvas {
+    fn set_scene(&mut self, scene: Arc<ModuleScene>) {
+        let mut s = self.0.lock().unwrap();
+        s.scenes += 1;
+        s.boxes = child_boxes(&scene).into_iter().map(|b| b.1).collect();
+    }
+    fn set_selection(&mut self, id: Option<Id>) {
+        self.0.lock().unwrap().selection = id;
+    }
+    fn set_theme(&mut self, theme: &Theme) {
+        self.0.lock().unwrap().dark = Some(theme.light < 0.5);
+    }
+    fn command(&mut self, cmd: CanvasCmd) {
+        self.0.lock().unwrap().commands.push(cmd);
+    }
+    fn fly_to(&mut self, id: Id) {
+        self.0.lock().unwrap().flies.push(id);
+    }
+    fn set_highlight(&mut self, ids: HashSet<Id>) {
+        self.0.lock().unwrap().highlight = ids;
+    }
+    fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent> {
+        let mut s = self.0.lock().unwrap();
+        s.shows += 1;
+        ui.label("fake canvas");
+        std::mem::take(&mut s.queued)
+    }
+    fn hud(&self) -> String {
+        "fake".to_owned()
+    }
+}
+
+/// (id, name) of every child box of the focus scene.
+pub fn child_boxes(scene: &ModuleScene) -> Vec<(Id, String)> {
+    scene
+        .render_scene
+        .modules
+        .iter()
+        .filter(|m| {
+            matches!(
+                scene.ids.get(m.id),
+                Some(IdTarget::Module { inst: Some(_) })
+            )
+        })
+        .map(|m| (m.id, m.name.clone()))
+        .collect()
+}
+
+/// Minimal egui-only fallback: the child boxes as a clickable list. Used when no GPU is
+/// available (and as the default canvas of headless tests of the real app wiring).
+#[derive(Default)]
+pub struct ListCanvas {
+    boxes: Vec<(Id, String)>,
+    selection: Option<Id>,
+}
+
+impl CanvasBackend for ListCanvas {
+    fn set_scene(&mut self, scene: Arc<ModuleScene>) {
+        self.boxes = child_boxes(&scene);
+        self.selection = None;
+    }
+    fn set_selection(&mut self, id: Option<Id>) {
+        self.selection = id;
+    }
+    fn set_theme(&mut self, _theme: &Theme) {}
+    fn command(&mut self, _cmd: CanvasCmd) {}
+    fn fly_to(&mut self, _id: Id) {}
+    fn set_highlight(&mut self, _ids: HashSet<Id>) {}
+    fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent> {
+        let mut ev = Vec::new();
+        ui.weak("No GPU canvas: child boxes of the focus module");
+        for (id, name) in &self.boxes {
+            let r = ui.selectable_label(self.selection == Some(*id), format!("box {name}"));
+            if r.double_clicked() {
+                ev.push(CanvasEvent::DoubleClick(*id));
+            } else if r.clicked() {
+                ev.push(CanvasEvent::Click(*id));
+            }
+        }
+        ev
+    }
+    fn hud(&self) -> String {
+        format!("list canvas, {} boxes", self.boxes.len())
+    }
+}
+
+// ------------------------------------------------------------------ GPU canvas
+
+pub use gpu::RenderCanvas;
+
+mod gpu {
+    use super::*;
+    use crate::view::{Gate, HoverGate, View};
+    use eframe::egui_wgpu::{self, CallbackTrait};
+    use rtlv_render::renderer::PickHandle;
+    use rtlv_render::{Camera, Renderer};
+
+    /// Per-frame data handed to the paint callback. The `Renderer` itself lives in egui-wgpu's
+    /// callback resources (it needs the device owned by eframe).
+    struct Frame {
+        scene: Arc<ModuleScene>,
+        camera: Camera,
+        theme: Theme,
+        size_px: (u32, u32),
+        hover: Option<Id>,
+        selection: Option<Id>,
+        highlight: HashSet<Id>,
+    }
+
+    impl CallbackTrait for Frame {
+        fn prepare(
+            &self,
+            _device: &egui_wgpu::wgpu::Device,
+            _queue: &egui_wgpu::wgpu::Queue,
+            _screen: &egui_wgpu::ScreenDescriptor,
+            _encoder: &mut egui_wgpu::wgpu::CommandEncoder,
+            res: &mut egui_wgpu::CallbackResources,
+        ) -> Vec<egui_wgpu::wgpu::CommandBuffer> {
+            if let Some(r) = res.get_mut::<Renderer>() {
+                r.set_hover(self.hover);
+                r.select(self.selection);
+                r.set_highlight(&self.highlight);
+                r.prepare(
+                    self.size_px,
+                    &self.scene.render_scene,
+                    &self.camera,
+                    &self.theme,
+                );
+            }
+            Vec::new()
+        }
+
+        fn paint(
+            &self,
+            info: egui::PaintCallbackInfo,
+            pass: &mut egui_wgpu::wgpu::RenderPass<'static>,
+            res: &egui_wgpu::CallbackResources,
+        ) {
+            if let Some(r) = res.get::<Renderer>() {
+                // the host pass covers the whole window: restrict to the canvas rect
+                let v = info.viewport_in_pixels();
+                pass.set_viewport(
+                    v.left_px as f32,
+                    v.top_px as f32,
+                    v.width_px as f32,
+                    v.height_px as f32,
+                    0.0,
+                    1.0,
+                );
+                r.paint(pass);
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum PickFor {
+        Hover,
+        Click,
+        DoubleClick,
+    }
+
+    /// What the last painted frame showed besides the camera.
+    #[derive(PartialEq)]
+    struct Painted {
+        key: crate::view::ViewKey,
+        hover: Option<Id>,
+        selection: Option<Id>,
+        highlight: usize,
+        theme: Theme,
+    }
+
+    /// wgpu renderer (rtlv-render) embedded through an egui paint callback.
+    pub struct RenderCanvas {
+        /// `None`: headless (camera and input behave the same, nothing is drawn or picked).
+        state: Option<egui_wgpu::RenderState>,
+        view: View,
+        theme: Theme,
+        selection: Option<Id>,
+        highlight: HashSet<Id>,
+        hover: Option<Id>,
+        pending_pick: Option<(PickHandle, PickFor)>,
+        gate: HoverGate,
+        painted: Option<Painted>,
+        stats: String,
+    }
+
+    impl RenderCanvas {
+        /// `None` if eframe was not started with the wgpu backend.
+        pub fn new(cc: &eframe::CreationContext<'_>) -> Option<RenderCanvas> {
+            let state = cc.wgpu_render_state.clone()?;
+            let r = Renderer::with_device(
+                Arc::new(state.device.clone()),
+                Arc::new(state.queue.clone()),
+                state.target_format,
+            );
+            state.renderer.write().callback_resources.insert(r);
+            Some(Self::with_state(Some(state)))
+        }
+
+        /// The real camera and input handling without a GPU (tests).
+        pub fn headless() -> RenderCanvas {
+            Self::with_state(None)
+        }
+
+        fn with_state(state: Option<egui_wgpu::RenderState>) -> RenderCanvas {
+            RenderCanvas {
+                state,
+                view: View::default(),
+                theme: Theme::dark(),
+                selection: None,
+                highlight: HashSet::new(),
+                hover: None,
+                pending_pick: None,
+                gate: HoverGate::default(),
+                painted: None,
+                stats: String::new(),
+            }
+        }
+
+        /// Resolve the outstanding pick and issue the next one.
+        fn pick(
+            &mut self,
+            ui: &egui::Ui,
+            rect: egui::Rect,
+            resp: &egui::Response,
+        ) -> Vec<CanvasEvent> {
+            let mut events = Vec::new();
+            let Some(state) = self.state.clone() else {
+                return events;
+            };
+            if let Some((mut h, why)) = self.pending_pick.take() {
+                match h.try_get() {
+                    None => self.pending_pick = Some((h, why)),
+                    Some(id) => match (why, id) {
+                        (PickFor::Hover, id) => self.hover = id,
+                        (PickFor::Click, Some(id)) => events.push(CanvasEvent::Click(id)),
+                        (PickFor::DoubleClick, Some(id)) => {
+                            events.push(CanvasEvent::DoubleClick(id))
+                        }
+                        (PickFor::DoubleClick, None) => self.view.command(CanvasCmd::Fit),
+                        (PickFor::Click, None) => events.push(CanvasEvent::Background),
+                    },
+                }
+            }
+            let ppp = ui.ctx().pixels_per_point();
+            let to_px = |p: egui::Pos2| ((p - rect.min) * ppp).to_pos2();
+            let clicked = if resp.double_clicked() {
+                Some(PickFor::DoubleClick)
+            } else if resp.clicked() {
+                Some(PickFor::Click)
+            } else {
+                None
+            };
+            let Some(key) = self.view.key() else {
+                return events;
+            };
+            let moving = self.view.is_animating() || resp.dragged();
+            let gate = self.gate.step(
+                resp.hover_pos().map(|p| {
+                    let p = to_px(p);
+                    [p.x, p.y]
+                }),
+                key,
+                moving,
+            );
+            if resp.hover_pos().is_none() {
+                self.hover = None;
+            }
+            let request = match clicked {
+                // a click supersedes whatever hover request is in flight
+                Some(why) => resp.interact_pointer_pos().map(|p| (to_px(p), why)),
+                None if self.pending_pick.is_none() && gate == Gate::Pick => {
+                    resp.hover_pos().map(|p| (to_px(p), PickFor::Hover))
+                }
+                None => None,
+            };
+            if clicked.is_none() && gate == Gate::Pick && self.pending_pick.is_some() {
+                self.gate.forget();
+            }
+            if let Some((p, why)) = request
+                && let Some(r) = state
+                    .renderer
+                    .write()
+                    .callback_resources
+                    .get_mut::<Renderer>()
+            {
+                self.pending_pick = Some((r.pick_async(p.x, p.y), why));
+            }
+            if self.pending_pick.is_some() || gate == Gate::Settle {
+                ui.ctx().request_repaint();
+            }
+            events
+        }
+    }
+
+    impl CanvasBackend for RenderCanvas {
+        fn set_scene(&mut self, scene: Arc<ModuleScene>) {
+            self.hover = None;
+            self.selection = None;
+            self.highlight.clear();
+            // an outstanding pick refers to the ids of the old scene
+            self.pending_pick = None;
+            self.view.set_scene(scene);
+        }
+        fn set_highlight(&mut self, ids: HashSet<Id>) {
+            self.highlight = ids;
+        }
+        fn set_selection(&mut self, id: Option<Id>) {
+            self.selection = id;
+        }
+        fn set_theme(&mut self, theme: &Theme) {
+            self.theme = theme.clone();
+        }
+        fn fly_to(&mut self, id: Id) {
+            self.view.fly_to(id);
+        }
+        fn command(&mut self, cmd: CanvasCmd) {
+            self.view.command(cmd);
+        }
+        fn view_info(&self) -> Option<ViewInfo> {
+            self.view.info()
+        }
+        fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent> {
+            let (rect, resp) =
+                ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+            let mut events = self.view.interact(ui, rect, &resp);
+            if resp.dragged() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if self.hover.is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            events.extend(self.pick(ui, rect, &resp));
+            if self.state.is_none() && resp.double_clicked() {
+                self.view.command(CanvasCmd::Fit);
+            }
+            let (Some(scene), Some(camera), Some(key)) = (
+                self.view.scene().cloned(),
+                self.view.camera().cloned(),
+                self.view.key(),
+            ) else {
+                return events;
+            };
+            // anything that changed since the last frame starts a fade or morph in the renderer,
+            // which only reports itself on the following frame
+            let painted = Painted {
+                key,
+                hover: self.hover,
+                selection: self.selection,
+                highlight: self.highlight.len(),
+                theme: self.theme.clone(),
+            };
+            if self.painted.as_ref() != Some(&painted) {
+                self.painted = Some(painted);
+                ui.ctx().request_repaint();
+            }
+            let Some(state) = &self.state else {
+                return events;
+            };
+            let size = self.view.size_px();
+            ui.painter().add(egui_wgpu::Callback::new_paint_callback(
+                rect,
+                Frame {
+                    scene,
+                    camera,
+                    theme: self.theme.clone(),
+                    size_px: (size[0], size[1]),
+                    hover: self.hover,
+                    selection: self.selection,
+                    highlight: self.highlight.clone(),
+                },
+            ));
+            if let Some(r) = state.renderer.read().callback_resources.get::<Renderer>() {
+                if r.is_animating() {
+                    ui.ctx().request_repaint(); // scene swap or hover fade in progress
+                }
+                let s = r.stats();
+                self.stats = format!(
+                    "{:.1} ms cpu · {} prims · {} draws",
+                    s.cpu_ms, s.visible_prims, s.draw_calls
+                );
+            }
+            events
+        }
+        fn hud(&self) -> String {
+            self.stats.clone()
+        }
+    }
+}

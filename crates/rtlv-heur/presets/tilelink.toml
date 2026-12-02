@@ -1,0 +1,12 @@
+schema_version = 1
+
+[[bundle]]
+name = "TileLink"
+match = '^(?P<pfx>(?:.*?_)?)(?P<sig>[a-e]_(?:opcode|param|size|source|address|mask|data|corrupt|valid|ready|sink|denied))$'
+group_by = "pfx"
+min_members = 4
+required = ["a_valid", "d_valid"]
+color = "accent-tl"
+[bundle.roles]
+master = ["a_opcode", "a_param", "a_size", "a_source", "a_address", "a_mask", "a_data", "a_corrupt", "a_valid", "d_ready"]
+slave = ["a_ready", "d_opcode", "d_param", "d_size", "d_source", "d_sink", "d_data", "d_corrupt", "d_denied", "d_valid"]

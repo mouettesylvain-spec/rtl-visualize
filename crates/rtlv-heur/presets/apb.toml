@@ -1,0 +1,10 @@
+schema_version = 1
+
+[[bundle]]
+name = "APB"
+match = '^(?P<pfx>.*?)p(?P<sig>sel|enable|write|addr|wdata|rdata|ready|slverr|nse|strb|prot)$'
+group_by = "pfx"
+min_members = 3
+required = ["sel", "enable"]
+roles = { master = ["sel", "enable", "write", "addr", "wdata", "strb", "prot", "nse"], slave = ["rdata", "ready", "slverr"] }
+color = "accent-apb"

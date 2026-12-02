@@ -1,0 +1,72 @@
+---
+source: crates/rtlv-heur/tests/t3a.rs
+expression: v
+---
+BundledView {
+    items: [
+        Single(
+            PortId(
+                0,
+            ),
+        ),
+        Single(
+            PortId(
+                1,
+            ),
+        ),
+        Bundle(
+            Bundle {
+                name: "u0",
+                kind: "APB",
+                role: Master,
+                members: [
+                    PortId(
+                        2,
+                    ),
+                    PortId(
+                        3,
+                    ),
+                    PortId(
+                        4,
+                    ),
+                    PortId(
+                        5,
+                    ),
+                    PortId(
+                        6,
+                    ),
+                    PortId(
+                        7,
+                    ),
+                    PortId(
+                        8,
+                    ),
+                ],
+                incomplete: false,
+                missing: [],
+                origin: BundleOrigin {
+                    rule: "APB",
+                    priority: 0,
+                },
+                color: Some(
+                    "accent-apb",
+                ),
+            },
+        ),
+        Single(
+            PortId(
+                9,
+            ),
+        ),
+        Single(
+            PortId(
+                10,
+            ),
+        ),
+        Single(
+            PortId(
+                11,
+            ),
+        ),
+    ],
+}

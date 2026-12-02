@@ -1,0 +1,953 @@
+//! Turns a cached `ModuleLayout` into a renderer `Scene` + id map for one instance path.
+//!
+//! Visual structure: the focus module is a frame (title, legend of global nets); children are
+//! cards (header, chips, port rows); boundary ports are tags; a collapsed bundle connection is
+//! exactly one thick labelled wire; global nets never become wires, only legend pills and dots.
+
+use std::collections::{BTreeSet, HashMap};
+
+use rtlv_db::{InstId, ModuleDb, NetId};
+use rtlv_layout::{Placed, Point};
+use rtlv_render::labels::overlaps;
+use rtlv_render::lod::kind;
+use rtlv_render::scene::{Align, EdgeInst, Far, ItemKind, RectInst, Show, TextRun, paint, style};
+use rtlv_render::text::{Face, measure};
+use rtlv_render::{Id, Scene};
+
+use crate::build::*;
+use crate::logic::Cue;
+use crate::metrics::*;
+use crate::model::{IdMap, IdTarget};
+
+const TOP: u32 = 1;
+const BODY: u32 = 2;
+
+struct Em {
+    scene: Scene,
+    ids: IdMap,
+    root: usize,
+}
+
+impl Em {
+    fn item(&mut self, k: ItemKind, name: String, t: IdTarget, key: u64) -> Id {
+        let id = self.scene.new_item(k, name, self.root);
+        self.scene.set_key(id, key);
+        self.reg(id, t, BODY as u8);
+        id
+    }
+
+    fn reg(&mut self, id: Id, t: IdTarget, layer: u8) {
+        debug_assert_eq!(id.0 as usize, self.ids.targets.len());
+        self.ids.targets.push(t);
+        self.ids.layers.push(layer);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rect(&mut self, rect: [f32; 4], radius: f32, st: u32, k: u32, accent: u32, id: Id, p: f32) {
+        self.scene.push_rect(RectInst {
+            rect,
+            radius,
+            layer: if st == style::FRAME { TOP } else { BODY } as f32,
+            kind: k as f32,
+            accent: accent as f32,
+            id: id.0,
+            owner: self.root as u32,
+            style: st,
+            param: p,
+        });
+    }
+
+    /// Dashed lead and tag showing that the pin at `at` continues through internal logic.
+    /// Returns the tag rect.
+    fn stub(&mut self, cue: &Cue, at: Point, rightwards: bool, pin: Id, pin_key: &str) -> [f32; 4] {
+        let text = stub_text(cue);
+        let w = stub_tag_w(&text);
+        let dir = if rightwards { 1.0 } else { -1.0 };
+        // a stub standing for a net is that net: clicking and tracing follow it
+        let id = match cue.net {
+            Some(net) => {
+                let id = self.item(
+                    ItemKind::Edge,
+                    text.clone(),
+                    IdTarget::Net { net, rail: false },
+                    key(&["S", pin_key]),
+                );
+                self.ids.by_net.entry(net).or_default().push(id);
+                id
+            }
+            None => pin,
+        };
+        for from in [5.0, 11.0] {
+            self.scene.push_edge(EdgeInst {
+                p: [at.0 + dir * from, at.1, at.0 + dir * (from + 3.5), at.1],
+                width: 1.2,
+                layer: BODY as f32,
+                kind: kind::CHIP as f32,
+                id: id.0,
+                owner: self.root as u32,
+                ..Default::default()
+            });
+        }
+        let x = if rightwards {
+            at.0 + STUB_LEAD
+        } else {
+            at.0 - STUB_LEAD - w
+        };
+        let tag = [x, at.1 - STUB_H * 0.5, w, STUB_H];
+        self.rect(
+            tag,
+            4.0,
+            style::CHIP,
+            kind::CHIP,
+            paint::TEXT_DIM,
+            id,
+            STUB_SIZE,
+        );
+        self.text(TextRun {
+            text,
+            pos: [x + w * 0.5, at.1],
+            size: STUB_SIZE,
+            face: Face::Mono,
+            align: Align::Center,
+            color: paint::TEXT_DIM,
+            max_w: w - 6.0,
+            clip: tag,
+            show: Show::Detail,
+            kind: kind::CHIP_TEXT,
+            id: id.0,
+            ..Default::default()
+        });
+        tag
+    }
+
+    /// Adds a run on the body layer, owned by the focus module.
+    fn text(&mut self, run: TextRun) {
+        let owner = self.root as u32;
+        self.scene.push_text(TextRun {
+            layer: if run.layer == 0 { BODY } else { run.layer },
+            owner,
+            ..run
+        });
+    }
+}
+
+fn key(parts: &[&str]) -> u64 {
+    let mut h = blake3::Hasher::new();
+    for p in parts {
+        h.update(p.as_bytes());
+        h.update(&[0]);
+    }
+    let b = h.finalize();
+    u64::from_le_bytes(b.as_bytes()[..8].try_into().unwrap()) | 1
+}
+
+fn hash(s: &str) -> u32 {
+    s.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ b as u32).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// Colour token of a protocol / struct kind.
+fn kind_paint(kind: &str) -> u32 {
+    let k = kind.to_ascii_uppercase();
+    let i = if k.starts_with("APB") {
+        0
+    } else if k.starts_with("AXI") {
+        1
+    } else if k.starts_with("AHB") {
+        2
+    } else {
+        3
+    };
+    paint::bundle(i)
+}
+
+/// Accent index that colour-codes a module definition (red is kept for reset / errors).
+fn module_accent(def: &str) -> u32 {
+    [0, 1, 2, 3, 4, 6, 7][(hash(def) % 7) as usize]
+}
+
+fn rail_paint(name: &str, k: usize) -> u32 {
+    let n = name.to_ascii_lowercase();
+    paint::accent(if n.contains("rst") || n.contains("reset") {
+        5
+    } else if n.contains("clk") || n.contains("clock") {
+        3
+    } else {
+        [6, 4, 7, 1][k % 4]
+    })
+}
+
+/// Where a wire label goes: centred on a horizontal run, preferably at the source (or target)
+/// end, avoiding boxes and other labels and, if at all possible, other wires (`wires`: their
+/// horizontal runs `(x0, x1, y)`), so that it is clear which connection it names.
+fn place_label(
+    pts: &[Point],
+    w: f32,
+    at_dst: bool,
+    occupied: &[[f32; 4]],
+    wires: &[(f32, f32, f32)],
+) -> (f32, f32) {
+    let h = label_pill_h();
+    let mut segs: Vec<(usize, f32, f32, f32)> = pts
+        .windows(2)
+        .enumerate()
+        .filter(|(_, s)| (s[0].1 - s[1].1).abs() < 1e-3)
+        .map(|(i, s)| (i, s[0].0.min(s[1].0), s[0].0.max(s[1].0), s[0].1))
+        .collect();
+    let last = pts.len().saturating_sub(2);
+    let first_choice = if at_dst { last } else { 0 };
+    let second = if at_dst { 0 } else { last };
+    segs.sort_by(|a, b| {
+        let rank = |i: usize| (i != first_choice, i != second);
+        rank(a.0)
+            .cmp(&rank(b.0))
+            .then((b.2 - b.1).total_cmp(&(a.2 - a.1)))
+    });
+    let mut fallback = None;
+    let mut shared = None;
+    for &(i, x0, x1, y) in &segs {
+        let len = x1 - x0;
+        let mid = (x0 + x1) * 0.5;
+        let near = w * 0.5 + LABEL_ROOM * 0.5;
+        let preferred = if pts.len() == 2 {
+            mid
+        } else if i == 0 {
+            mid.min(x0 + near)
+        } else if i == last {
+            mid.max(x1 - near)
+        } else {
+            mid
+        };
+        fallback.get_or_insert((preferred, y));
+        if len < w + 4.0 {
+            continue;
+        }
+        for cx in [preferred, mid, x0 + len * 0.25, x0 + len * 0.75] {
+            if cx - w * 0.5 < x0 || cx + w * 0.5 > x1 {
+                continue;
+            }
+            let r = [cx - w * 0.5 - 2.0, y - h * 0.5 - 1.0, w + 4.0, h + 2.0];
+            if occupied.iter().any(|o| overlaps(r, *o, 0.0)) {
+                continue;
+            }
+            let crowded = wires
+                .iter()
+                .any(|&(a, b, wy)| a < r[0] + r[2] && b > r[0] && wy > r[1] && wy < r[1] + r[3]);
+            if !crowded {
+                return (cx, y);
+            }
+            shared.get_or_insert((cx, y));
+        }
+    }
+    shared
+        .or(fallback)
+        .unwrap_or_else(|| pts.first().copied().unwrap_or((0.0, 0.0)))
+}
+
+pub(crate) struct Emitted {
+    pub scene: Scene,
+    pub ids: IdMap,
+}
+
+pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
+    let mut em = Em {
+        scene: Scene::new(),
+        ids: IdMap::default(),
+        root: 1,
+    };
+    em.ids.targets.push(IdTarget::None);
+    em.ids.layers.push(0);
+    let frame = ml.frame;
+    let (ox, oy) = ml.origin;
+    let placed: &Placed = &ml.placed;
+
+    let top = em.scene.add_module("", None, 0, frame);
+    let topid = em.scene.modules[top].id;
+    em.reg(topid, IdTarget::None, 0);
+    let root = em.scene.add_module(path, Some(top), 1, frame);
+    let rootid = em.scene.modules[root].id;
+    em.scene.set_key(rootid, key(&["M", path]));
+    em.reg(rootid, IdTarget::Module { inst: None }, 1);
+
+    // ---- frame, title, rail legend -------------------------------------------------------
+    em.rect(frame, FRAME_RADIUS, style::FRAME, kind::BOX, 0, rootid, 0.0);
+    let legend_x = frame[2] - FRAME_PAD * 0.7 - ml.legend_w;
+    let title_w = if ml.rails.is_empty() {
+        frame[2] - 2.0 * FRAME_PAD
+    } else {
+        legend_x - 2.0 * FRAME_PAD
+    };
+    for (text, y, size, face, color) in [
+        (
+            path.to_string(),
+            28.0,
+            TITLE_SIZE,
+            Face::Semibold,
+            paint::TEXT,
+        ),
+        (
+            ml.subtitle.clone(),
+            49.0,
+            SUBTITLE_SIZE,
+            Face::Regular,
+            paint::TEXT_DIM,
+        ),
+    ] {
+        em.text(TextRun {
+            text,
+            pos: [FRAME_PAD, y],
+            size,
+            face,
+            color,
+            max_w: title_w,
+            clip: frame,
+            id: rootid.0,
+            layer: TOP,
+            ..Default::default()
+        });
+    }
+    let mut rail_ids = Vec::with_capacity(ml.rails.len());
+    for (k, r) in ml.rails.iter().enumerate() {
+        let id = em.item(
+            ItemKind::Edge,
+            r.name.clone(),
+            IdTarget::Net {
+                net: r.net,
+                rail: true,
+            },
+            key(&["R", path, &r.name]),
+        );
+        em.ids.by_net.entry(r.net).or_default().push(id);
+        rail_ids.push(id);
+        let pill = [
+            legend_x + r.pill.0,
+            31.0 - RAIL_PILL_H * 0.5,
+            r.pill.1,
+            RAIL_PILL_H,
+        ];
+        em.rect(
+            pill,
+            RAIL_PILL_H * 0.5,
+            style::CHIP,
+            kind::CHIP,
+            paint::TEXT_DIM,
+            id,
+            RAIL_SIZE,
+        );
+        em.rect(
+            [pill[0] + 10.0, 31.0 - RAIL_D * 0.5, RAIL_D, RAIL_D],
+            RAIL_D * 0.5,
+            style::SWATCH,
+            kind::CHIP,
+            rail_paint(&r.name, k),
+            id,
+            0.0,
+        );
+        em.text(TextRun {
+            text: r.caption.clone(),
+            pos: [pill[0] + 10.0 + RAIL_D + 7.0, 31.0],
+            size: RAIL_SIZE,
+            face: Face::Semibold,
+            color: paint::TEXT_DIM,
+            clip: pill,
+            id: id.0,
+            show: Show::Detail,
+            ..Default::default()
+        });
+    }
+
+    // node rects (absolute)
+    let mut rect_of: HashMap<u32, [f32; 4]> = HashMap::new();
+    for n in &placed.nodes {
+        rect_of.insert(n.id, [n.rect.x + ox, n.rect.y + oy, n.rect.w, n.rect.h]);
+    }
+    let mut pin_pos: HashMap<(u32, u32, bool), (f32, f32)> = HashMap::new();
+    for p in &placed.ports {
+        pin_pos.insert((p.node, p.port, p.is_input), (p.x + ox, p.y + oy));
+    }
+    let mut occupied: Vec<[f32; 4]> = Vec::new();
+
+    // ---- cards ---------------------------------------------------------------------------
+    let mut box_path: Vec<String> = vec![path.to_string(); ml.nodes.len()];
+    for (ni, n) in ml.nodes.iter().enumerate().skip(2) {
+        let Some(r) = rect_of.get(&(ni as u32)).copied() else {
+            continue;
+        };
+        occupied.push(r);
+        let [x, y, w, h] = r;
+        let inst = n.inst.unwrap();
+        box_path[ni] = format!("{path}.{}", n.name);
+        let m = em.scene.add_module(&n.name, Some(root), BODY, r);
+        let mid = em.scene.modules[m].id;
+        em.scene.set_key(mid, key(&["M", &box_path[ni]]));
+        em.reg(mid, IdTarget::Module { inst: Some(inst) }, BODY as u8);
+        em.ids.by_inst.insert(inst, mid);
+        let accent = module_accent(&n.def_name);
+        em.rect(
+            r,
+            CARD_RADIUS,
+            if n.ghost { style::GHOST } else { style::CARD },
+            kind::BOX,
+            accent,
+            mid,
+            header_h(n),
+        );
+        em.rect(
+            [x + INSET, y + NAME_Y - SWATCH * 0.5, SWATCH, SWATCH],
+            2.5,
+            style::SWATCH,
+            kind::BOX,
+            if n.ghost {
+                paint::HOLLOW
+            } else {
+                paint::accent(accent)
+            },
+            mid,
+            1.0, // identity colour, whatever the card's state
+        );
+        for (k, &rail) in n.rails.iter().enumerate() {
+            let cx = x + w - INSET - k as f32 * RAIL_STEP;
+            em.rect(
+                [cx - RAIL_D, y + NAME_Y - RAIL_D * 0.5, RAIL_D, RAIL_D],
+                RAIL_D * 0.5,
+                style::SWATCH,
+                kind::BOX,
+                rail_paint(&ml.rails[rail].name, rail),
+                rail_ids[rail],
+                0.0,
+            );
+        }
+        let dots = n.rails.len() as f32 * RAIL_STEP;
+        let detail = TextRun {
+            show: Show::Detail,
+            clip: r,
+            id: mid.0,
+            ..Default::default()
+        };
+        // one title: in the header close up, large and centred when far away
+        let avail = w - 28.0;
+        let natural = measure(Face::Semibold, 1.0, &n.name).max(0.1);
+        let far_size = (h * 0.27).min(30.0).min(avail / natural).max(19.0);
+        let two = h >= 84.0;
+        let far_y = y + h * 0.5 - if two { far_size * 0.45 } else { 0.0 };
+        em.text(TextRun {
+            text: n.name.clone(),
+            pos: [x + NAME_X, y + NAME_Y],
+            size: NAME_SIZE,
+            face: Face::Semibold,
+            max_w: w - NAME_X - dots - INSET,
+            keep: true,
+            far: Some(Far {
+                pos: [x + w * 0.5, far_y],
+                size: far_size,
+            }),
+            ..detail.clone()
+        });
+        let more = if n.expandable { 18.0 } else { 0.0 };
+        em.text(TextRun {
+            text: n.def_line(),
+            pos: [x + INSET, y + DEF_Y],
+            size: DEF_SIZE,
+            color: paint::TEXT_DIM,
+            max_w: w - 2.0 * INSET - more,
+            ..detail.clone()
+        });
+        if n.expandable {
+            // affordance: there is something inside
+            em.text(TextRun {
+                text: "\u{203a}".into(),
+                pos: [x + w - INSET, y + DEF_Y],
+                size: 17.0,
+                face: Face::Semibold,
+                align: Align::Right,
+                color: paint::TEXT_DIM,
+                ..detail.clone()
+            });
+        }
+        let mut cx = x + INSET;
+        let cy = y + HEADER_H + CHIPS_H * 0.5 - 4.0;
+        for c in &n.chips {
+            let room = x + w - INSET - cx;
+            if room < 34.0 {
+                break;
+            }
+            let cw = chip_w(c).min(room);
+            let pill = [cx, cy - CHIP_H * 0.5, cw, CHIP_H];
+            em.rect(
+                pill,
+                5.0,
+                style::CHIP,
+                kind::CHIP,
+                paint::TEXT_DIM,
+                mid,
+                CHIP_SIZE,
+            );
+            em.text(TextRun {
+                text: c.clone(),
+                pos: [cx + cw * 0.5, cy],
+                size: CHIP_SIZE,
+                face: Face::Semibold,
+                align: Align::Center,
+                color: paint::TEXT_DIM,
+                max_w: cw - CHIP_PAD,
+                clip: pill,
+                kind: kind::CHIP_TEXT,
+                ..detail.clone()
+            });
+            cx += cw + CHIP_GAP;
+        }
+
+        if two {
+            em.text(TextRun {
+                text: n.def_name.clone(),
+                pos: [x + w * 0.5, far_y + far_size * 1.05],
+                size: (far_size * 0.66).max(15.0),
+                align: Align::Center,
+                color: paint::TEXT_DIM,
+                max_w: avail,
+                show: Show::Overview,
+                clip: r,
+                id: mid.0,
+                ..Default::default()
+            });
+        }
+    }
+
+    // ---- which pins carry a wire ----------------------------------------------------------
+    let mut wired: BTreeSet<(u32, u32, bool)> = BTreeSet::new();
+    for g in &ml.groups {
+        wired.insert((g.src.0, g.src.1, false));
+        wired.insert((g.dst.0, g.dst.1, true));
+    }
+
+    // ---- ports, sockets, tags -------------------------------------------------------------
+    let mut port_key: HashMap<(u32, u32), String> = HashMap::new();
+    for (ni, n) in ml.nodes.iter().enumerate() {
+        let hier_inst = if ni < 2 { None } else { n.inst };
+        for it in &n.items {
+            let Some(rail) = it.rail else { continue };
+            let id = rail_ids[rail];
+            match &it.body {
+                ItemBody::Single(p) => {
+                    em.ids.by_port.insert((hier_inst, *p), id);
+                }
+                ItemBody::Bundle { members, .. } => {
+                    for m in members {
+                        em.ids.by_port.insert((hier_inst, *m), id);
+                    }
+                }
+                ItemBody::Ghost(_) => {}
+            }
+        }
+        let Some(r) = rect_of.get(&(ni as u32)).copied() else {
+            continue;
+        };
+        let [x, y, w, _] = r;
+        for (row_i, row) in n.rows.iter().enumerate() {
+            let yc = y + if ni < 2 {
+                TAG_ROW * (row_i as f32 + 0.5)
+            } else {
+                row_y(n, row_i)
+            };
+            let natural = |i: Option<u32>| i.map_or(0.0, |i| item_w(&n.items[i as usize]));
+            // a box item with pins on both sides is labelled on both
+            let single = row.left.or(row.right);
+            let both = single.filter(|&i| ni >= 2 && n.dual.get(i as usize) == Some(&true));
+            let slots = match both {
+                Some(i) => [Some(i), Some(i)],
+                None => [row.left, row.right],
+            };
+            let split = row_split(w, natural(slots[0]), natural(slots[1]));
+            let mut pins_of_row: Vec<(u32, Id)> = Vec::with_capacity(2);
+            let mut mirrored: Option<Id> = None;
+            for (slot, right, max) in [(slots[0], false, split.0), (slots[1], true, split.1)] {
+                let Some(ii) = slot else { continue };
+                let it = &n.items[ii as usize];
+                let (kind_i, target, name) = match &it.body {
+                    ItemBody::Single(p) => (
+                        ItemKind::Port,
+                        IdTarget::Port {
+                            inst: hier_inst,
+                            port: *p,
+                        },
+                        it.name.clone(),
+                    ),
+                    ItemBody::Ghost(g) => (
+                        ItemKind::Port,
+                        IdTarget::GhostPort {
+                            inst: hier_inst.unwrap_or(InstId(0)),
+                            name: g.clone(),
+                        },
+                        g.clone(),
+                    ),
+                    ItemBody::Bundle {
+                        members, key, name, ..
+                    } => (
+                        ItemKind::Bundle,
+                        IdTarget::Bundle {
+                            inst: hier_inst,
+                            module: n.child.unwrap_or(ml.key),
+                            key: key.clone(),
+                            members: members.clone(),
+                        },
+                        name.clone(),
+                    ),
+                };
+                let identity = match &it.body {
+                    ItemBody::Bundle { key, .. } => key.as_str(),
+                    _ => it.name.as_str(),
+                };
+                let pkey = format!("{}:{identity}", box_path[ni]);
+                let id = match mirrored {
+                    Some(id) => id,
+                    None => {
+                        let id = em.item(kind_i, name, target, key(&["P", &pkey]));
+                        port_key.insert((ni as u32, ii), pkey);
+                        pins_of_row.push((ii, id));
+                        id
+                    }
+                };
+                if both.is_some() {
+                    mirrored = Some(id);
+                }
+                match &it.body {
+                    // a tapped member keeps resolving to its bundle
+                    ItemBody::Single(p) if it.tap => {
+                        em.ids.by_port.entry((hier_inst, *p)).or_insert(id);
+                    }
+                    ItemBody::Single(p) => {
+                        em.ids.by_port.insert((hier_inst, *p), id);
+                    }
+                    ItemBody::Bundle { members, .. } => {
+                        for m in members {
+                            em.ids.by_port.insert((hier_inst, *m), id);
+                        }
+                    }
+                    ItemBody::Ghost(_) => {}
+                }
+                let accent = it.group.as_deref().map(kind_paint);
+                let boundary = ni < 2;
+                // boundary tags label towards their pin: inputs on the left of the frame
+                // have it on their right edge
+                let right = if boundary { ni == 0 } else { right };
+                let clip = if boundary {
+                    let tag = [x, yc - TAG_H * 0.5, w, TAG_H];
+                    occupied.push(tag);
+                    em.rect(
+                        tag,
+                        7.0,
+                        style::TAG,
+                        kind::BOX,
+                        accent.unwrap_or(0),
+                        id,
+                        0.0,
+                    );
+                    tag
+                } else {
+                    r
+                };
+                let max = if boundary { w - 2.0 * INSET } else { max };
+                // a tag named like its protocol shows the chip text as its name: the chip
+                // itself leaves when zoomed out
+                let renamed;
+                let it = match &it.chip {
+                    Some(chip) if boundary && it.name.is_empty() => {
+                        renamed = ItemDef {
+                            name: chip.clone(),
+                            chip: None,
+                            ..it.clone()
+                        };
+                        &renamed
+                    }
+                    _ => it,
+                };
+                let (name_w, tail_w) = item_parts(it);
+                // keep the whole tail unless the name would become unreadable
+                let (name_max, tail_w) = if name_w + tail_w <= max + 0.5 {
+                    (name_w + 0.5, tail_w)
+                } else if max - tail_w >= 30.0_f32.min(name_w) {
+                    (max - tail_w, tail_w)
+                } else if it.chip.is_some() {
+                    (0.0, tail_w.min(max))
+                } else {
+                    (max, 0.0)
+                };
+                let used = name_max.min(name_w) + tail_w;
+                if !boundary {
+                    let hw = (used + INSET + 3.0).min(w - 6.0);
+                    let hx = if right { x + w - 3.0 - hw } else { x + 3.0 };
+                    em.rect(
+                        [hx, yc - ROW_H * 0.5 + 1.0, hw, ROW_H - 2.0],
+                        5.0,
+                        style::ROW,
+                        if it.is_bundle() {
+                            kind::BUNDLE
+                        } else {
+                            kind::PORT
+                        },
+                        0,
+                        id,
+                        0.0,
+                    );
+                }
+                let (dir, edge) = if right {
+                    (-1.0, x + w - INSET)
+                } else {
+                    (1.0, x + INSET)
+                };
+                let base = TextRun {
+                    align: if right { Align::Right } else { Align::Left },
+                    show: if boundary { Show::Always } else { Show::Detail },
+                    kind: if boundary {
+                        kind::NAME_TEXT
+                    } else {
+                        kind::PORT_TEXT
+                    },
+                    clip,
+                    id: id.0,
+                    ..Default::default()
+                };
+                let mut at = edge;
+                if name_max > 0.0 && !it.name.is_empty() {
+                    em.text(TextRun {
+                        text: it.name.clone(),
+                        pos: [at, yc],
+                        size: PORT_SIZE,
+                        max_w: name_max.min(max),
+                        keep: boundary,
+                        ..base.clone()
+                    });
+                    at += dir * (name_max.min(name_w) + WIDTH_GAP);
+                }
+                if tail_w <= 0.0 {
+                    continue;
+                }
+                if let Some(chip) = &it.chip {
+                    let cw = chip_w(chip).min(max);
+                    let cx = if right { at - cw } else { at };
+                    let pill = [cx, yc - CHIP_H * 0.5, cw, CHIP_H];
+                    em.rect(
+                        pill,
+                        5.0,
+                        style::CHIP,
+                        kind::CHIP,
+                        paint::TEXT_DIM,
+                        id,
+                        CHIP_SIZE,
+                    );
+                    em.text(TextRun {
+                        text: chip.clone(),
+                        pos: [cx + cw * 0.5, yc],
+                        size: CHIP_SIZE,
+                        face: Face::Semibold,
+                        align: Align::Center,
+                        color: paint::TEXT_DIM,
+                        max_w: cw - CHIP_PAD,
+                        clip: pill,
+                        show: Show::Detail,
+                        kind: kind::CHIP_TEXT,
+                        ..base
+                    });
+                } else {
+                    em.text(TextRun {
+                        text: it.suffix.clone(),
+                        pos: [at, yc],
+                        size: WIDTH_SIZE,
+                        face: Face::Mono,
+                        color: paint::TEXT_DIM,
+                        max_w: max,
+                        ..base
+                    });
+                }
+            }
+            // pins on top of the row backgrounds
+            for (slot, id) in pins_of_row {
+                let it = &n.items[slot as usize];
+                for (side_in, pins) in [(true, &n.in_pins), (false, &n.out_pins)] {
+                    if !pins.contains(&slot) {
+                        continue;
+                    }
+                    let pid = slot * 2 + if side_in { 0 } else { 1 };
+                    let Some(&(px, py)) = pin_pos.get(&(ni as u32, pid, side_in)) else {
+                        continue;
+                    };
+                    let connected = wired.contains(&(ni as u32, slot, side_in));
+                    let default_in = match ni {
+                        0 => false,
+                        1 => true,
+                        _ => it.rank != 0,
+                    };
+                    if let Some(cue) = it.cue.as_ref().filter(|_| side_in == default_in) {
+                        let pkey = port_key
+                            .get(&(ni as u32, slot))
+                            .cloned()
+                            .unwrap_or_default();
+                        let clear = em.stub(cue, (px, py), !side_in, id, &pkey);
+                        occupied.push(clear);
+                    }
+                    if it.is_bundle() {
+                        em.rect(
+                            [px - SOCKET_W * 0.5, py - SOCKET_H * 0.5, SOCKET_W, SOCKET_H],
+                            SOCKET_W * 0.5,
+                            style::SOCKET,
+                            kind::BUNDLE,
+                            it.group.as_deref().map_or(paint::WIRE, kind_paint),
+                            id,
+                            0.0,
+                        );
+                    } else {
+                        let accent = if !connected && it.cue.is_some() {
+                            paint::TEXT_DIM
+                        } else if !connected {
+                            paint::HOLLOW
+                        } else {
+                            it.group.as_deref().map_or(paint::WIRE, kind_paint)
+                        };
+                        em.rect(
+                            [px - PORT_D * 0.5, py - PORT_D * 0.5, PORT_D, PORT_D],
+                            PORT_D * 0.5,
+                            style::PORT,
+                            if ni < 2 { kind::BOX } else { kind::PORT },
+                            accent,
+                            id,
+                            0.0,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- wires: ordinary ones first so that bundles run on top -----------------------------
+    let mut edge_pts: Vec<Option<&Vec<Point>>> = vec![None; ml.groups.len()];
+    for e in &placed.edges {
+        if let Some(s) = edge_pts.get_mut(e.id as usize) {
+            *s = Some(&e.points);
+        }
+    }
+    let net_name = |n: NetId| db.string(db.nets[n.idx()].name).to_string();
+    // horizontal runs of every wire, for label placement
+    let runs: Vec<Vec<(f32, f32, f32)>> = edge_pts
+        .iter()
+        .map(|e| {
+            e.map_or(Vec::new(), |pts| {
+                pts.windows(2)
+                    .filter(|s| (s[0].1 - s[1].1).abs() < 1e-3)
+                    .map(|s| {
+                        (
+                            s[0].0.min(s[1].0) + ox,
+                            s[0].0.max(s[1].0) + ox,
+                            s[0].1 + oy,
+                        )
+                    })
+                    .collect()
+            })
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..ml.groups.len()).collect();
+    order.sort_by_key(|&i| ml.groups[i].bundled);
+    for gi in order {
+        let g = &ml.groups[gi];
+        let Some(raw) = edge_pts[gi] else { continue };
+        let pts: Vec<Point> = raw.iter().map(|p| (p.0 + ox, p.1 + oy)).collect();
+        let n = g.signals.len();
+        let end = |e: (u32, u32)| port_key.get(&e).cloned().unwrap_or_default();
+        let single = (!g.bundled).then(|| g.signals[0].net);
+        let net_key = single.map(net_name).unwrap_or_default();
+        let ekey = key(&["E", path, &end(g.src), &end(g.dst), &net_key]);
+        let id = match single {
+            Some(net) => em.item(
+                ItemKind::Edge,
+                net_key.clone(),
+                IdTarget::Net { net, rail: false },
+                ekey,
+            ),
+            None => {
+                let l = |p: (u32, u32)| &ml.nodes[p.0 as usize].items[p.1 as usize].label;
+                let name = format!("{} -> {} x{n}", l(g.src), l(g.dst));
+                em.item(
+                    ItemKind::BundleEdge,
+                    name,
+                    IdTarget::Edge { group: gi },
+                    ekey,
+                )
+            }
+        };
+        for s in &g.signals {
+            let v = em.ids.by_net.entry(s.net).or_default();
+            if v.last() != Some(&id) {
+                v.push(id);
+            }
+        }
+        let color = g.kind.as_deref().map(kind_paint);
+        let (width, k, accent) = if g.bundled {
+            (BUNDLE_W, kind::BUNDLE_EDGE, color.unwrap_or(paint::WIRE))
+        } else {
+            let wide = db.nets[g.signals[0].net.idx()].width > 1;
+            (
+                if wide { BUS_W } else { WIRE_W },
+                kind::SIGNAL_EDGE,
+                color.unwrap_or(0),
+            )
+        };
+        em.scene.push_wire(
+            &pts,
+            WIRE_RADIUS,
+            EdgeInst {
+                width,
+                layer: BODY as f32,
+                kind: k as f32,
+                accent: accent as f32,
+                id: id.0,
+                owner: root as u32,
+                ..Default::default()
+            },
+        );
+        if let Some(label) = &g.label {
+            let w = label_pill_w(label);
+            // (quadratic, so only for drawings small enough to be read wire by wire)
+            let others: Vec<(f32, f32, f32)> = runs
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| *k != gi && ml.groups.len() <= 600)
+                .flat_map(|(_, r)| r.iter().copied())
+                .collect();
+            let (cx, cy) = place_label(&pts, w, g.label_at_dst, &occupied, &others);
+            let h = label_pill_h();
+            let pill = [cx - w * 0.5, cy - h * 0.5, w, h];
+            occupied.push(pill);
+            em.text(TextRun {
+                text: label.clone(),
+                pos: [cx, cy],
+                size: LABEL_SIZE,
+                face: Face::Semibold,
+                align: Align::Center,
+                color: color.unwrap_or(paint::TEXT_DIM),
+                clip: pill,
+                min_px: LABEL_MIN_PX,
+                pill: true,
+                id: id.0,
+                kind: kind::BADGE_TEXT,
+                ..Default::default()
+            });
+        }
+    }
+
+    // container LOD driver: mean child width
+    let kids = em.scene.modules[root].children.clone();
+    if !kids.is_empty() {
+        let mean = kids
+            .iter()
+            .map(|c| em.scene.modules[*c].rect[2])
+            .sum::<f32>()
+            / kids.len() as f32;
+        em.scene.modules[root].child_w = mean;
+    }
+    em.scene.modules[top].child_w = frame[2];
+    em.scene.finish();
+    Emitted {
+        scene: em.scene,
+        ids: em.ids,
+    }
+}

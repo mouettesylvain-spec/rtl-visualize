@@ -1,0 +1,23 @@
+[package]
+name = "rtlv-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rtlv-db = { path = "../rtlv-db" }
+rtlv-frontend = { path = "../rtlv-frontend" }
+rtlv-heur = { path = "../rtlv-heur" }
+rtlv-layout = { path = "../rtlv-layout" }
+tempfile = "3"
+
+[dev-dependencies]
+criterion = { version = "0.8", default-features = false }
+
+[[bench]]
+name = "budgets"
+harness = false
+
+[[bench]]
+name = "criterion"
+harness = false

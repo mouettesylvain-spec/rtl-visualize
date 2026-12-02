@@ -1,0 +1,25 @@
+---
+source: crates/rtlv-db/tests/t1_core.rs
+expression: "fixture(b\"src\", 8, false).debug_dump()"
+---
+module top (schema v3)
+key 65576a93b04d596b685633173d0ce5857f5ffa537ef199947d509718daafc76f
+iface cceb11ea13dce2ff281f9787c3f5782709fc5e868b6f4c8af3410409bb9e23c6
+source top.sv:1-40 slang 'test-1.0'
+param W Param ty=1 = 8 overridden=true
+param D LocalParam ty=1 = 2 overridden=false
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 8, signed: false }
+type 2: PackedStruct { fields: [StructField { name: StrId(4), ty: TypeId(1), msb: 7, lsb: 0 }, StructField { name: StrId(5), ty: TypeId(1), msb: 15, lsb: 8 }] }
+type 3: UnpackedArray { elem: TypeId(1), len: 4 }
+port 0 clk Input ty=0 net=0
+port 1 bus Output ty=2 net=1
+net 0 clk Port ty=0 w=1
+net 1 bus Port ty=2 w=16
+net 2 w Wire ty=1 w=8
+inst 0 u_child gen='' [W=8] resolved key=0707070707070707070707070707070707070707070707070707070707070707 iface=7cc5a5e954cabb24eff8342a37c2371ea1b6ac1c8c26f72bd4a5f08b9ce9e9b0
+inst 1 u_ext gen='g[0]' [] unresolved ext_ip
+conn i0.p0 <- n2[3:0] n0[0:0]
+drv n1 Process #0 [15:8]
+drv n1 Assign #1 [7:0]
+drv n2 InstanceOutput #0 [7:0]

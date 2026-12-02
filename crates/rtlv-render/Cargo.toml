@@ -1,0 +1,19 @@
+[package]
+name = "rtlv-render"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+wgpu = "=24.0.5"
+winit = "=0.30.12"
+bytemuck = { version = "=1.23.2", features = ["derive"] }
+pollster = "=0.4.0"
+glam = "=0.29.3"
+ab_glyph = "=0.2.32"
+
+[dev-dependencies]
+png = "=0.17.16"
+
+[[example]]
+name = "proto"
+path = "examples/proto.rs"

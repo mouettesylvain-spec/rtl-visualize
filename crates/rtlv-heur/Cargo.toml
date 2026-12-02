@@ -1,0 +1,15 @@
+[package]
+name = "rtlv-heur"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+blake3 = "1.8.9"
+regex = "1.13.2"
+rtlv-db = { version = "0.1.0", path = "../rtlv-db" }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+
+[dev-dependencies]
+insta = "1.49.0"
+proptest = "1.12.0"

@@ -1,0 +1,92 @@
+//! Whole-design build: slang run -> bottom-up `ModuleDb` files + `index.json`.
+
+use crate::ast::AstJson;
+use crate::build::{Frontend, ModuleReport};
+use crate::discover::ModuleSpec;
+use crate::error::FrontendError;
+use crate::runner::{SlangConfig, SlangRunner};
+use rtlv_db::{DesignIndex, ModuleDb, ModuleKey, module_file};
+use std::path::{Path, PathBuf};
+
+/// Build one module (and, transitively, its children for `ChildRef` resolution) from a
+/// parsed AST. `spec` must be one of the modules found by `discover_ast`.
+pub fn build_module(ast: &AstJson, spec: &ModuleSpec) -> Result<ModuleDb, FrontendError> {
+    build_module_with_report(ast, spec).map(|x| x.0)
+}
+
+/// Like [`build_module`], also returning the lossy-handling report.
+pub fn build_module_with_report(
+    ast: &AstJson,
+    spec: &ModuleSpec,
+) -> Result<(ModuleDb, ModuleReport), FrontendError> {
+    let mut fe = Frontend::new(ast);
+    let idx = fe.spec_index_of(spec).ok_or_else(|| {
+        FrontendError::Build(format!(
+            "module `{}` with params {:?} not found in the elaborated design",
+            spec.def_name, spec.params
+        ))
+    })?;
+    fe.build(idx)?;
+    let rep = fe.report(idx).cloned().unwrap_or_default();
+    let db = fe
+        .take_db(idx)
+        .ok_or_else(|| FrontendError::Build("module was not built".into()))?;
+    Ok((db, rep))
+}
+
+/// Result of [`build_design`].
+#[derive(Debug, Clone)]
+pub struct DesignBuild {
+    pub index_path: PathBuf,
+    pub modules: Vec<BuiltModule>,
+    /// (root instance name, key)
+    pub roots: Vec<(String, ModuleKey)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BuiltModule {
+    pub key: ModuleKey,
+    pub file: PathBuf,
+    pub report: ModuleReport,
+}
+
+/// Run slang on `config`, build every unique module and write `index.json` + `<key>.rtlvdb`.
+pub fn build_design(config: &SlangConfig, out_dir: &Path) -> Result<DesignBuild, FrontendError> {
+    let runner = SlangRunner::locate()?;
+    let ast = runner.run_ast_json(config)?;
+    build_design_from_ast(&ast, out_dir)
+}
+
+/// [`build_design`] over an already parsed AST.
+pub fn build_design_from_ast(ast: &AstJson, out_dir: &Path) -> Result<DesignBuild, FrontendError> {
+    std::fs::create_dir_all(out_dir)?;
+    let mut fe = Frontend::new(ast);
+    fe.build_all()?;
+    let mut modules = Vec::new();
+    let mut keys = Vec::new();
+    for i in 0..fe.discovery().modules.len() {
+        let db = fe.db(i).expect("built");
+        let key = db.key();
+        let file = module_file(out_dir, &key);
+        db.write_to(&file)
+            .map_err(|e| FrontendError::Db(e.to_string()))?;
+        modules.push(BuiltModule {
+            key,
+            file,
+            report: fe.report(i).cloned().unwrap_or_default(),
+        });
+        keys.push(key);
+    }
+    let roots: Vec<(String, ModuleKey)> =
+        fe.roots().into_iter().map(|(n, i)| (n, keys[i])).collect();
+    let rr: Vec<(&str, ModuleKey)> = roots.iter().map(|(n, k)| (n.as_str(), *k)).collect();
+    let index_path = out_dir.join("index.json");
+    DesignIndex::new(&ast.slang_version, &rr)
+        .write_to(&index_path)
+        .map_err(|e| FrontendError::Db(e.to_string()))?;
+    Ok(DesignBuild {
+        index_path,
+        modules,
+        roots,
+    })
+}

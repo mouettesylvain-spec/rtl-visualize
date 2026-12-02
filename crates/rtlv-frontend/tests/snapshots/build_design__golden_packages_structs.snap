@@ -1,0 +1,104 @@
+---
+source: crates/rtlv-frontend/tests/build_design.rs
+expression: golden_text(& b)
+---
+##### ps_top
+module ps_top (schema v3)
+key H0
+iface H1
+source <fx>/packages_structs/top.sv:18-18
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 2, signed: false }
+type 2: Enum { base: TypeId(1), members: [EnumMember { name: StrId(6), value: 0 }, EnumMember { name: StrId(7), value: 1 }, EnumMember { name: StrId(8), value: 2 }, EnumMember { name: StrId(9), value: 3 }] }
+type 3: Scalar { width: 8, signed: false }
+type 4: PackedStruct { fields: [StructField { name: StrId(5), ty: TypeId(2), msb: 18, lsb: 17 }, StructField { name: StrId(10), ty: TypeId(3), msb: 16, lsb: 9 }, StructField { name: StrId(11), ty: TypeId(3), msb: 8, lsb: 1 }, StructField { name: StrId(12), ty: TypeId(0), msb: 0, lsb: 0 }] }
+type 5: Scalar { width: 9, signed: false }
+type 6: PackedStruct { fields: [StructField { name: StrId(15), ty: TypeId(5), msb: 9, lsb: 1 }, StructField { name: StrId(16), ty: TypeId(0), msb: 0, lsb: 0 }] }
+type 7: Scalar { width: 4, signed: false }
+type 8: UnpackedArray { elem: TypeId(7), len: 4 }
+type 9: Scalar { width: 76, signed: false }
+type 10: UnpackedArray { elem: TypeId(3), len: 2 }
+type 11: UnpackedArray { elem: TypeId(10), len: 4 }
+port 0 clk Input ty=0 net=0
+port 1 req_i Input ty=4 net=1
+port 2 mode_i Input ty=2 net=2
+port 3 rsp_o Output ty=6 net=3
+port 4 nibs_o Output ty=8 net=4
+net 0 clk Port ty=0 w=1
+net 1 req_i Port ty=4 w=19
+net 2 mode_i Port ty=2 w=2
+net 3 rsp_o Port ty=6 w=10
+net 4 nibs_o Port ty=8 w=16
+net 5 req_q Reg ty=9 w=76
+net 6 rsp_w Reg ty=6 w=10
+net 7 cur_op Reg ty=2 w=2
+net 8 nibs Reg ty=8 w=16
+net 9 mem Reg ty=11 w=64
+inst 0 u_alu gen='' [] resolved key=H2 iface=H3
+conn i0.p0 <- n0[0:0]
+conn i0.p1 <- n5[18:0]
+conn i0.p2 <- n6[9:0]
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [18:0]
+drv n2 Port #2 [1:0]
+drv n3 Assign #2 [9:0]
+drv n4 Assign #15 [15:0]
+drv n5 Process #1 [75:57]
+drv n5 Process #1 [75:0]
+drv n6 InstanceOutput #0 [9:0]
+drv n7 Assign #0 [1:0]
+drv n8 Assign #3 [15:12]
+drv n8 Assign #6 [11:8]
+drv n8 Assign #9 [7:4]
+drv n8 Assign #12 [3:0]
+drv n9 Assign #4 [63:56]
+drv n9 Assign #5 [55:48]
+drv n9 Assign #7 [47:40]
+drv n9 Assign #8 [39:32]
+drv n9 Assign #10 [31:24]
+drv n9 Assign #11 [23:16]
+drv n9 Assign #13 [15:8]
+drv n9 Assign #14 [7:0]
+flow n1[18:0] -> n5[75:57] ProcessSeq #1
+flow n2[1:0] -> n7[1:0] Assign #0
+flow n5[75:0] -> n5[75:0] ProcessSeq #1
+flow n5[69:66] -> n8[15:12] Assign #3
+flow n5[73:66] -> n9[63:56] Assign #4
+flow n5[65:58] -> n9[55:48] Assign #5
+flow n5[50:47] -> n8[11:8] Assign #6
+flow n5[54:47] -> n9[47:40] Assign #7
+flow n5[46:39] -> n9[39:32] Assign #8
+flow n5[31:28] -> n8[7:4] Assign #9
+flow n5[35:28] -> n9[31:24] Assign #10
+flow n5[27:20] -> n9[23:16] Assign #11
+flow n5[12:9] -> n8[3:0] Assign #12
+flow n5[16:9] -> n9[15:8] Assign #13
+flow n5[8:1] -> n9[7:0] Assign #14
+flow n6[9:0] -> n3[9:0] Assign #2
+flow n8[15:0] -> n4[15:0] Assign #15
+REPORT DynamicIndex inst=None port=None line=36 non-constant element select: whole object used
+##### ps_alu
+module ps_alu (schema v3)
+key H2
+iface H3
+source <fx>/packages_structs/top.sv:1-1
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 2, signed: false }
+type 2: Enum { base: TypeId(1), members: [EnumMember { name: StrId(6), value: 0 }, EnumMember { name: StrId(7), value: 1 }, EnumMember { name: StrId(8), value: 2 }, EnumMember { name: StrId(9), value: 3 }] }
+type 3: Scalar { width: 8, signed: false }
+type 4: PackedStruct { fields: [StructField { name: StrId(5), ty: TypeId(2), msb: 18, lsb: 17 }, StructField { name: StrId(10), ty: TypeId(3), msb: 16, lsb: 9 }, StructField { name: StrId(11), ty: TypeId(3), msb: 8, lsb: 1 }, StructField { name: StrId(12), ty: TypeId(0), msb: 0, lsb: 0 }] }
+type 5: Scalar { width: 9, signed: false }
+type 6: PackedStruct { fields: [StructField { name: StrId(14), ty: TypeId(5), msb: 9, lsb: 1 }, StructField { name: StrId(15), ty: TypeId(0), msb: 0, lsb: 0 }] }
+port 0 clk Input ty=0 net=0
+port 1 req Input ty=4 net=1
+port 2 rsp Output ty=6 net=2
+net 0 clk Port ty=0 w=1
+net 1 req Port ty=4 w=19
+net 2 rsp Port ty=6 w=10
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [18:0]
+drv n2 Process #0 [0:0]
+drv n2 Process #0 [9:1]
+flow n1[8:1] -> n2[9:1] ProcessSeq #0
+flow n1[16:9] -> n2[9:1] ProcessSeq #0
+flow n1[18:17] -> n2[9:1] ProcessSeq #0

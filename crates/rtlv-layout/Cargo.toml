@@ -1,0 +1,10 @@
+[package]
+name = "rtlv-layout"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+
+[dev-dependencies]
+insta = "1"
+proptest = "1"

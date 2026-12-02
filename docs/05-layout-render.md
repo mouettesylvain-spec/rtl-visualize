@@ -1,0 +1,29 @@
+# 05 Layout & render (CONTRACT)  _(owner: layout/render-engineer · status: DRAFT v0)_
+## Layer model (2.5D)
+Hierarchy depth = z-layer. Current focus module is the front layer; its children are boxes. Camera zooming into a box makes it the new front layer
+(parent fades back with depth fog/blur, remains as translucent context beneath). Zoom out reverses it. Continuous, animated, no discrete page switches.
+## Semantic zoom / LOD
+Far: name + color-coded box. Mid: ports bundles + bundled edges. Near: individual ports, widths, param chips. Text only when ≥ N px.
+## Layout
+Layered (Sugiyama-style) left→right per module; ports on left (in) / right (out) edges; orthogonal edge routing; cached per ModuleKey (reuse for all instances).
+Computed async per module; result `Placed { rects, ports, edges(polyline) }`.
+## Rendering
+wgpu instanced rounded-rects, text rasterised at on-screen size (bundled Lato + DejaVu Sans Mono), line strips with glow; flat camera by default (tilt 0°, ADR-0007), depth via shadow/fade/parallax; picking via id buffer.
+## Style tokens (TO DEFINE with user)
+dark theme, cards accented per module definition, glow on hover/select, subtle depth fog, 60 fps target.
+## Open
+Edge routing library vs own; text rendering crate; how to handle 1000+ children in one module (grid-pack / clustering).
+
+## Themes (v1)
+Token set `Theme {bg, surface, text, text_dim, wire, wire_dim, accent[depth 0..7], bundle_accents, select, hover, fog}`; two built-ins (light, dark) + follow-system.
+Rules: text/wire contrast >= WCAG AA against bg (unit-tested for both themes); depth fog lerps toward bg per theme; glow disabled in light (uses soft shadow).
+## Edge LOD
+Far: none/aggregate; mid: bundled edges with count; near: signal-level edges for unbundled nets. A collapsed bundle (protocol, struct, bus) connection is exactly one thick wire with label + count at every LOD; member wires only when expanded (ADR-0007). Bundles and collapsed structs expand with animated transition.
+## Canvas quality (ADR-0007)
+Infinite pannable/zoomable canvas with background grid; inertial pan, cursor-anchored smooth zoom, animated dive/up/fit/expand.
+Text: anti-aliased and sharp at any zoom/DPI; no label overlaps another label or leaves its box (fit, ellipsize or hide). MSAA or analytic AA on all edges.
+## Required tests
+Layout: golden placement on fixtures, determinism, no overlaps, port ordering, 500-child time budget. Render: headless wgpu snapshot per theme, picking id correctness, LOD thresholds, camera dive animation endpoints.
+Also: label non-overlap on fixtures at several zoom levels; one wire per collapsed bundle connection; motion converges and then stops requesting repaints.
+LOD thresholds: Mid 70, Near 120 logical px; far shows faint wires and may hide a wire label that would collide (ADR-0007).
+Glue logic: pins connected only through logic show a dashed `ƒ net` / `const` / `expr` stub; a single bundle member wired to a plain port gets its own named pin and a neutral wire (ADR-0007).

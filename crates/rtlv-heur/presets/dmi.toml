@@ -1,0 +1,12 @@
+schema_version = 1
+
+[[bundle]]
+name = "DMI"
+match = '^(?P<pfx>(?:.*?_)?)dmi_?(?P<sig>req_valid|req_ready|req_bits_addr|req_bits_data|req_bits_op|resp_valid|resp_ready|resp_bits_data|resp_bits_resp|req_addr|req_data|req_op|resp_data|resp_resp|addr|wdata|rdata|op|resp|valid|ready)$'
+group_by = "pfx"
+min_members = 3
+required = []
+color = "accent-dmi"
+[bundle.roles]
+master = ["req_valid", "req_bits_addr", "req_bits_data", "req_bits_op", "req_addr", "req_data", "req_op", "resp_ready", "addr", "wdata", "op", "valid"]
+slave = ["req_ready", "resp_valid", "resp_bits_data", "resp_bits_resp", "resp_data", "resp_resp", "rdata", "resp", "ready"]

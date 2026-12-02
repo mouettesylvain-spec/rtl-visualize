@@ -1,0 +1,82 @@
+---
+source: crates/rtlv-frontend/tests/build_design.rs
+expression: golden_text(& b)
+---
+##### top
+module top (schema v3)
+key H0
+iface H1
+source <fx>/hier.sv:12-12
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 16, signed: false }
+port 0 clk Input ty=0 net=0
+port 1 a Input ty=1 net=1
+port 2 y Output ty=1 net=2
+net 0 clk Port ty=0 w=1
+net 1 a Port ty=1 w=16
+net 2 y Port ty=1 w=16
+inst 0 u_mid gen='' [N=3,W=16] resolved key=H2 iface=H3
+conn i0.p0 <- n0[0:0]
+conn i0.p1 <- n1[15:0]
+conn i0.p2 <- n2[15:0]
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [15:0]
+drv n2 InstanceOutput #0 [15:0]
+##### mid
+module mid (schema v3)
+key H2
+iface H3
+source <fx>/hier.sv:4-4
+param N Param ty=0 = 3 overridden=true
+param W Param ty=0 = 16 overridden=true
+type 0: Scalar { width: 32, signed: true }
+type 1: Scalar { width: 1, signed: false }
+type 2: Scalar { width: 16, signed: false }
+type 3: UnpackedArray { elem: TypeId(2), len: 4 }
+port 0 clk Input ty=1 net=0
+port 1 din Input ty=2 net=1
+port 2 dout Output ty=2 net=2
+net 0 clk Port ty=1 w=1
+net 1 din Port ty=2 w=16
+net 2 dout Port ty=2 w=16
+net 3 s Reg ty=3 w=64
+inst 0 u gen='g[0].u' [W=16] resolved key=H4 iface=H5
+inst 1 u gen='g[1].u' [W=16] resolved key=H4 iface=H5
+inst 2 u gen='g[2].u' [W=16] resolved key=H4 iface=H5
+conn i0.p0 <- n0[0:0]
+conn i0.p1 <- n3[63:48]
+conn i0.p2 <- n3[47:32]
+conn i1.p0 <- n0[0:0]
+conn i1.p1 <- n3[47:32]
+conn i1.p2 <- n3[31:16]
+conn i2.p0 <- n0[0:0]
+conn i2.p1 <- n3[31:16]
+conn i2.p2 <- n3[15:0]
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [15:0]
+drv n2 Assign #1 [15:0]
+drv n3 Assign #0 [63:48]
+drv n3 InstanceOutput #0 [47:32]
+drv n3 InstanceOutput #1 [31:16]
+drv n3 InstanceOutput #2 [15:0]
+flow n1[15:0] -> n3[63:48] Assign #0
+flow n3[15:0] -> n2[15:0] Assign #1
+##### leaf
+module leaf (schema v3)
+key H4
+iface H5
+source <fx>/hier.sv:1-1
+param W Param ty=0 = 16 overridden=true
+type 0: Scalar { width: 32, signed: true }
+type 1: Scalar { width: 1, signed: false }
+type 2: Scalar { width: 16, signed: false }
+port 0 clk Input ty=1 net=0
+port 1 d Input ty=2 net=1
+port 2 q Output ty=2 net=2
+net 0 clk Port ty=1 w=1
+net 1 d Port ty=2 w=16
+net 2 q Port ty=2 w=16
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [15:0]
+drv n2 Process #0 [15:0]
+flow n1[15:0] -> n2[15:0] ProcessSeq #0

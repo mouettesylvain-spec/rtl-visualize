@@ -1,0 +1,17 @@
+[package]
+name = "rtlv-scene"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rtlv-db = { path = "../rtlv-db" }
+rtlv-heur = { path = "../rtlv-heur" }
+rtlv-layout = { path = "../rtlv-layout" }
+rtlv-render = { path = "../rtlv-render" }
+blake3 = "1"
+
+[dev-dependencies]
+rtlv-frontend = { path = "../rtlv-frontend" }
+tempfile = "3"
+png = "=0.17.16"
+glam = "=0.29.3"

@@ -1,0 +1,372 @@
+//! `rtlv`: command line front end (build / inspect / view).
+//!
+//! Exit codes: 0 success, 1 runtime failure (slang missing, diagnostics, unreadable design),
+//! 2 usage error.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use rtlv_db::{Design, PortDir, Target};
+use rtlv_frontend::{FrontendError, SlangConfig, build_design_incremental};
+
+const USAGE: &str = "\
+usage: rtlv <command> [args]
+
+commands:
+  build <FILE>... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP --cache DIR [--gc]
+        incremental build into DIR (prints build statistics)
+  inspect <DIR|index.json> [PATH]
+        print module info, parameters and ports (PATH: dotted instance path, default: roots)
+  view <ARGS>...
+        launch rtlv-app (arguments are passed through; see `rtlv-app --help`)
+  help  show this text
+
+exit codes: 0 ok, 1 failure, 2 usage error";
+
+#[derive(Debug)]
+enum Fail {
+    Usage(String),
+    Run(String),
+}
+
+fn main() -> ExitCode {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    match run(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Fail::Usage(m)) => {
+            eprintln!("rtlv: {m}\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+        Err(Fail::Run(m)) => {
+            eprintln!("rtlv: {m}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn run(args: &[OsString]) -> Result<(), Fail> {
+    let Some(cmd) = args.first().and_then(|a| a.to_str()) else {
+        return Err(Fail::Usage("missing command".into()));
+    };
+    let rest = &args[1..];
+    match cmd {
+        "-h" | "--help" | "help" => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        "build" => build(&strings(rest)?),
+        "inspect" => inspect(&strings(rest)?),
+        "view" => view(rest),
+        other => Err(Fail::Usage(format!("unknown command `{other}`"))),
+    }
+}
+
+fn strings(a: &[OsString]) -> Result<Vec<String>, Fail> {
+    a.iter()
+        .map(|s| {
+            s.to_str()
+                .map(str::to_owned)
+                .ok_or_else(|| Fail::Usage(format!("argument {s:?} is not valid UTF-8")))
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------ build
+
+struct BuildArgs {
+    cfg: SlangConfig,
+    cache: PathBuf,
+    gc: bool,
+}
+
+fn parse_build(args: &[String]) -> Result<BuildArgs, Fail> {
+    let (mut files, mut filelists, mut incdirs, mut defines) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut top, mut cache, mut gc) = (None, None, false);
+    let mut it = args.iter();
+    let need = |it: &mut std::slice::Iter<String>, f: &str| {
+        it.next()
+            .cloned()
+            .ok_or_else(|| Fail::Usage(format!("{f} needs a value")))
+    };
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-f" => filelists.push(PathBuf::from(need(&mut it, "-f")?)),
+            "-I" => incdirs.push(PathBuf::from(need(&mut it, "-I")?)),
+            "-D" => {
+                let d = need(&mut it, "-D")?;
+                defines.push(match d.split_once('=') {
+                    Some((k, v)) => (k.to_owned(), Some(v.to_owned())),
+                    None => (d, None),
+                });
+            }
+            "--top" => top = Some(need(&mut it, "--top")?),
+            "--cache" => cache = Some(PathBuf::from(need(&mut it, "--cache")?)),
+            "--gc" => gc = true,
+            s if s.starts_with('-') => return Err(Fail::Usage(format!("unknown option `{s}`"))),
+            _ => files.push(PathBuf::from(a)),
+        }
+    }
+    if files.is_empty() && filelists.is_empty() {
+        return Err(Fail::Usage(
+            "build needs source files or -f FILELIST".into(),
+        ));
+    }
+    let top = top.ok_or_else(|| Fail::Usage("build requires --top".into()))?;
+    let cache = cache.ok_or_else(|| Fail::Usage("build requires --cache".into()))?;
+    Ok(BuildArgs {
+        cfg: SlangConfig {
+            files,
+            filelists,
+            incdirs,
+            defines,
+            top: Some(top),
+            ..Default::default()
+        },
+        cache,
+        gc,
+    })
+}
+
+fn build(args: &[String]) -> Result<(), Fail> {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let a = parse_build(args)?;
+    // Fail early and clearly on missing inputs (slang's own message is terse).
+    for f in a.cfg.files.iter().chain(&a.cfg.filelists) {
+        if !f.exists() {
+            return Err(Fail::Run(format!("no such file: {}", f.display())));
+        }
+    }
+    let st =
+        build_design_incremental(&a.cfg, &a.cache, a.gc).map_err(|e| Fail::Run(describe(&e)))?;
+    println!(
+        "built {} modules, reused {} (gc removed {}) in {:.1} ms",
+        st.built,
+        st.reused,
+        st.gc_removed,
+        st.total.as_secs_f64() * 1e3
+    );
+    for (name, key) in &st.roots {
+        println!("root {name} {}", &key.to_hex()[..16]);
+    }
+    for t in &st.timings {
+        let params = t
+            .params
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        println!(
+            "  {} {}{} {:.1} ms",
+            if t.reused { "reused" } else { "built " },
+            t.def_name,
+            if params.is_empty() {
+                String::new()
+            } else {
+                format!("#({params})")
+            },
+            t.duration.as_secs_f64() * 1e3
+        );
+    }
+    println!("index: {}", st.index_path.display());
+    Ok(())
+}
+
+fn describe(e: &FrontendError) -> String {
+    match e {
+        FrontendError::SlangNotFound { .. } => {
+            format!("slang was not found. Install slang or set RTLV_SLANG to its path. ({e})")
+        }
+        FrontendError::Slang { diagnostics } => {
+            let mut s = format!("slang reported {} diagnostic(s):", diagnostics.len());
+            for d in diagnostics {
+                s.push_str(&format!("\n  {d}"));
+            }
+            s
+        }
+        _ => e.to_string(),
+    }
+}
+
+// ------------------------------------------------------------------ inspect
+
+fn inspect(args: &[String]) -> Result<(), Fail> {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let mut pos = args.iter().filter(|a| !a.starts_with('-'));
+    let dir = pos
+        .next()
+        .ok_or_else(|| Fail::Usage("inspect needs a design directory".into()))?;
+    let path = pos.next();
+    if pos.next().is_some() {
+        return Err(Fail::Usage("too many arguments".into()));
+    }
+    if let Some(bad) = args.iter().find(|a| a.starts_with('-')) {
+        return Err(Fail::Usage(format!("unknown option `{bad}`")));
+    }
+    let p = PathBuf::from(dir);
+    let index = if p.is_dir() { p.join("index.json") } else { p };
+    if !index.exists() {
+        return Err(Fail::Run(format!(
+            "no design at {} (index.json not found)",
+            index.display()
+        )));
+    }
+    let d = Design::open(&index)
+        .map_err(|e| Fail::Run(format!("cannot open design {}: {e}", index.display())))?;
+    match path {
+        None => {
+            for (name, key) in d.roots() {
+                println!("root {name} {}", &key.to_hex()[..16]);
+                print_module(&d, key, name)?;
+            }
+        }
+        Some(path) => {
+            let r = d
+                .resolve(path)
+                .map_err(|e| Fail::Run(format!("cannot resolve `{path}`: {e}")))?;
+            match r.target {
+                Target::Module(key) => print_module(&d, &key, path)?,
+                Target::Unresolved { def_name } => {
+                    println!("{path}: unresolved module `{def_name}`");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_module(d: &Design, key: &rtlv_db::ModuleKey, path: &str) -> Result<(), Fail> {
+    let db = d
+        .module(key)
+        .map_err(|e| Fail::Run(format!("cannot load module of `{path}`: {e}")))?;
+    println!("module {} ({path})", db.def_name());
+    println!(
+        "  source: {}:{}-{}",
+        db.string(db.meta.source_file),
+        db.meta.line_start,
+        db.meta.line_end
+    );
+    println!("  key: {}", key.to_hex());
+    if !db.params.is_empty() {
+        println!("  parameters:");
+        for p in &db.params {
+            println!(
+                "    {} = {}{}",
+                db.string(p.name),
+                db.string(p.value_str),
+                if p.is_overridden { "  (override)" } else { "" }
+            );
+        }
+    }
+    println!("  ports ({}):", db.ports.len());
+    for p in &db.ports {
+        let dir = match p.dir {
+            PortDir::Input => "input",
+            PortDir::Output => "output",
+            PortDir::InOut => "inout",
+            PortDir::Ref => "ref",
+        };
+        println!(
+            "    {dir:<6} {} [{}]",
+            db.string(p.name),
+            db.nets[p.net.idx()].width
+        );
+    }
+    println!("  instances ({}):", db.instances.len());
+    for i in &db.instances {
+        let def = match i.child {
+            rtlv_db::ChildRef::Resolved { key, .. } => d
+                .module(&key)
+                .map(|m| m.def_name().to_owned())
+                .unwrap_or_else(|_| "?".into()),
+            rtlv_db::ChildRef::Unresolved { def_name } => {
+                format!("{} (unresolved)", db.string(def_name))
+            }
+        };
+        println!("    {} : {def}", db.string(i.name));
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ view
+
+fn view(args: &[OsString]) -> Result<(), Fail> {
+    let exe = app_binary();
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.args(args);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let e = cmd.exec();
+        Err(Fail::Run(format!("cannot launch {}: {e}", exe.display())))
+    }
+    #[cfg(not(unix))]
+    {
+        let st = cmd
+            .status()
+            .map_err(|e| Fail::Run(format!("cannot launch {}: {e}", exe.display())))?;
+        if st.success() {
+            Ok(())
+        } else {
+            Err(Fail::Run(format!("rtlv-app exited with {st}")))
+        }
+    }
+}
+
+/// `rtlv-app` next to this executable, else the one on `PATH`; `RTLV_APP` overrides both.
+fn app_binary() -> PathBuf {
+    if let Some(p) = std::env::var_os("RTLV_APP") {
+        return PathBuf::from(p);
+    }
+    let name = format!("rtlv-app{}", std::env::consts::EXE_SUFFIX);
+    if let Ok(me) = std::env::current_exe()
+        && let Some(dir) = me.parent()
+    {
+        let p = dir.join(&name);
+        if p.exists() {
+            return p;
+        }
+    }
+    PathBuf::from(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &str) -> Vec<String> {
+        v.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn parse_build_ok_and_errors() {
+        let a = parse_build(&s("a.sv b.sv -I inc -D X=1 -D Y --top t --cache c --gc")).unwrap();
+        assert_eq!(a.cfg.files.len(), 2);
+        assert_eq!(a.cfg.top.as_deref(), Some("t"));
+        assert!(a.gc);
+        assert_eq!(a.cfg.defines.len(), 2);
+        assert!(matches!(
+            parse_build(&s("a.sv --cache c")),
+            Err(Fail::Usage(_))
+        ));
+        assert!(matches!(
+            parse_build(&s("--top t --cache c")),
+            Err(Fail::Usage(_))
+        ));
+        assert!(matches!(
+            parse_build(&s("a.sv --top t")),
+            Err(Fail::Usage(_))
+        ));
+        assert!(matches!(
+            parse_build(&s("a.sv --bogus")),
+            Err(Fail::Usage(_))
+        ));
+    }
+}

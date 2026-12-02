@@ -1,0 +1,12 @@
+schema_version = 1
+
+[[bundle]]
+name = "CSR"
+match = '^(?P<pfx>(?:.*?_)?)csr_(?P<sig>addr|wdata|rdata|we|wen|re|ren|write|read|valid|ready|op|wmask|req|ack|err)$'
+group_by = "pfx"
+min_members = 3
+required = ["addr"]
+color = "accent-csr"
+[bundle.roles]
+master = ["addr", "wdata", "we", "wen", "re", "ren", "write", "read", "valid", "op", "wmask", "req"]
+slave = ["rdata", "ready", "ack", "err"]

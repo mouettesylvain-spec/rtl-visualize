@@ -1,0 +1,852 @@
+//! Flat (0 degree) infinite-canvas camera with motion: smooth cursor-anchored zoom, inertial
+//! panning, animated fit / dive / up, and animated hand-over between two scenes, plus the
+//! hierarchical focus state machine.
+//!
+//! World is y-down. Zoom is "physical pixels per world unit"; `target` is the world point at the
+//! viewport centre. Call [`Camera::update`] every frame with the elapsed time and keep requesting
+//! repaints while [`Camera::is_animating`].
+
+use crate::scene::{Id, Scene};
+use glam::Vec2;
+
+/// Duration of dive / up / fit animations, seconds (>= 200 ms).
+pub const ANIM_SECS: f32 = 0.38;
+/// A child of the focus module whose screen width reaches this fraction of the viewport width
+/// becomes the new front layer ("dive").
+pub const DIVE_IN_FRAC: f32 = 0.75;
+/// When the focus module shrinks below this fraction of the viewport width the parent becomes the
+/// front layer again. Lower than `DIVE_IN_FRAC` after a dive (hysteresis, no flip-flop).
+pub const GO_UP_FRAC: f32 = 0.42;
+/// Fraction of the viewport a fitted rect occupies.
+pub const FIT_FILL: f32 = 0.92;
+/// Fitting never magnifies beyond this many logical pixels per world unit.
+pub const FIT_MAX_ZOOM: f32 = 1.6;
+/// Smooth zoom approach rate (1/s).
+const ZOOM_RATE: f32 = 20.0;
+/// Inertial pan velocity decay (1/s) and the speed (px/s) at which it stops.
+const FRICTION: f32 = 5.5;
+const STOP_SPEED: f32 = 12.0;
+
+pub fn ease_in_out_cubic(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+pub fn should_dive_in(child_screen_w: f32, viewport_w: f32) -> bool {
+    child_screen_w >= DIVE_IN_FRAC * viewport_w
+}
+
+pub fn should_go_up(focus_screen_w: f32, viewport_w: f32) -> bool {
+    focus_screen_w < GO_UP_FRAC * viewport_w
+}
+
+#[derive(Clone, Copy, Debug)]
+struct MoveAnim {
+    from_target: Vec2,
+    to_target: Vec2,
+    from_zoom: f32,
+    to_zoom: f32,
+    t: f32,
+}
+
+impl MoveAnim {
+    /// View at eased progress `e`. When the zoom changes, the motion is a straight zoom about
+    /// one fixed screen point (no swoop).
+    fn at(&self, e: f32) -> (Vec2, f32) {
+        let zoom = (self.from_zoom.ln() * (1.0 - e) + self.to_zoom.ln() * e).exp();
+        let span = 1.0 / self.to_zoom - 1.0 / self.from_zoom;
+        let w = if (self.to_zoom / self.from_zoom).ln().abs() > 0.02 {
+            (1.0 / zoom - 1.0 / self.from_zoom) / span
+        } else {
+            e
+        };
+        (self.from_target.lerp(self.to_target, w), zoom)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LayerAnim {
+    from: f32,
+    to: f32,
+    t: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ZoomGoal {
+    px: Vec2,
+    world: Vec2,
+    ln: f32,
+}
+
+/// Relation between the previous and the current scene during an animated hand-over: a point `p`
+/// of the old scene lies at `p * scale + offset` in the new one; `t` runs 0..1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneLink {
+    pub scale: f32,
+    pub offset: Vec2,
+    pub t: f32,
+}
+
+/// What [`Camera::transition`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transition {
+    /// Into a child of the old focus module (animated).
+    Dive,
+    /// Out to the parent (animated).
+    Rise,
+    /// Same focus module, new layout (expand / collapse): the view stays put.
+    Reshape,
+    /// Unrelated scene: the camera jumped to fit it.
+    Jump,
+}
+
+#[derive(Clone, Debug)]
+pub struct Camera {
+    /// Camera-local origin in absolute (f64) world coordinates. `target` is relative to it, as are
+    /// scene instance coordinates relative to `Scene::origin`; the renderer reconciles the two in
+    /// f64, so designs far from (0, 0) keep sub-pixel precision. Copied from the scene by `new`.
+    pub origin: [f64; 2],
+    pub target: Vec2,
+    pub zoom: f32,
+    pub viewport: Vec2,
+    pub min_zoom: f32,
+    pub max_zoom: f32,
+    ppp: f32,
+    /// Module indices root..=focus.
+    focus: Vec<usize>,
+    layer_f: f32,
+    layer_anim: Option<LayerAnim>,
+    move_anim: Option<MoveAnim>,
+    zoom_goal: Option<ZoomGoal>,
+    velocity: Vec2,
+    dragging: bool,
+    link: Option<SceneLink>,
+}
+
+fn centre(r: [f32; 4]) -> Vec2 {
+    Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5)
+}
+
+impl Camera {
+    pub fn new(scene: &Scene, viewport: [f32; 2]) -> Camera {
+        Self::with_pixels_per_point(scene, viewport, 1.0)
+    }
+
+    /// Like [`Camera::new`] for a display with `ppp` physical pixels per logical pixel.
+    pub fn with_pixels_per_point(scene: &Scene, viewport: [f32; 2], ppp: f32) -> Camera {
+        let mut cam = Camera {
+            origin: scene.origin,
+            target: Vec2::ZERO,
+            zoom: 1.0,
+            viewport: Vec2::from(viewport),
+            min_zoom: 1e-4,
+            max_zoom: 1e4,
+            ppp: ppp.max(0.25),
+            focus: vec![scene.root()],
+            layer_f: 0.0,
+            layer_anim: None,
+            move_anim: None,
+            zoom_goal: None,
+            velocity: Vec2::ZERO,
+            dragging: false,
+            link: None,
+        };
+        cam.reset(scene);
+        cam
+    }
+
+    /// Focus on the root of `scene`, fitted, without animation.
+    fn reset(&mut self, scene: &Scene) {
+        let root = scene.root();
+        let r = scene.modules[root].rect;
+        self.stop();
+        self.link = None;
+        self.layer_anim = None;
+        self.origin = scene.origin;
+        self.focus = vec![root];
+        self.layer_f = scene.modules[root].layer as f32 + 1.0;
+        self.set_limits(scene);
+        self.target = centre(r);
+        self.zoom = self.fit_zoom(r);
+    }
+
+    fn set_limits(&mut self, scene: &Scene) {
+        let root = scene.root();
+        let min_w = scene
+            .modules
+            .iter()
+            .skip(1)
+            .map(|m| m.rect[2])
+            .fold(f32::MAX, f32::min);
+        let fit = self.fit_zoom(scene.modules[root].rect);
+        self.min_zoom = (fit * 0.35).min(0.25 * self.ppp);
+        self.max_zoom = (self.fit_zoom_uncapped([0.0, 0.0, min_w, min_w * 0.2]) * 4.0)
+            .max(8.0 * self.ppp)
+            .max(fit * 8.0);
+    }
+
+    pub fn resize(&mut self, w: f32, h: f32) {
+        self.viewport = Vec2::new(w.max(1.0), h.max(1.0));
+    }
+
+    /// Physical pixels per logical pixel; LOD and text-legibility thresholds are in logical px.
+    pub fn pixels_per_point(&self) -> f32 {
+        self.ppp
+    }
+
+    pub fn set_pixels_per_point(&mut self, ppp: f32) {
+        let ppp = ppp.max(0.25);
+        if ppp != self.ppp {
+            let k = ppp / self.ppp;
+            self.min_zoom *= k;
+            self.max_zoom *= k;
+            self.ppp = ppp;
+        }
+    }
+
+    /// Current focus module (its children form the front layer).
+    pub fn focus(&self) -> usize {
+        *self.focus.last().unwrap()
+    }
+
+    pub fn focus_path(&self) -> &[usize] {
+        &self.focus
+    }
+
+    /// Animated (fractional) index of the front layer.
+    pub fn front_layer(&self) -> f32 {
+        self.layer_f
+    }
+
+    /// True while any motion (animation, smooth zoom, inertia, scene hand-over) is unfinished.
+    pub fn is_animating(&self) -> bool {
+        self.layer_anim.is_some()
+            || self.move_anim.is_some()
+            || self.zoom_goal.is_some()
+            || self.link.is_some()
+            || (!self.dragging && self.velocity != Vec2::ZERO)
+    }
+
+    /// The running hand-over from the previous scene, if any.
+    pub fn scene_link(&self) -> Option<SceneLink> {
+        self.link
+    }
+
+    /// Cancels smooth zoom, inertia and camera moves (the view stays where it is).
+    pub fn stop(&mut self) {
+        self.move_anim = None;
+        self.zoom_goal = None;
+        self.velocity = Vec2::ZERO;
+        self.dragging = false;
+    }
+
+    fn fit_zoom_uncapped(&self, rect: [f32; 4]) -> f32 {
+        let zx = self.viewport.x * FIT_FILL / rect[2].max(1e-6);
+        let zy = self.viewport.y * FIT_FILL / rect[3].max(1e-6);
+        zx.min(zy)
+    }
+
+    pub fn fit_zoom(&self, rect: [f32; 4]) -> f32 {
+        self.fit_zoom_uncapped(rect).min(FIT_MAX_ZOOM * self.ppp)
+    }
+
+    /// Moves the camera-local origin to `origin` (absolute f64) without changing the view: the
+    /// target is shifted by the difference, computed in f64. Call after swapping to a scene whose
+    /// `Scene::origin` differs, so that `target` stays small.
+    pub fn rebase(&mut self, origin: [f64; 2]) {
+        let d = [self.origin[0] - origin[0], self.origin[1] - origin[1]];
+        self.target += Vec2::new(d[0] as f32, d[1] as f32);
+        self.origin = origin;
+    }
+
+    /// Absolute world position of the target (f64).
+    pub fn world_target(&self) -> [f64; 2] {
+        [
+            self.origin[0] + self.target.x as f64,
+            self.origin[1] + self.target.y as f64,
+        ]
+    }
+
+    /// World point under pixel `px`.
+    pub fn unproject(&self, px: Vec2) -> Vec2 {
+        self.target + (px - self.viewport * 0.5) / self.zoom
+    }
+
+    /// Pixel position of world point `p`.
+    pub fn project(&self, p: Vec2) -> Vec2 {
+        (p - self.target) * self.zoom + self.viewport * 0.5
+    }
+
+    /// World-space bounding box `[x0, y0, x1, y1]` of the viewport, padded.
+    pub fn visible_aabb(&self, pad_frac: f32) -> [f32; 4] {
+        let a = self.unproject(Vec2::ZERO);
+        let b = self.unproject(self.viewport);
+        let d = (b - a) * pad_frac;
+        [a.x - d.x, a.y - d.y, b.x + d.x, b.y + d.y]
+    }
+
+    /// Immediately zooms by `factor` keeping the world point under `cursor` fixed.
+    pub fn zoom_at(&mut self, cursor: Vec2, factor: f32) {
+        self.stop();
+        let before = self.unproject(cursor);
+        self.zoom = (self.zoom * factor).clamp(self.min_zoom, self.max_zoom);
+        self.target += before - self.unproject(cursor);
+    }
+
+    /// Eased version of [`Camera::zoom_at`] for wheel / pinch input: successive calls accumulate.
+    pub fn zoom_smooth(&mut self, cursor: Vec2, factor: f32) {
+        self.move_anim = None;
+        self.velocity = Vec2::ZERO;
+        let base = self.zoom_goal.map_or(self.zoom.ln(), |g| g.ln);
+        let ln = (base + factor.max(1e-3).ln()).clamp(self.min_zoom.ln(), self.max_zoom.ln());
+        self.zoom_goal = Some(ZoomGoal {
+            px: cursor,
+            world: self.unproject(cursor),
+            ln,
+        });
+    }
+
+    /// Immediate drag-pan: the world point under `from` ends up under `to`.
+    pub fn pan_px(&mut self, from: Vec2, to: Vec2) {
+        self.stop();
+        self.target -= (to - from) / self.zoom;
+    }
+
+    /// Starts a drag; stops any running motion ("catching" the canvas).
+    pub fn drag_start(&mut self) {
+        self.stop();
+        self.dragging = true;
+    }
+
+    /// Drags by `delta` pixels over `dt` seconds, remembering the velocity for inertia.
+    pub fn drag(&mut self, delta: Vec2, dt: f32) {
+        self.dragging = true;
+        self.move_anim = None;
+        self.zoom_goal = None;
+        self.target -= delta / self.zoom;
+        let v = delta / dt.max(1.0 / 240.0);
+        let k = (dt * 30.0).clamp(0.15, 1.0);
+        self.velocity = self.velocity.lerp(v, k);
+    }
+
+    /// Releases a drag: the canvas keeps gliding and slows down.
+    pub fn drag_end(&mut self) {
+        self.dragging = false;
+        if self.velocity.length() < STOP_SPEED * 4.0 * self.ppp {
+            self.velocity = Vec2::ZERO;
+        }
+    }
+
+    /// Throws the canvas with `velocity` pixels per second.
+    pub fn fling(&mut self, velocity: Vec2) {
+        self.stop();
+        self.velocity = velocity;
+    }
+
+    fn start_move(&mut self, rect: [f32; 4]) {
+        let to_zoom = self.fit_zoom(rect).clamp(self.min_zoom, self.max_zoom);
+        self.stop();
+        self.move_anim = Some(MoveAnim {
+            from_target: self.target,
+            to_target: centre(rect),
+            from_zoom: self.zoom,
+            to_zoom,
+            t: 0.0,
+        });
+    }
+
+    /// Animated fit of an arbitrary world rectangle.
+    pub fn fit_rect(&mut self, rect: [f32; 4]) {
+        self.start_move(rect);
+    }
+
+    fn set_focus(&mut self, scene: &Scene, path: Vec<usize>) {
+        let to = scene.modules[*path.last().unwrap()].layer as f32 + 1.0;
+        self.focus = path;
+        self.layer_anim = Some(LayerAnim {
+            from: self.layer_f,
+            to,
+            t: 0.0,
+        });
+    }
+
+    /// Animated fit of the current focus module.
+    pub fn fit(&mut self, scene: &Scene) {
+        let r = scene.modules[self.focus()].rect;
+        self.start_move(r);
+    }
+
+    /// Dives to the module behind `id` (or its owner for ports/edges): the camera animates to fit it
+    /// and it becomes the front layer. A childless module is framed while its parent stays in front.
+    pub fn dive_to(&mut self, scene: &Scene, id: Id) -> bool {
+        let Some(m) = scene.module_of(id) else {
+            return false;
+        };
+        if m == 0 {
+            return false;
+        }
+        let rect = scene.modules[m].rect;
+        let focus_mod = if scene.modules[m].children.is_empty() {
+            scene.modules[m].parent.filter(|p| *p != 0).unwrap_or(m)
+        } else {
+            m
+        };
+        let path = scene.path_to(focus_mod);
+        if path != self.focus {
+            self.set_focus(scene, path);
+        }
+        self.start_move(rect);
+        true
+    }
+
+    /// Reverse of a dive: parent becomes the front layer. Returns false at the root.
+    pub fn up(&mut self, scene: &Scene) -> bool {
+        if self.focus.len() <= 1 {
+            return false;
+        }
+        let mut path = self.focus.clone();
+        path.pop();
+        let rect = scene.modules[*path.last().unwrap()].rect;
+        self.set_focus(scene, path);
+        self.start_move(rect);
+        true
+    }
+
+    /// Moves this camera from scene `old` to scene `new` (both one-level scenes whose root module
+    /// is the focus). Related scenes are found through [`crate::scene::Item::key`]: diving into
+    /// a box and rising back are animated as one continuous zoom, a re-layout of the same module
+    /// keeps the view. The renderer draws both scenes while [`Camera::scene_link`] is set.
+    pub fn transition(&mut self, old: &Scene, new: &Scene) -> Transition {
+        let root_key = |s: &Scene| s.items[s.modules[s.root()].id.0 as usize].key;
+        let (ok, nk) = (root_key(old), root_key(new));
+        let find = |s: &Scene, key: u64| {
+            (key != 0)
+                .then(|| {
+                    s.modules
+                        .iter()
+                        .skip(2)
+                        .find(|m| s.items[m.id.0 as usize].key == key)
+                        .map(|m| m.rect)
+                })
+                .flatten()
+        };
+        if ok != 0 && ok == nk {
+            self.rebase(new.origin);
+            self.set_limits(new);
+            self.focus = vec![new.root()];
+            self.layer_f = new.modules[new.root()].layer as f32 + 1.0;
+            self.layer_anim = None;
+            return Transition::Reshape;
+        }
+        let (old_frame, new_frame) = (old.modules[old.root()].rect, new.modules[new.root()].rect);
+        // (box in the parent scene, frame of the child scene, diving)
+        let related = find(old, nk)
+            .map(|b| (b, new_frame, true))
+            .or_else(|| find(new, ok).map(|b| (b, old_frame, false)));
+        let Some((bx, frame, dive)) = related else {
+            self.reset(new);
+            return Transition::Jump;
+        };
+        let (target, zoom) = (self.target, self.zoom);
+        // child frame -> parent box: p_parent = bx.c + (p_child - frame.c) / s
+        let s = (frame[2] / bx[2].max(1e-6)).max(frame[3] / bx[3].max(1e-6));
+        let (scale, offset, start_target, start_zoom) = if dive {
+            (
+                s,
+                centre(frame) - centre(bx) * s,
+                centre(frame) + (target - centre(bx)) * s,
+                zoom / s,
+            )
+        } else {
+            (
+                1.0 / s,
+                centre(bx) - centre(frame) / s,
+                centre(bx) + (target - centre(frame)) / s,
+                zoom * s,
+            )
+        };
+        self.reset(new);
+        let (end_target, end_zoom) = (self.target, self.zoom);
+        self.target = start_target;
+        self.zoom = start_zoom;
+        self.move_anim = Some(MoveAnim {
+            from_target: start_target,
+            to_target: end_target,
+            from_zoom: start_zoom,
+            to_zoom: end_zoom,
+            t: 0.0,
+        });
+        self.link = Some(SceneLink {
+            scale,
+            offset,
+            t: 0.0,
+        });
+        if dive {
+            Transition::Dive
+        } else {
+            Transition::Rise
+        }
+    }
+
+    /// Zoom-driven focus changes: dive into the child under `cursor` once it fills enough of the
+    /// viewport, go up when the focus module has become small. Only the layer animates; the camera
+    /// position is untouched, so nothing jumps. Returns true if the focus changed.
+    pub fn auto_focus(&mut self, scene: &Scene, cursor: Vec2) -> bool {
+        if self.layer_anim.is_some() {
+            return false;
+        }
+        let f = self.focus();
+        if self.focus.len() > 1
+            && should_go_up(scene.modules[f].rect[2] * self.zoom, self.viewport.x)
+        {
+            let mut path = self.focus.clone();
+            path.pop();
+            self.set_focus(scene, path);
+            return true;
+        }
+        let p = self.unproject(cursor);
+        for &c in &scene.modules[f].children {
+            let m = &scene.modules[c];
+            let r = m.rect;
+            let inside = p.x >= r[0] && p.x <= r[0] + r[2] && p.y >= r[1] && p.y <= r[1] + r[3];
+            if inside && !m.children.is_empty() && should_dive_in(r[2] * self.zoom, self.viewport.x)
+            {
+                let mut path = self.focus.clone();
+                path.push(c);
+                self.set_focus(scene, path);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Advances all motion by `dt` seconds. Returns true while more updates are needed.
+    pub fn update(&mut self, dt: f32) -> bool {
+        let dt = dt.clamp(0.0, 0.1);
+        if let Some(a) = &mut self.move_anim {
+            a.t = (a.t + dt / ANIM_SECS).min(1.0);
+            let (t, z) = a.at(ease_in_out_cubic(a.t));
+            self.target = t;
+            self.zoom = z;
+            if a.t >= 1.0 {
+                self.target = a.to_target;
+                self.zoom = a.to_zoom;
+                self.move_anim = None;
+            }
+        }
+        if let Some(g) = self.zoom_goal {
+            let cur = self.zoom.ln();
+            let mut next = cur + (g.ln - cur) * (1.0 - (-dt * ZOOM_RATE).exp());
+            if (g.ln - next).abs() < 2e-3 {
+                next = g.ln;
+                self.zoom_goal = None;
+            }
+            self.zoom = next.exp();
+            self.target = g.world - (g.px - self.viewport * 0.5) / self.zoom;
+        }
+        if !self.dragging && self.velocity != Vec2::ZERO {
+            let decay = (-dt * FRICTION).exp();
+            self.target -= self.velocity * ((1.0 - decay) / FRICTION) / self.zoom;
+            self.velocity *= decay;
+            if self.velocity.length() < STOP_SPEED * self.ppp {
+                self.velocity = Vec2::ZERO;
+            }
+        }
+        if let Some(a) = &mut self.layer_anim {
+            a.t = (a.t + dt / ANIM_SECS).min(1.0);
+            self.layer_f = a.from + (a.to - a.from) * ease_in_out_cubic(a.t);
+            if a.t >= 1.0 {
+                self.layer_f = a.to;
+                self.layer_anim = None;
+            }
+        }
+        if let Some(l) = &mut self.link {
+            l.t += dt / ANIM_SECS;
+            // user input cancelled the flight: end the hand-over with it
+            if l.t >= 1.0 || self.move_anim.is_none() {
+                self.link = None;
+            }
+        }
+        self.is_animating()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::demo;
+
+    fn setup() -> (Scene, Camera) {
+        let s = demo::build(&demo::DemoConfig::small());
+        let c = Camera::new(&s, [1280.0, 720.0]);
+        (s, c)
+    }
+
+    fn settle(c: &mut Camera) -> f32 {
+        let mut t = 0.0;
+        while c.is_animating() {
+            c.update(1.0 / 120.0);
+            t += 1.0 / 120.0;
+            assert!(t < 5.0, "motion never settles");
+        }
+        t
+    }
+
+    #[test]
+    fn precision_at_1e7_offsets() {
+        // Same view, once at the origin and once 1e7 units away (f64 origin + small target).
+        let (_, c0) = setup();
+        let mut far = c0.clone();
+        far.origin = [1.0e7, -2.5e7];
+        let w0 = c0.world_target();
+        let w1 = far.world_target();
+        assert!((w1[0] - w0[0] - 1.0e7).abs() < 1e-3);
+        let cursor = Vec2::new(300.0, 200.0);
+        let before = far.unproject(cursor);
+        far.zoom_at(cursor, 1.7);
+        assert!((before - far.unproject(cursor)).abs().max_element() < 1e-2);
+        let px = far.project(before);
+        far.rebase([1.0e7 - 100.0, -2.5e7 + 40.0]);
+        assert!((far.project(before + Vec2::new(100.0, -40.0)) - px).length() < 0.05);
+    }
+
+    #[test]
+    fn ease_endpoints() {
+        assert_eq!(ease_in_out_cubic(0.0), 0.0);
+        assert_eq!(ease_in_out_cubic(1.0), 1.0);
+        assert!((ease_in_out_cubic(0.5) - 0.5).abs() < 1e-6);
+        const { assert!(ANIM_SECS >= 0.2) };
+    }
+
+    #[test]
+    fn zoom_to_cursor_keeps_world_point_fixed() {
+        let (_, mut c) = setup();
+        for cursor in [Vec2::new(100.0, 80.0), Vec2::new(1200.0, 650.0)] {
+            let before = c.unproject(cursor);
+            for f in [1.3f32, 0.7, 2.0, 0.9] {
+                c.zoom_at(cursor, f);
+                assert!((c.unproject(cursor) - before).abs().max_element() < 1e-2);
+            }
+        }
+    }
+
+    #[test]
+    fn smooth_zoom_is_anchored_monotonic_and_settles() {
+        let (_, mut c) = setup();
+        let cursor = Vec2::new(900.0, 200.0);
+        let world = c.unproject(cursor);
+        let z0 = c.zoom;
+        c.zoom_smooth(cursor, 2.0);
+        c.zoom_smooth(cursor, 1.5);
+        assert!(c.is_animating());
+        assert_eq!(c.zoom, z0, "nothing jumps before the first update");
+        let mut prev = z0;
+        while c.is_animating() {
+            c.update(1.0 / 60.0);
+            assert!(c.zoom >= prev - 1e-6);
+            assert!((c.project(world) - cursor).length() < 0.2, "anchor drifted");
+            prev = c.zoom;
+        }
+        assert!((c.zoom / z0 - 3.0).abs() < 1e-3);
+        assert!(!c.update(1.0 / 60.0), "idle");
+    }
+
+    #[test]
+    fn inertia_glides_decays_and_stops() {
+        let (_, mut c) = setup();
+        c.drag_start();
+        for _ in 0..10 {
+            c.drag(Vec2::new(12.0, 0.0), 1.0 / 60.0);
+        }
+        assert!(!c.is_animating(), "a held drag needs no repaints");
+        let at_release = c.target;
+        c.drag_end();
+        assert!(c.is_animating());
+        let mut steps = Vec::new();
+        let mut prev = c.target;
+        while c.is_animating() {
+            c.update(1.0 / 60.0);
+            steps.push(prev.x - c.target.x);
+            prev = c.target;
+        }
+        assert!(
+            c.target.x < at_release.x,
+            "keeps moving in the drag direction"
+        );
+        assert!(
+            steps.windows(2).all(|w| w[1] <= w[0] + 1e-4),
+            "decelerates: {steps:?}"
+        );
+        assert!(steps.len() as f32 / 60.0 < 2.0, "settles quickly");
+        // A slow release does not drift.
+        c.drag_start();
+        c.drag(Vec2::new(0.1, 0.0), 1.0 / 60.0);
+        c.drag_end();
+        assert!(!c.is_animating());
+    }
+
+    #[test]
+    fn input_catches_a_flinging_canvas() {
+        let (_, mut c) = setup();
+        c.fling(Vec2::new(2000.0, 0.0));
+        c.update(0.016);
+        c.drag_start();
+        let t = c.target;
+        c.update(0.016);
+        assert_eq!(c.target, t);
+    }
+
+    #[test]
+    fn project_unproject_roundtrip() {
+        let (_, c) = setup();
+        let px = Vec2::new(321.0, 123.0);
+        assert!((c.project(c.unproject(px)) - px).abs().max_element() < 0.05);
+    }
+
+    #[test]
+    fn pan_moves_grabbed_point_with_cursor() {
+        let (_, mut c) = setup();
+        let (a, b) = (Vec2::new(300.0, 300.0), Vec2::new(380.0, 330.0));
+        let w = c.unproject(a);
+        c.pan_px(a, b);
+        assert!((c.unproject(b) - w).abs().max_element() < 0.1);
+    }
+
+    #[test]
+    fn dive_thresholds() {
+        assert!(!should_dive_in(DIVE_IN_FRAC * 1000.0 - 1.0, 1000.0));
+        assert!(should_dive_in(DIVE_IN_FRAC * 1000.0, 1000.0));
+        assert!(should_go_up(GO_UP_FRAC * 1000.0 - 1.0, 1000.0));
+        assert!(!should_go_up(GO_UP_FRAC * 1000.0, 1000.0));
+        const { assert!(GO_UP_FRAC < DIVE_IN_FRAC) };
+    }
+
+    #[test]
+    fn dive_to_reaches_exact_endpoints_and_up_reverses() {
+        let (s, mut c) = setup();
+        let (start_zoom, start_target, start_layer) = (c.zoom, c.target, c.front_layer());
+        let child = s.modules[s.root()].children[0];
+        assert!(c.dive_to(&s, s.modules[child].id));
+        assert_eq!(c.focus(), child);
+        let mut last = start_layer;
+        let mut t = 0.0;
+        while c.is_animating() {
+            c.update(1.0 / 120.0);
+            t += 1.0 / 120.0;
+            assert!(c.front_layer() >= last - 1e-6, "monotonic");
+            last = c.front_layer();
+        }
+        assert!(t >= 0.2, "animation takes at least 200 ms, took {t}");
+        let r = s.modules[child].rect;
+        assert_eq!(c.front_layer(), s.modules[child].layer as f32 + 1.0);
+        assert!((c.zoom - c.fit_zoom(r)).abs() / c.zoom < 1e-4);
+        assert!((c.target - centre(r)).length() < 1e-2);
+        assert!(c.up(&s));
+        settle(&mut c);
+        assert_eq!(c.focus(), s.root());
+        assert_eq!(c.front_layer(), start_layer);
+        assert!((c.zoom - start_zoom).abs() / start_zoom < 1e-4);
+        assert!((c.target - start_target).length() < 1e-2);
+        assert!(!c.up(&s), "no parent above the root");
+    }
+
+    #[test]
+    fn dive_to_leaf_keeps_parent_in_front() {
+        let (s, mut c) = setup();
+        let l1 = s.modules[s.root()].children[0];
+        let l2 = s.modules[l1].children[0];
+        let leaf = s.modules[l2].children[0];
+        assert!(c.dive_to(&s, s.modules[leaf].id));
+        assert_eq!(c.focus(), l2);
+    }
+
+    #[test]
+    fn auto_focus_dives_and_returns_without_moving_camera() {
+        let (s, mut c) = setup();
+        let child = s.modules[s.root()].children[0];
+        let r = s.modules[child].rect;
+        c.target = centre(r);
+        c.zoom = 0.9 * c.viewport.x / r[2];
+        let cursor = c.viewport / 2.0;
+        let (z0, t0) = (c.zoom, c.target);
+        assert!(c.auto_focus(&s, cursor), "child fills > threshold");
+        assert_eq!(c.focus(), child);
+        assert_eq!((c.zoom, c.target), (z0, t0), "only the layer animates");
+        settle(&mut c);
+        assert!(!c.auto_focus(&s, cursor), "hysteresis");
+        c.zoom = c.fit_zoom(s.modules[s.root()].rect);
+        assert!(c.auto_focus(&s, cursor));
+        assert_eq!(c.focus(), s.root());
+    }
+
+    /// Parent with one keyed box; child scene whose frame carries that key.
+    fn pair() -> (Scene, Scene) {
+        let mk = |root_key: u64, w: f32, h: f32, child: Option<(u64, [f32; 4])>| {
+            let mut s = Scene::new();
+            let top = s.add_module("", None, 0, [0.0, 0.0, w, h]);
+            let root = s.add_module("r", Some(top), 1, [0.0, 0.0, w, h]);
+            s.set_key(s.modules[root].id, root_key);
+            if let Some((k, r)) = child {
+                let m = s.add_module("c", Some(root), 2, r);
+                s.set_key(s.modules[m].id, k);
+            }
+            s.finish();
+            s
+        };
+        (
+            mk(1, 1000.0, 600.0, Some((2, [700.0, 100.0, 200.0, 120.0]))),
+            mk(2, 800.0, 480.0, None),
+        )
+    }
+
+    #[test]
+    fn scene_transition_dive_and_rise_start_where_the_old_view_was() {
+        let (parent, child) = pair();
+        let mut c = Camera::new(&parent, [1000.0, 600.0]);
+        let corner_px = c.project(Vec2::new(700.0, 100.0));
+        assert_eq!(c.transition(&parent, &child), Transition::Dive);
+        // The child frame appears exactly where the box was.
+        assert!((c.project(Vec2::ZERO) - corner_px).length() < 0.1);
+        let l = c.scene_link().unwrap();
+        // ...and the old scene mapped into new coordinates is where it was.
+        assert!((Vec2::new(700.0, 100.0) * l.scale + l.offset).length() < 0.1);
+        settle(&mut c);
+        assert!(c.scene_link().is_none());
+        assert!((c.target - Vec2::new(400.0, 240.0)).length() < 0.1);
+        // And back up.
+        let frame_px = c.project(Vec2::ZERO);
+        assert_eq!(c.transition(&child, &parent), Transition::Rise);
+        assert!((c.project(Vec2::new(700.0, 100.0)) - frame_px).length() < 0.1);
+        settle(&mut c);
+        assert!((c.target - Vec2::new(500.0, 300.0)).length() < 0.1);
+    }
+
+    #[test]
+    fn scene_transition_reshape_keeps_view_and_unrelated_jumps() {
+        let (parent, child) = pair();
+        let mut c = Camera::new(&parent, [1000.0, 600.0]);
+        c.zoom_at(Vec2::new(10.0, 10.0), 1.4);
+        let view = (c.target, c.zoom);
+        assert_eq!(c.transition(&parent, &parent), Transition::Reshape);
+        assert_eq!((c.target, c.zoom), view);
+        assert!(!c.is_animating());
+        let (mut a, mut b) = (child.clone(), child);
+        a.set_key(a.modules[1].id, 10);
+        b.set_key(b.modules[1].id, 11);
+        assert_eq!(c.transition(&a, &b), Transition::Jump);
+        assert!(!c.is_animating());
+    }
+
+    #[test]
+    fn pixels_per_point_scales_fit_cap_and_limits() {
+        let s = demo::build(&demo::DemoConfig::small());
+        let a = Camera::with_pixels_per_point(&s, [1280.0, 720.0], 1.0);
+        let b = Camera::with_pixels_per_point(&s, [2560.0, 1440.0], 2.0);
+        assert!((b.zoom / a.zoom - 2.0).abs() < 1e-4);
+        assert!((b.max_zoom / a.max_zoom - 2.0).abs() < 1e-4);
+    }
+}

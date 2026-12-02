@@ -1,0 +1,66 @@
+---
+source: crates/rtlv-heur/tests/t3c.rs
+expression: e
+---
+[
+    InstanceEdge {
+        a: InstId(
+            0,
+        ),
+        b: InstId(
+            1,
+        ),
+        count: 3,
+        nets: [
+            NetId(
+                2,
+            ),
+            NetId(
+                3,
+            ),
+            NetId(
+                4,
+            ),
+        ],
+    },
+    InstanceEdge {
+        a: InstId(
+            1,
+        ),
+        b: InstId(
+            2,
+        ),
+        count: 3,
+        nets: [
+            NetId(
+                5,
+            ),
+            NetId(
+                6,
+            ),
+            NetId(
+                7,
+            ),
+        ],
+    },
+    InstanceEdge {
+        a: InstId(
+            2,
+        ),
+        b: InstId(
+            3,
+        ),
+        count: 3,
+        nets: [
+            NetId(
+                8,
+            ),
+            NetId(
+                9,
+            ),
+            NetId(
+                10,
+            ),
+        ],
+    },
+]

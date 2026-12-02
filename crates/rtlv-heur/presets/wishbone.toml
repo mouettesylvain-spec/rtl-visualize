@@ -1,0 +1,12 @@
+schema_version = 1
+
+[[bundle]]
+name = "Wishbone"
+match = '^(?P<pfx>.*?)(?P<sig>(?:adr|dat|we|sel|stb|cyc|ack|err|rty|cti|bte|stall|lock)_[io])$'
+group_by = "pfx"
+min_members = 4
+required = ["cyc_i", "stb_i"]
+color = "accent-wb"
+[bundle.roles]
+master = ["adr_o", "adr_i", "we_o", "we_i", "sel_o", "sel_i", "stb_o", "stb_i", "cyc_o", "cyc_i", "cti_o", "cti_i", "bte_o", "bte_i", "lock_o", "lock_i"]
+slave = ["ack_o", "ack_i", "err_o", "err_i", "rty_o", "rty_i", "stall_o", "stall_i"]
