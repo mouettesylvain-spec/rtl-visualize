@@ -8,9 +8,19 @@ use std::sync::{Arc, Mutex};
 use rtlv_render::{Id, Theme};
 use rtlv_scene::{IdTarget, ModuleScene};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CanvasEvent {
     Click(Id),
+    /// Ctrl/Shift click: add the item to, or remove it from, the signal selection.
+    Toggle(Id),
+    /// Shift-drag rubber band released: world rectangle `[x, y, w, h]`.
+    BoxSelect([f32; 4]),
+    /// A box or boundary tag was dragged and released at `pos` (scene coordinates).
+    Moved {
+        def_name: String,
+        key: String,
+        pos: [f32; 2],
+    },
     DoubleClick(Id),
     Background,
     /// Wheel / pinch zoomed far into a box: dive.
@@ -43,6 +53,8 @@ pub struct ViewInfo {
     pub animating: bool,
     /// A resize refits (the user has not moved the view since the last fit).
     pub following_fit: bool,
+    /// The module was opened at its readable zoom and does not fit: pan, or fit to see all.
+    pub cropped: bool,
 }
 
 pub trait CanvasBackend {
@@ -55,6 +67,16 @@ pub trait CanvasBackend {
     fn fly_to(&mut self, id: Id);
     /// Items drawn with the trace highlight (replaces the previous set; empty clears).
     fn set_highlight(&mut self, ids: HashSet<Id>);
+    /// Items drawn as selected besides the single selection (multi-selection, previews).
+    fn set_marked(&mut self, ids: HashSet<Id>);
+    /// Screen rectangle (logical points) of a world rectangle, as of the last shown frame.
+    fn screen_rect(&self, _world: [f32; 4]) -> Option<egui::Rect> {
+        None
+    }
+    /// The scene as currently shown (differs from the one set while an item is dragged).
+    fn shown_scene(&self) -> Option<Arc<ModuleScene>> {
+        None
+    }
     fn command(&mut self, cmd: CanvasCmd);
     /// Draw into `ui` (the whole central area) and report user interaction.
     fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent>;
@@ -75,6 +97,7 @@ pub struct FakeState {
     pub dark: Option<bool>,
     pub flies: Vec<Id>,
     pub highlight: HashSet<Id>,
+    pub marked: HashSet<Id>,
     pub shows: usize,
     pub commands: Vec<CanvasCmd>,
     /// Events returned by the next `show`.
@@ -104,6 +127,9 @@ impl CanvasBackend for FakeCanvas {
     }
     fn set_highlight(&mut self, ids: HashSet<Id>) {
         self.0.lock().unwrap().highlight = ids;
+    }
+    fn set_marked(&mut self, ids: HashSet<Id>) {
+        self.0.lock().unwrap().marked = ids;
     }
     fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent> {
         let mut s = self.0.lock().unwrap();
@@ -152,6 +178,7 @@ impl CanvasBackend for ListCanvas {
     fn command(&mut self, _cmd: CanvasCmd) {}
     fn fly_to(&mut self, _id: Id) {}
     fn set_highlight(&mut self, _ids: HashSet<Id>) {}
+    fn set_marked(&mut self, _ids: HashSet<Id>) {}
     fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent> {
         let mut ev = Vec::new();
         ui.weak("No GPU canvas: child boxes of the focus module");
@@ -176,7 +203,7 @@ pub use gpu::RenderCanvas;
 
 mod gpu {
     use super::*;
-    use crate::view::{Gate, HoverGate, View};
+    use crate::view::{Gate, HoverGate, View, movable_at, pick_at};
     use eframe::egui_wgpu::{self, CallbackTrait};
     use rtlv_render::renderer::PickHandle;
     use rtlv_render::{Camera, Renderer};
@@ -191,6 +218,7 @@ mod gpu {
         hover: Option<Id>,
         selection: Option<Id>,
         highlight: HashSet<Id>,
+        marked: HashSet<Id>,
     }
 
     impl CallbackTrait for Frame {
@@ -206,6 +234,7 @@ mod gpu {
                 r.set_hover(self.hover);
                 r.select(self.selection);
                 r.set_highlight(&self.highlight);
+                r.set_selection_set(&self.marked);
                 r.prepare(
                     self.size_px,
                     &self.scene.render_scene,
@@ -242,6 +271,8 @@ mod gpu {
     enum PickFor {
         Hover,
         Click,
+        /// Click with Ctrl or Shift held.
+        Toggle,
         DoubleClick,
     }
 
@@ -252,6 +283,7 @@ mod gpu {
         hover: Option<Id>,
         selection: Option<Id>,
         highlight: usize,
+        marked: Vec<Id>,
         theme: Theme,
     }
 
@@ -263,6 +295,9 @@ mod gpu {
         theme: Theme,
         selection: Option<Id>,
         highlight: HashSet<Id>,
+        marked: HashSet<Id>,
+        /// Screen rectangle of the canvas in the last frame.
+        area: egui::Rect,
         hover: Option<Id>,
         pending_pick: Option<(PickHandle, PickFor)>,
         gate: HoverGate,
@@ -295,6 +330,8 @@ mod gpu {
                 theme: Theme::dark(),
                 selection: None,
                 highlight: HashSet::new(),
+                marked: HashSet::new(),
+                area: egui::Rect::NOTHING,
                 hover: None,
                 pending_pick: None,
                 gate: HoverGate::default(),
@@ -325,12 +362,17 @@ mod gpu {
                         }
                         (PickFor::DoubleClick, None) => self.view.command(CanvasCmd::Fit),
                         (PickFor::Click, None) => events.push(CanvasEvent::Background),
+                        (PickFor::Toggle, Some(id)) => events.push(CanvasEvent::Toggle(id)),
+                        (PickFor::Toggle, None) => {}
                     },
                 }
             }
             let ppp = ui.ctx().pixels_per_point();
             let to_px = |p: egui::Pos2| ((p - rect.min) * ppp).to_pos2();
-            let clicked = if resp.double_clicked() {
+            let held = ui.input(|i| i.modifiers);
+            let clicked = if resp.clicked() && (held.shift || held.ctrl || held.command) {
+                Some(PickFor::Toggle)
+            } else if resp.double_clicked() {
                 Some(PickFor::DoubleClick)
             } else if resp.clicked() {
                 Some(PickFor::Click)
@@ -377,6 +419,49 @@ mod gpu {
             }
             events
         }
+
+        /// Clicks without a GPU: resolved on the CPU, in the same frame.
+        fn pick_cpu(&mut self, ui: &egui::Ui, resp: &egui::Response) -> Vec<CanvasEvent> {
+            let mut events = Vec::new();
+            if !resp.clicked() {
+                return events;
+            }
+            let ppp = ui.ctx().pixels_per_point();
+            let (Some(p), Some(sc), Some(cam)) = (
+                resp.interact_pointer_pos(),
+                self.view.scene(),
+                self.view.camera(),
+            ) else {
+                return events;
+            };
+            let px = (p - self.area.min) * ppp;
+            let world = cam.unproject(glam::Vec2::new(px.x, px.y));
+            let hit = pick_at(sc, world, 3.0 * ppp / cam.zoom);
+            let held = ui.input(|i| i.modifiers);
+            if held.shift || held.ctrl || held.command {
+                events.extend(hit.map(CanvasEvent::Toggle));
+            } else if resp.double_clicked() {
+                match hit {
+                    Some(id) => events.push(CanvasEvent::DoubleClick(id)),
+                    None => self.view.command(CanvasCmd::Fit),
+                }
+            } else {
+                events.push(hit.map_or(CanvasEvent::Background, CanvasEvent::Click));
+            }
+            events
+        }
+
+        /// Is the pointer over something that can be dragged?
+        fn over_movable(&self, ui: &egui::Ui, resp: &egui::Response) -> bool {
+            let ppp = ui.ctx().pixels_per_point();
+            let (Some(p), Some(sc), Some(cam)) =
+                (resp.hover_pos(), self.view.scene(), self.view.camera())
+            else {
+                return false;
+            };
+            let px = (p - self.area.min) * ppp;
+            movable_at(sc, cam.unproject(glam::Vec2::new(px.x, px.y))).is_some()
+        }
     }
 
     impl CanvasBackend for RenderCanvas {
@@ -384,6 +469,7 @@ mod gpu {
             self.hover = None;
             self.selection = None;
             self.highlight.clear();
+            self.marked.clear();
             // an outstanding pick refers to the ids of the old scene
             self.pending_pick = None;
             self.view.set_scene(scene);
@@ -393,6 +479,24 @@ mod gpu {
         }
         fn set_selection(&mut self, id: Option<Id>) {
             self.selection = id;
+        }
+        fn set_marked(&mut self, ids: HashSet<Id>) {
+            self.marked = ids;
+        }
+        fn screen_rect(&self, world: [f32; 4]) -> Option<egui::Rect> {
+            let cam = self.view.camera()?;
+            let ppp = cam.pixels_per_point();
+            let at = |x: f32, y: f32| {
+                let p = cam.project(glam::Vec2::new(x, y)) / ppp;
+                self.area.min + egui::vec2(p.x, p.y)
+            };
+            Some(egui::Rect::from_two_pos(
+                at(world[0], world[1]),
+                at(world[0] + world[2], world[1] + world[3]),
+            ))
+        }
+        fn shown_scene(&self) -> Option<Arc<ModuleScene>> {
+            self.view.scene().cloned()
         }
         fn set_theme(&mut self, theme: &Theme) {
             self.theme = theme.clone();
@@ -409,15 +513,21 @@ mod gpu {
         fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent> {
             let (rect, resp) =
                 ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+            self.area = rect;
             let mut events = self.view.interact(ui, rect, &resp);
-            if resp.dragged() {
+            if self.view.band().is_some() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            } else if resp.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if self.over_movable(ui, &resp) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             } else if self.hover.is_some() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            events.extend(self.pick(ui, rect, &resp));
-            if self.state.is_none() && resp.double_clicked() {
-                self.view.command(CanvasCmd::Fit);
+            if self.state.is_some() {
+                events.extend(self.pick(ui, rect, &resp));
+            } else {
+                events.extend(self.pick_cpu(ui, &resp));
             }
             let (Some(scene), Some(camera), Some(key)) = (
                 self.view.scene().cloned(),
@@ -433,13 +543,35 @@ mod gpu {
                 hover: self.hover,
                 selection: self.selection,
                 highlight: self.highlight.len(),
+                marked: {
+                    let mut m: Vec<Id> = self.marked.iter().copied().collect();
+                    m.sort();
+                    m
+                },
                 theme: self.theme.clone(),
             };
             if self.painted.as_ref() != Some(&painted) {
                 self.painted = Some(painted);
                 ui.ctx().request_repaint();
             }
+            let band = self
+                .view
+                .band()
+                .and_then(|[a, b]| self.screen_rect([a.x, a.y, b.x - a.x, b.y - a.y]));
+            let paint_band = |ui: &egui::Ui| {
+                if let Some(r) = band {
+                    let c = crate::theme::color(self.theme.select);
+                    ui.painter_at(rect).rect(
+                        r,
+                        0.0,
+                        c.gamma_multiply(0.14),
+                        egui::Stroke::new(1.2, c),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            };
             let Some(state) = &self.state else {
+                paint_band(ui);
                 return events;
             };
             let size = self.view.size_px();
@@ -453,8 +585,10 @@ mod gpu {
                     hover: self.hover,
                     selection: self.selection,
                     highlight: self.highlight.clone(),
+                    marked: self.marked.clone(),
                 },
             ));
+            paint_band(ui);
             if let Some(r) = state.renderer.read().callback_resources.get::<Renderer>() {
                 if r.is_animating() {
                     ui.ctx().request_repaint(); // scene swap or hover fade in progress

@@ -10,9 +10,11 @@
 
 mod cache;
 mod grid;
+mod route;
 mod sugiyama;
 
 pub use cache::{LayoutCache, layout_cached};
+pub use route::{RouteOptions, arrange};
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};

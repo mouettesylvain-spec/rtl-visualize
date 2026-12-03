@@ -1,12 +1,17 @@
 //! The egui application: panels around a [`CanvasBackend`], driven by the pure [`AppState`].
 //! Each panel lives in its own submodule.
 
+mod arrange;
 mod conventions;
 mod panels;
 mod search;
+mod select;
+mod suggest;
 mod trace;
 mod window;
 
+pub use select::BundleDialog;
+pub use suggest::SuggestionRef;
 pub use trace::row_label;
 pub use window::resize_zone;
 
@@ -22,12 +27,13 @@ use rtlv_render::{Id, Theme, ThemeTransition};
 use rtlv_scene::{ExpandKey, IdTarget, ModuleScene, NodeInfo};
 
 use crate::canvas::{CanvasBackend, CanvasCmd, CanvasEvent, ViewInfo};
+use crate::cli::project_dir;
 use crate::editor::{
     Editor, EditorAction, FILE_NAME, Layer, RuleDraft, default_user_path, split_list,
 };
 use crate::pipeline::{
-    BuildMsg, ChildRow, FlagRow, PreviewData, Req, Resp, Service, Source, TraceResult, row_item,
-    spawn_build,
+    BuildMsg, ChildRow, FlagRow, PreviewData, Req, Resp, Service, Source, SuggestData, TraceResult,
+    row_item, spawn_build,
 };
 use crate::state::{Action, AppState, BuildState, Effect, NodePath, Session};
 use crate::theme::{apply_style, install_fonts, render_theme};
@@ -42,6 +48,30 @@ struct Cache {
     bundles: HashMap<NodePath, PreviewData>,
     requested_bundles: HashSet<NodePath>,
     scene: Option<(NodePath, Arc<ModuleScene>)>,
+    suggestions: HashMap<NodePath, SuggestData>,
+    requested_suggestions: HashSet<NodePath>,
+}
+
+/// A node path as part of a text key.
+fn path_key(p: &NodePath) -> String {
+    p.iter().map(u32::to_string).collect::<Vec<_>>().join("/")
+}
+
+/// A command of the arrangement / selection / suggestion features, issued while drawing.
+enum Cmd {
+    UndoLayout,
+    ResetLayout,
+    SelectionTarget(Option<u32>),
+    OpenBundle,
+    ClearSelection,
+    Candidate(usize),
+    SaveBundle(Layer),
+    CloseBundle,
+    PreviewSuggestion(SuggestionRef),
+    AcceptSuggestion(SuggestionRef, Layer),
+    DismissSuggestion(String),
+    /// Unfold / fold a long value of the info panel.
+    ToggleText(String),
 }
 
 /// Form state of the rule editor (strings as typed).
@@ -159,6 +189,8 @@ struct Out {
     trace_downstream: Option<bool>,
     canvas: Vec<CanvasCmd>,
     toggle_fullscreen: bool,
+    cmds: Vec<Cmd>,
+    hovered_suggestion: Option<SuggestionRef>,
 }
 
 pub struct App {
@@ -192,6 +224,19 @@ pub struct App {
     preview_req: Option<(NodePath, [u8; 32])>,
     pub trace: Option<TraceView>,
     use_convention_files: bool,
+    layout: arrange::Layouts,
+    picked: select::Selection,
+    pub dialog: Option<BundleDialog>,
+    infer_seq: u64,
+    previews: suggest::Previews,
+    /// Marked items last handed to the canvas (`None`: it has forgotten them).
+    marked: Option<HashSet<Id>>,
+    /// Long values unfolded in the info panel.
+    expanded_text: HashSet<String>,
+    /// Last problem or confirmation, shown in the status bar.
+    pub notice: Option<String>,
+    /// Rectangle of the info panel in the last frame.
+    pub info_rect: Option<egui::Rect>,
 }
 
 impl App {
@@ -227,15 +272,52 @@ impl App {
             preview_req: None,
             trace: None,
             use_convention_files: false,
+            layout: Default::default(),
+            picked: Default::default(),
+            dialog: None,
+            infer_seq: 0,
+            previews: Default::default(),
+            marked: None,
+            expanded_text: HashSet::new(),
+            notice: None,
+            info_rect: None,
         }
     }
 
     /// Persist the convention layers: user file in the config dir, workspace file next to the
     /// design (`<design>/rtlv-conventions.toml`, set when the design is opened).
     pub fn enable_convention_files(&mut self) {
+        self.enable_convention_files_with(default_user_path());
+    }
+
+    /// [`App::enable_convention_files`] with an explicit user file.
+    pub fn enable_convention_files_with(&mut self, user: Option<PathBuf>) {
         self.use_convention_files = true;
         let ws = self.editor.workspace_path.clone();
-        self.editor = Editor::new(default_user_path(), ws);
+        self.editor = Editor::new(user, ws);
+    }
+
+    /// Project directory of a source (unless overridden): layout file and workspace
+    /// conventions.
+    fn use_source(&mut self, source: &Source) {
+        let project = self
+            .layout
+            .project_override
+            .clone()
+            .unwrap_or_else(|| project_dir(source));
+        if self.use_convention_files {
+            // where the workspace file lived before there were project directories
+            let old = match source {
+                Source::Design(_) => project_dir(source),
+                Source::Sv { cache, .. } => cache.clone(),
+            }
+            .join(FILE_NAME);
+            let new = project.join(FILE_NAME);
+            self.editor.workspace_fallback = (old != new).then_some(old);
+            self.editor.workspace_path = Some(new);
+            self.editor.reload();
+        }
+        self.set_project_dir(Some(project));
     }
 
     /// Use explicit layer files (tests). Reloads the layers and re-applies.
@@ -266,6 +348,8 @@ impl App {
         self.cache.requested_info.clear();
         self.cache.bundles.clear();
         self.cache.requested_bundles.clear();
+        self.cache.suggestions.clear();
+        self.cache.requested_suggestions.clear();
         self.preview_req = None;
         if self.service.is_some() && self.cache.scene.is_some() {
             let f = self.state.focus().clone();
@@ -372,6 +456,18 @@ impl App {
         })
     }
 
+    /// Inject a camera command (scripted runs).
+    pub fn inject_canvas_command(&mut self, c: CanvasCmd) {
+        self.canvas.command(c);
+    }
+
+    /// Fold or unfold a long value of the info panel: `what` is `instance path`,
+    /// `source path` or `param NAME` of the module shown there.
+    pub fn toggle_long(&mut self, what: &str) {
+        let key = format!("{}:{what}", path_key(&self.info_path()));
+        self.run(Cmd::ToggleText(key));
+    }
+
     /// Inject a canvas interaction (scripted runs).
     pub fn inject_canvas_event(&mut self, ev: CanvasEvent) {
         self.canvas_event(ev);
@@ -432,7 +528,10 @@ impl App {
             return 0;
         };
         (1..sc.ids.len() as u32)
-            .filter(|i| matches!(sc.ids.get(Id(*i)), Some(IdTarget::Bundle { .. })))
+            .filter(|i| {
+                matches!(sc.ids.get(Id(*i)), Some(IdTarget::Bundle { key, .. })
+                    if !key.starts_with("dense:"))
+            })
             .count()
     }
 
@@ -443,7 +542,12 @@ impl App {
         };
         let mut v: BTreeSet<(String, String)> = BTreeSet::new();
         for i in 1..sc.ids.len() as u32 {
-            for k in sc.expand_keys(Id(i)) {
+            // merged wires are expanded one at a time, not by "expand all"
+            for k in sc
+                .expand_keys(Id(i))
+                .into_iter()
+                .filter(|k| !k.bundle.starts_with("dense:"))
+            {
                 v.insert((k.module.to_hex(), k.bundle));
             }
         }
@@ -453,15 +557,8 @@ impl App {
     /// Start building / opening `source` on a background thread.
     pub fn start(&mut self, ctx: &egui::Context, source: Source) {
         self.ctx = Some(ctx.clone());
-        if self.use_convention_files {
-            let dir = match &source {
-                Source::Design(p) if p.is_dir() => Some(p.clone()),
-                Source::Design(p) => p.parent().map(PathBuf::from),
-                Source::Sv { cache, .. } => Some(cache.clone()),
-            };
-            self.editor.workspace_path = dir.map(|d| d.join(FILE_NAME));
-            self.editor.reload();
-        }
+        self.service = None;
+        self.use_source(&source);
         self.state.build = BuildState::Running("starting".into());
         self.build_rx = Some(spawn_build(source, Some(ctx.clone())));
     }
@@ -474,6 +571,9 @@ impl App {
         self.close_trace();
         self.preview = None;
         self.preview_req = None;
+        self.clear_signal_selection();
+        self.previews = Default::default();
+        self.marked = None;
         let mut svc = Service::spawn(
             design,
             self.state.session.root,
@@ -481,6 +581,7 @@ impl App {
             Some(ctx.clone()),
         );
         svc.send(Req::Expanded(self.expand_set()));
+        svc.send(Req::Arrangement(self.layout.arrangement.clone()));
         self.service = Some(svc);
         let fx = self
             .state
@@ -541,11 +642,17 @@ impl App {
                     self.service = None;
                     self.cache = Cache::default();
                     self.close_trace();
+                    let source = Source::Design(p);
+                    self.use_source(&source);
                     if let Some(ctx) = self.ctx.clone() {
-                        self.build_rx = Some(spawn_build(Source::Design(p), Some(ctx)));
+                        self.build_rx = Some(spawn_build(source, Some(ctx)));
                     }
                 }
                 Effect::ShowScene(p) => {
+                    if self.cache.scene.as_ref().is_some_and(|s| s.0 != p) {
+                        self.clear_signal_selection();
+                        self.previews = Default::default();
+                    }
                     let mut prefix = NodePath::new();
                     self.request_children(&prefix.clone());
                     for i in &p {
@@ -565,6 +672,8 @@ impl App {
                     // everything derived from the options is stale
                     self.cache.info.clear();
                     self.cache.requested_info.clear();
+                    self.cache.suggestions.clear();
+                    self.cache.requested_suggestions.clear();
                     if self.service.is_some() && self.cache.scene.is_some() {
                         let f = self.state.focus().clone();
                         self.send(Req::Scene(f));
@@ -718,10 +827,15 @@ impl App {
                     }
                 }
                 Resp::Search(q, hits) => self.dispatch(Action::SearchResults(q, hits)),
+                Resp::Suggest(p, d) => {
+                    self.cache.suggestions.insert(p, d);
+                }
+                Resp::Inferred(seq, res) => self.inferred(seq, res),
                 Resp::Scene(p, Ok(sc)) => {
                     if &p == self.state.focus() {
                         self.canvas.set_scene(sc.clone());
                         self.canvas.set_highlight(HashSet::new());
+                        self.marked = None;
                         self.cache.scene = Some((p, sc.clone()));
                         if let Some(nets) = self.trace.as_ref().and_then(TraceView::shown_nets) {
                             self.send(Req::Highlight(sc, nets));
@@ -747,7 +861,10 @@ impl App {
         if self.service.is_some() {
             self.request_info(&want);
             if self.cache.requested_bundles.insert(want.clone()) {
-                self.send(Req::Bundles(want));
+                self.send(Req::Bundles(want.clone()));
+            }
+            if !self.state.session.raw && self.cache.requested_suggestions.insert(want.clone()) {
+                self.send(Req::Suggest(want));
             }
         }
     }
@@ -785,7 +902,11 @@ impl App {
             Some(p)
         };
         match ev {
+            CanvasEvent::Toggle(id) => self.toggle_signals(&fp, &sc, id),
+            CanvasEvent::BoxSelect(r) => self.box_select(&fp, &sc, r),
+            CanvasEvent::Moved { def_name, key, pos } => self.item_moved(&def_name, &key, pos),
             CanvasEvent::Click(id) => {
+                self.anchor_selection(&fp, &sc, id);
                 if let Some(p) = child_of(id) {
                     self.dispatch(Action::Select(Some(p)));
                 }
@@ -826,7 +947,10 @@ impl App {
                     self.dispatch(Action::Up);
                 }
             }
-            CanvasEvent::Background => self.dispatch(Action::Select(None)),
+            CanvasEvent::Background => {
+                self.clear_signal_selection();
+                self.dispatch(Action::Select(None));
+            }
         }
     }
 
@@ -911,11 +1035,12 @@ impl App {
             .default_width(228.0)
             .width_range(150.0..=(width * 0.28).clamp(150.0, 520.0))
             .show(ctx, |ui| self.tree_panel(ui, &mut out));
-        egui::SidePanel::right("info")
+        let info = egui::SidePanel::right("info")
             .frame(panels::side_frame(&t))
             .default_width(290.0)
             .width_range(200.0..=(width * 0.32).clamp(200.0, 560.0))
             .show(ctx, |ui| self.info_panel(ui, &mut out));
+        self.info_rect = Some(info.response.rect);
         // between the side panels, under the canvas
         if self.trace.is_some() {
             egui::TopBottomPanel::bottom("trace")
@@ -935,6 +1060,7 @@ impl App {
         if self.editor_open {
             self.editor_window(ctx);
         }
+        self.bundle_dialog(ctx);
 
         if std::mem::take(&mut out.expand_all) {
             let keys = self.scene_bundle_keys();
@@ -970,6 +1096,15 @@ impl App {
         for e in events {
             self.canvas_event(e);
         }
+        for c in std::mem::take(&mut out.cmds) {
+            self.run(c);
+            ctx.request_repaint();
+        }
+        if self.previews.hovered != out.hovered_suggestion {
+            self.previews.hovered = out.hovered_suggestion.take();
+            ctx.request_repaint();
+        }
+        self.sync_marks(ctx);
         self.refresh_preview();
         self.window_edges(ctx);
         if self.build_rx.is_some() || self.service.as_ref().is_some_and(|s| !s.is_idle()) {
@@ -977,11 +1112,92 @@ impl App {
         }
     }
 
+    fn run(&mut self, c: Cmd) {
+        match c {
+            Cmd::UndoLayout => self.undo_layout(),
+            Cmd::ResetLayout => self.reset_layout(),
+            Cmd::SelectionTarget(m) => self.set_selection_target(m),
+            Cmd::OpenBundle => self.open_bundle_dialog(),
+            Cmd::ClearSelection => {
+                self.clear_signal_selection();
+                self.previews.pinned = None;
+            }
+            Cmd::Candidate(i) => self.choose_candidate(i),
+            Cmd::SaveBundle(l) => self.save_bundle(l),
+            Cmd::CloseBundle => self.dialog = None,
+            Cmd::PreviewSuggestion(s) => self.preview_suggestion(s),
+            Cmd::AcceptSuggestion(s, l) => self.accept_suggestion(&s, l),
+            Cmd::DismissSuggestion(f) => self.dismiss_suggestion(&f),
+            Cmd::ToggleText(k) => {
+                if !self.expanded_text.remove(&k) {
+                    self.expanded_text.insert(k);
+                }
+            }
+        }
+    }
+
+    /// Hand the canvas the selected signals and previewed suggestion members.
+    fn sync_marks(&mut self, ctx: &egui::Context) {
+        let mut set = HashSet::new();
+        if let Some((_, sc)) = &self.cache.scene {
+            self.selection_marks(sc, &mut set);
+            self.preview_marks(sc, &mut set);
+        }
+        if self.marked.as_ref() != Some(&set) {
+            self.canvas.set_marked(set.clone());
+            self.marked = Some(set);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Scene item of the n-th merged wire or connector of the focus module (scripted runs).
+    pub fn merged_wire(&self, n: usize) -> Option<Id> {
+        let (_, sc) = self.cache.scene.as_ref()?;
+        (1..sc.ids.len() as u32)
+            .map(Id)
+            .filter(|id| sc.merged(*id).is_some())
+            .nth(n)
+    }
+
+    /// Items the canvas draws as selected: the signal selection and previewed suggestions.
+    pub fn marked_items(&self) -> HashSet<Id> {
+        self.marked.clone().unwrap_or_default()
+    }
+
+    /// Screen rectangle (logical points) of a named item of the focus view (see
+    /// [`App::find_item`]), as the canvas last showed it.
+    pub fn item_screen_rect(&self, name: &str) -> Option<egui::Rect> {
+        let id = self.find_item(name)?;
+        let sc = self
+            .canvas
+            .shown_scene()
+            .or_else(|| Some(self.cache.scene.as_ref()?.1.clone()))?;
+        let world = sc
+            .movable()
+            .iter()
+            .find(|m| m.1 == id)
+            .map(|m| m.2)
+            .or_else(|| {
+                let mut b: Option<[f32; 4]> = None;
+                for q in sc.render_scene.rects.iter().filter(|q| q.id == id.0) {
+                    let [x, y, w, h] = q.rect;
+                    let u = b.map_or([x, y, x + w, y + h], |b| {
+                        [b[0].min(x), b[1].min(y), b[2].max(x + w), b[3].max(y + h)]
+                    });
+                    b = Some(u);
+                }
+                b.map(|b| [b[0], b[1], b[2] - b[0], b[3] - b[1]])
+            })?;
+        self.canvas.screen_rect(world)
+    }
+
     fn keyboard(&mut self, ctx: &egui::Context, out: &mut Out) {
         let open = self.state.search.open;
         let wants_kb = ctx.wants_keyboard_input();
         let tracing = self.trace.is_some();
         let selection = self.state.selection().cloned();
+        let dialog = self.dialog.is_some();
+        let picked = !self.picked.is_empty() || self.previews.pinned.is_some();
         ctx.input_mut(|i| {
             if i.consume_key(Modifiers::COMMAND, Key::K) || i.consume_key(Modifiers::CTRL, Key::K) {
                 out.actions.push(Action::OpenSearch);
@@ -1004,14 +1220,22 @@ impl App {
                 }
                 return;
             }
+            if dialog && i.consume_key(Modifiers::NONE, Key::Escape) {
+                out.cmds.push(Cmd::CloseBundle);
+            }
             if wants_kb {
                 return;
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Z) {
+                out.cmds.push(Cmd::UndoLayout);
             }
             if i.consume_key(Modifiers::NONE, Key::Backspace) {
                 out.actions.push(Action::Up);
             }
             if i.consume_key(Modifiers::NONE, Key::Escape) {
-                if tracing {
+                if picked {
+                    out.cmds.push(Cmd::ClearSelection);
+                } else if tracing {
                     out.close_trace = true;
                 } else if selection.is_some() {
                     out.actions.push(Action::Select(None));

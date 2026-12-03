@@ -16,9 +16,11 @@ pub struct Opts {
     pub size: Option<[u32; 2]>,
     /// Extra UI scale on top of the display's pixels per point.
     pub ui_scale: Option<f32>,
+    /// Project directory (layout file, workspace conventions) instead of the default.
+    pub project: Option<PathBuf>,
 }
 
-pub const USAGE: &str = "usage: rtlv-app <design_dir|index.json> [--session FILE]\n       rtlv-app --sv FILE... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP [--cache DIR] [--session FILE]\n       either form: [--size WxH] [--ui-scale F] [--screenshot PNG] [--script STEPS]";
+pub const USAGE: &str = "usage: rtlv-app <design_dir|index.json> [--session FILE]\n       rtlv-app --sv FILE... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP [--cache DIR] [--session FILE]\n       either form: [--project DIR] [--size WxH] [--ui-scale F] [--screenshot PNG] [--script STEPS]";
 
 fn default_cache(args: &[String]) -> PathBuf {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -31,6 +33,25 @@ fn default_cache(args: &[String]) -> PathBuf {
     std::env::temp_dir().join(format!("rtlv-cache-{h:016x}"))
 }
 
+/// Default project directory of a source (ADR-0008): the design directory; for sources, the
+/// filelist's directory, else the first source file's.
+pub fn project_dir(source: &Source) -> PathBuf {
+    let parent = |p: &PathBuf| match p.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_owned(),
+        _ => PathBuf::from("."),
+    };
+    match source {
+        Source::Design(p) if p.is_dir() => p.clone(),
+        Source::Design(p) => parent(p),
+        Source::Sv {
+            files, filelists, ..
+        } => filelists
+            .first()
+            .or(files.first())
+            .map_or_else(|| PathBuf::from("."), parent),
+    }
+}
+
 pub fn parse(args: &[String]) -> Result<Opts, String> {
     let mut files = Vec::new();
     let mut filelists = Vec::new();
@@ -39,6 +60,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
     let (mut top, mut cache, mut session, mut design) = (None, None, None, None);
     let mut sv = false;
     let (mut screenshot, mut script, mut size, mut ui_scale) = (None, None, None, None);
+    let mut project = None;
     let mut it = args.iter().peekable();
     let need = |it: &mut std::iter::Peekable<std::slice::Iter<String>>, f: &str| {
         it.next()
@@ -67,6 +89,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             }
             "--top" => top = Some(need(&mut it, "--top")?),
             "--cache" => cache = Some(PathBuf::from(need(&mut it, "--cache")?)),
+            "--project" => project = Some(PathBuf::from(need(&mut it, "--project")?)),
             "--session" => session = Some(PathBuf::from(need(&mut it, "--session")?)),
             "--screenshot" => screenshot = Some(PathBuf::from(need(&mut it, "--screenshot")?)),
             "--script" => script = Some(need(&mut it, "--script")?),
@@ -119,6 +142,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
         script,
         size,
         ui_scale,
+        project,
     })
 }
 
@@ -164,6 +188,23 @@ mod tests {
             }
             s => panic!("{s:?}"),
         }
+    }
+
+    #[test]
+    fn project_option_and_default_project_dir() {
+        let o = p("d --project p/q").unwrap();
+        assert_eq!(o.project, Some("p/q".into()));
+        assert!(p("d --project").is_err());
+        let sv = p("--sv x/a.sv --top t -f y/l.f").unwrap().source.unwrap();
+        assert_eq!(project_dir(&sv), PathBuf::from("y"), "filelist first");
+        let sv = p("--sv x/a.sv z/b.sv --top t").unwrap().source.unwrap();
+        assert_eq!(project_dir(&sv), PathBuf::from("x"));
+        let sv = p("--sv a.sv --top t").unwrap().source.unwrap();
+        assert_eq!(project_dir(&sv), PathBuf::from("."));
+        assert_eq!(
+            project_dir(&Source::Design("out/dir/index.json".into())),
+            PathBuf::from("out/dir")
+        );
     }
 
     #[test]

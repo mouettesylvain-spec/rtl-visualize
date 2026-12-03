@@ -3262,6 +3262,7 @@ dependencies = [
  "rtlv-heur",
  "rtlv-layout",
  "rtlv-render",
+ "serde_json",
  "tempfile",
 ]
 

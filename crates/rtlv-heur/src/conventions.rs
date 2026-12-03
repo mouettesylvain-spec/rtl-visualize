@@ -1,8 +1,11 @@
 //! Parsing, validation and layering of `rtlv-conventions.toml`.
 
-use regex::{Regex, RegexSet};
+use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::Deserialize;
 use toml::Spanned;
+
+/// Compiled-size limit: saved selection rules can be long literal alternations.
+const REGEX_SIZE_LIMIT: usize = 256 << 20;
 
 /// Embedded APB preset.
 pub const PRESET_APB: &str = include_str!("../presets/apb.toml");
@@ -127,7 +130,9 @@ impl ConventionSet {
     }
 
     fn compile(rules: Vec<Rule>, warnings: Vec<ConventionWarning>) -> Self {
-        let set = RegexSet::new(rules.iter().map(|r| r.pattern.as_str()))
+        let set: RegexSet = RegexSetBuilder::new(rules.iter().map(|r| r.pattern.as_str()))
+            .size_limit(REGEX_SIZE_LIMIT)
+            .build()
             .expect("patterns validated individually");
         ConventionSet {
             rules,
@@ -204,7 +209,9 @@ impl ConventionSet {
                 return Err(err(pline, "bundle `name` must not be empty".into()));
             }
             let pattern = b.pattern.into_inner();
-            let regex = Regex::new(&pattern)
+            let regex = RegexBuilder::new(&pattern)
+                .size_limit(REGEX_SIZE_LIMIT)
+                .build()
                 .map_err(|e| err(pline, format!("invalid regex in bundle `{name}`: {e}")))?;
             let has = |n: &str| regex.capture_names().flatten().any(|c| c == n);
             if !has("sig") {

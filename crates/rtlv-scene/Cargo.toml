@@ -9,6 +9,7 @@ rtlv-heur = { path = "../rtlv-heur" }
 rtlv-layout = { path = "../rtlv-layout" }
 rtlv-render = { path = "../rtlv-render" }
 blake3 = "1"
+serde_json = "1.0.154"
 
 [dev-dependencies]
 rtlv-frontend = { path = "../rtlv-frontend" }

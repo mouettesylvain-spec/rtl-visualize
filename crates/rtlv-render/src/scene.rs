@@ -39,7 +39,8 @@ pub mod style {
     pub const FRAME: u32 = 1;
     /// Unresolved module: dashed card.
     pub const GHOST: u32 = 2;
-    /// Round port dot; `accent` is a colour token (see [`crate::scene::paint`]).
+    /// Round port dot; `accent` is a colour token (see [`crate::scene::paint`]). On a boundary
+    /// tag (also for [`SOCKET`]) `param` is the tag height: the pin leaves together with it.
     pub const PORT: u32 = 3;
     /// Pill-shaped bundle socket (multi-wire connector).
     pub const SOCKET: u32 = 4;
@@ -51,6 +52,8 @@ pub mod style {
     pub const TAG: u32 = 7;
     /// Solid colour swatch or dot.
     pub const SWATCH: u32 = 8;
+    /// Rubber-band selection rectangle (screen overlay).
+    pub const RUBBER: u32 = 9;
     /// Added to a style: `rect` is given in physical screen pixels (renderer overlays).
     pub const SCREEN: u32 = 100;
 }
@@ -278,6 +281,11 @@ pub struct Scene {
     pub modules: Vec<ModuleNode>,
     pub layers: LayerRanges,
     pub max_layer: u32,
+    /// A frame of a running drag: shown as it is, without the swap animation.
+    pub live: bool,
+    /// Lowest zoom (logical px per world unit) at which every box and boundary tag still shows
+    /// its name; 0 = any. See [`crate::Camera::fit_legible`].
+    pub legible_zoom: f32,
 }
 
 impl Scene {
@@ -447,6 +455,45 @@ impl Scene {
                 .iter()
                 .map(|t| t.text.chars().filter(|c| *c != ' ').count())
                 .sum::<usize>()
+    }
+
+    /// Ids (ascending) of the ports, bundle connectors and wires touched by the world rectangle
+    /// `r` (`[x, y, w, h]`, negative sizes allowed), for rubber-band selection. Boxes, tags'
+    /// owners and the focus frame are not reported, except a boundary tag, which is its port.
+    pub fn ids_in_rect(&self, r: [f32; 4]) -> Vec<Id> {
+        let (x0, x1) = (r[0].min(r[0] + r[2]), r[0].max(r[0] + r[2]));
+        let (y0, y1) = (r[1].min(r[1] + r[3]), r[1].max(r[1] + r[3]));
+        let hit = |a: f32, b: f32, c: f32, d: f32| a <= x1 && c >= x0 && b <= y1 && d >= y0;
+        let mut out = std::collections::BTreeSet::new();
+        let selectable = |id: u32| {
+            self.items
+                .get(id as usize)
+                .is_some_and(|i| id != 0 && i.kind != ItemKind::Module)
+        };
+        for q in &self.rects {
+            let [x, y, w, h] = q.rect;
+            if matches!(
+                q.style,
+                style::PORT | style::SOCKET | style::ROW | style::TAG
+            ) && selectable(q.id)
+                && hit(x, y, x + w, y + h)
+            {
+                out.insert(Id(q.id));
+            }
+        }
+        for e in &self.edges {
+            let [a, b, c, d] = e.p;
+            if selectable(e.id)
+                && matches!(
+                    self.items[e.id as usize].kind,
+                    ItemKind::Edge | ItemKind::BundleEdge
+                )
+                && hit(a.min(c), b.min(d), a.max(c), b.max(d))
+            {
+                out.insert(Id(e.id));
+            }
+        }
+        out.into_iter().collect()
     }
 
     /// Chain of module indices from the root down to `m` (inclusive).
@@ -665,6 +712,37 @@ mod tests {
         s.finish();
         assert_eq!(s.max_layer, 2);
         assert_eq!(s.layers.rects[2], 0..1);
+    }
+
+    #[test]
+    fn rubber_band_finds_ports_and_wires_not_boxes() {
+        let mut s = tiny();
+        let port = s.new_item(ItemKind::Port, "p", 1);
+        let wire = s.new_item(ItemKind::Edge, "w", 1);
+        s.push_rect(RectInst {
+            rect: [200.0, 200.0, 8.0, 8.0],
+            style: style::PORT,
+            id: port.0,
+            owner: 1,
+            ..Default::default()
+        });
+        s.push_rect(RectInst {
+            rect: [190.0, 190.0, 80.0, 80.0],
+            style: style::CARD,
+            id: s.modules[2].id.0,
+            owner: 1,
+            ..Default::default()
+        });
+        s.push_edge(EdgeInst {
+            p: [204.0, 204.0, 300.0, 204.0],
+            id: wire.0,
+            owner: 1,
+            ..Default::default()
+        });
+        assert_eq!(s.ids_in_rect([195.0, 195.0, 20.0, 20.0]), vec![port, wire]);
+        // dragged up-left, only the wire
+        assert_eq!(s.ids_in_rect([290.0, 220.0, -20.0, -40.0]), vec![wire]);
+        assert!(s.ids_in_rect([500.0, 500.0, 5.0, 5.0]).is_empty());
     }
 
     #[test]

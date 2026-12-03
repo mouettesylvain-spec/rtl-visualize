@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rtlv_heur::{ConventionError, ConventionSet, Rule, all_presets};
+use rtlv_heur::{ConventionError, ConventionSet, Rule, RuleSpec, all_presets, append_rule};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Layer {
@@ -162,6 +162,8 @@ pub struct Editor {
     presets: Vec<RuleDraft>,
     pub user_path: Option<PathBuf>,
     pub workspace_path: Option<PathBuf>,
+    /// Where the workspace conventions used to live; read while `workspace_path` does not exist.
+    pub workspace_fallback: Option<PathBuf>,
     /// Last rejected change (message includes the line when known).
     pub error: Option<String>,
     pub warnings: Vec<String>,
@@ -191,11 +193,25 @@ impl Editor {
             presets: all_presets().rules().iter().map(RuleDraft::from).collect(),
             user_path,
             workspace_path,
+            workspace_fallback: None,
             error: None,
             warnings: Vec::new(),
         };
         e.reload();
         e
+    }
+
+    /// The file a layer is read from: its own, or the old workspace location while the new one
+    /// does not exist.
+    fn read_path(&self, layer: Layer) -> Option<PathBuf> {
+        match layer {
+            Layer::Preset => None,
+            Layer::User => self.user_path.clone(),
+            Layer::Workspace => match (&self.workspace_path, &self.workspace_fallback) {
+                (Some(p), Some(old)) if !p.exists() && old.exists() => Some(old.clone()),
+                (p, _) => p.clone(),
+            },
+        }
     }
 
     /// Re-read both layer files (missing file = empty layer; a bad file is reported in
@@ -204,10 +220,7 @@ impl Editor {
         self.error = None;
         self.warnings.clear();
         for layer in [Layer::User, Layer::Workspace] {
-            let path = match layer {
-                Layer::User => self.user_path.clone(),
-                _ => self.workspace_path.clone(),
-            };
+            let path = self.read_path(layer);
             let rules = match path.as_deref().map(load_file) {
                 None | Some(Ok(None)) => Vec::new(),
                 Some(Ok(Some((r, w)))) => {
@@ -272,6 +285,79 @@ impl Editor {
             parse(&layers[0])?,
             parse(&layers[1])?,
         ))
+    }
+
+    /// Layers that define a rule called `name`, lowest first.
+    pub fn layers_with(&self, name: &str) -> Vec<Layer> {
+        [Layer::Preset, Layer::User, Layer::Workspace]
+            .into_iter()
+            .filter(|l| self.layer(*l).iter().any(|r| r.name == name))
+            .collect()
+    }
+
+    /// `base`, or `base_2`, `base_3`... : a name no layer uses yet.
+    pub fn unique_name(&self, base: &str) -> String {
+        let mut name = base.to_owned();
+        let mut k = 2;
+        while !self.layers_with(&name).is_empty() {
+            name = format!("{base}_{k}");
+            k += 1;
+        }
+        name
+    }
+
+    /// What saving a rule called `name` to `target` does to rules of the same name.
+    pub fn name_warnings(&self, name: &str, target: Layer) -> Vec<String> {
+        self.layers_with(name)
+            .into_iter()
+            .map(|l| match l.cmp(&target) {
+                std::cmp::Ordering::Less => format!(
+                    "saving to {} replaces the {} rule `{name}`",
+                    target.label(),
+                    l.label()
+                ),
+                std::cmp::Ordering::Equal => format!(
+                    "the {} file already has `{name}`: it is saved under a new name",
+                    l.label()
+                ),
+                std::cmp::Ordering::Greater => format!(
+                    "saved to {}, the {} rule `{name}` would override it (no effect)",
+                    target.label(),
+                    l.label()
+                ),
+            })
+            .collect()
+    }
+
+    /// Append a rule to the user or workspace file (the rest of the file is kept as written).
+    /// Returns the name it was saved under. Nothing changes on error.
+    pub fn add_rule(&mut self, layer: Layer, rule: &RuleSpec) -> Result<String, String> {
+        if layer == Layer::Preset {
+            return Err("presets are read-only".into());
+        }
+        let existing = match self.read_path(layer) {
+            Some(p) => match std::fs::read_to_string(&p) {
+                Ok(t) => t,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(e) => return Err(format!("cannot read {}: {e}", p.display())),
+            },
+            None if self.layer(layer).is_empty() => String::new(),
+            None => self.export(layer),
+        };
+        let (text, name) = append_rule(&existing, rule)
+            .map_err(|e| format!("{} conventions file: {e}", layer.label()))?;
+        let (rules, warnings) = parse_layer(&text).map_err(|e| e.to_string())?;
+        let target = match layer {
+            Layer::User => &self.user_path,
+            _ => &self.workspace_path,
+        };
+        if let Some(p) = target {
+            write_file(p, &text).map_err(|e| format!("cannot save {}: {e}", p.display()))?;
+        }
+        *self.layer_mut(layer).expect("editable") = rules;
+        self.warnings = warnings;
+        self.error = None;
+        Ok(name)
     }
 
     pub fn export(&self, l: Layer) -> String {
@@ -622,6 +708,56 @@ mod tests {
         assert!(e3.error.as_deref().unwrap().contains("user"));
         assert!(e3.user.is_empty());
         assert_eq!(e3.workspace.len(), 1);
+    }
+
+    fn spec(name: &str) -> RuleSpec {
+        RuleSpec {
+            name: name.into(),
+            pattern: r"^x_(?P<sig>a|b|c)$".into(),
+            group_by: None,
+            min_members: 2,
+            required: Vec::new(),
+            master: Vec::new(),
+            slave: Vec::new(),
+            color: None,
+        }
+    }
+
+    #[test]
+    fn add_rule_keeps_the_file_reports_clashes_and_reads_the_old_location() {
+        let d = tempfile::tempdir().unwrap();
+        let new = d.path().join("proj/rtlv-conventions.toml");
+        let old = d.path().join("cache/rtlv-conventions.toml");
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(
+            &old,
+            "# my comment\nschema_version = 1\n[[bundle]]\nname = \"OLD\"\nmatch = '^(?P<sig>q|r)$'\n",
+        )
+        .unwrap();
+        let mut e = Editor::new(None, Some(new.clone()));
+        e.workspace_fallback = Some(old.clone());
+        e.reload();
+        assert_eq!(e.workspace.len(), 1, "old cache-dir file is read");
+        assert_eq!(e.add_rule(Layer::Workspace, &spec("x")).unwrap(), "x");
+        let text = std::fs::read_to_string(&new).unwrap();
+        assert!(
+            text.contains("# my comment") && text.contains("OLD"),
+            "{text}"
+        );
+        assert_eq!(e.add_rule(Layer::Workspace, &spec("x")).unwrap(), "x_2");
+        // once the new file exists the old one is ignored
+        std::fs::write(&new, "schema_version = 1\n").unwrap();
+        e.reload();
+        assert!(e.workspace.is_empty());
+        // names across layers
+        assert!(e.name_warnings("APB", Layer::User)[0].contains("replaces the preset rule"));
+        e.add_rule(Layer::Workspace, &spec("mine")).unwrap();
+        assert!(e.name_warnings("mine", Layer::User)[0].contains("override it"));
+        assert_eq!(e.unique_name("mine"), "mine_2");
+        // an unreadable file is never overwritten
+        std::fs::write(&new, "not toml = =").unwrap();
+        assert!(e.add_rule(Layer::Workspace, &spec("y")).is_err());
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "not toml = =");
     }
 
     #[test]

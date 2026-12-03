@@ -25,3 +25,7 @@ Done = acceptance + Tests section green + handoff note + QA review (T7) for cont
 Parallel after T1: T2a ∥ T3a ∥ T7(fixtures).
 | T9a | canvas redesign: flat infinite canvas, crisp text, one wire per bundle (ADR-0007) | render-engineer | T5,T8 | 04,05 | DONE (headless verified: 307 tests; see handoffs/T9a.md) |
 | T9b | app: resize bug, motion, chrome restyle, convention editor, trace panel | ui-engineer | T9a | 05,06 | DONE (check.sh green; windowed screenshots; fullscreen fix awaits user confirmation; see handoffs/T9b.md) |
+| T10 | frontend: unchanged-rebuild determinism (CVA6) | frontend-engineer | T2c | 02,03 | DONE (worker-verified; unchanged CVA6 rerun ~0.3 s; see handoffs/T10.md) |
+| T11 | heur: grouping suggestions + rule inference (ADR-0008) | heuristics-engineer | T3b | 04 | DONE (worker-verified; see handoffs) |
+| T12 | scene/layout/render: movable blocks, dense merge, readability, multi-select | render-engineer | T9a | 05,06 | DONE (worker-verified; see handoffs) |
+| T13 | app: drag, multi-select bundling, suggestions panel, long params, project file | ui-engineer | T11,T12 | 04,05,06 | DONE (check.sh 408 green; real-window injected input; see handoffs/T13.md) |

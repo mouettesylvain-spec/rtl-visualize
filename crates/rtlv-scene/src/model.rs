@@ -7,12 +7,17 @@ use rtlv_heur::GlobalOptions;
 use rtlv_layout::LayoutOptions;
 use rtlv_render::Id;
 
+/// Unbundled connections between two boxes (or a box and one boundary side) drawn one by one;
+/// more than this merge into one "N signals" wire (ADR-0008).
+pub const DENSE_MAX: usize = 6;
+
 /// Identifies one collapsible bundle of one module definition. All instances of the module
 /// share the state (as they share the cached layout).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ExpandKey {
     pub module: ModuleKey,
-    /// `"<kind>:<name>"` of the bundle (`APB:u0`, `struct:req`).
+    /// `"<kind>:<name>"` of the bundle (`APB:u0`, `struct:req`), or `"dense:<a>|<b>"` for the
+    /// merged connections between two nodes of the module (instance name, `<in>`, `<out>`).
     pub bundle: String,
 }
 
@@ -94,6 +99,10 @@ pub struct IdMap {
     pub(crate) by_port: BTreeMap<(Option<InstId>, PortId), Id>,
     pub(crate) by_net: BTreeMap<NetId, Vec<Id>>,
     pub(crate) by_inst: BTreeMap<InstId, Id>,
+    /// Id -> layout group of a single-signal wire (merged wires carry it in their target).
+    pub(crate) wire_group: BTreeMap<Id, usize>,
+    /// Ids that move with a draggable item -> that item's stable key.
+    pub(crate) drag: BTreeMap<Id, String>,
 }
 
 impl IdMap {

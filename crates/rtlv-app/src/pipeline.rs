@@ -9,14 +9,18 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rtlv_db::{
-    ChildRef, ConnFlagKind, Design, DriverKind, EndpointKind, HierPath, InstId, ModuleDb, NetId,
-    TraceEndpoint,
+    ChildRef, ConnFlagKind, Design, DriverKind, EndpointKind, HierPath, InstId, ModuleDb,
+    ModuleKey, NetId, PortId, TraceEndpoint,
 };
 use rtlv_frontend::{FrontendError, Severity, SlangConfig, build_design_incremental};
-use rtlv_heur::{ConventionSet, ViewOptions, build_view};
+use rtlv_heur::{
+    ConventionSet, RuleCandidate, SuggestOptions, Suggestion, ViewOptions, build_view,
+    infer_rule_for_ports, suggest,
+};
 use rtlv_render::Id;
 use rtlv_scene::{
-    ExpandKey, Hit, HitKind, IdTarget, ModuleScene, NodeInfo, SceneBuilder, SceneOptions,
+    Arrangement, ExpandKey, Hit, HitKind, IdTarget, ModuleScene, NodeInfo, SceneBuilder,
+    SceneOptions,
 };
 
 use crate::state::{DiagLine, NodePath, SearchEntry};
@@ -261,6 +265,8 @@ pub struct TraceResult {
     pub wired: Arc<BTreeSet<(NodePath, u32)>>,
     /// `wired` plus everything it feeds downstream through assigns and logic.
     pub nets: Arc<BTreeSet<(NodePath, u32)>>,
+    /// Signal names carried by a merged "N signals" wire.
+    pub members: Vec<String>,
 }
 
 pub enum Req {
@@ -283,6 +289,30 @@ pub enum Req {
     Trace(NodePath, Arc<ModuleScene>, Id),
     /// Highlight set of an already traced signal in another scene.
     Highlight(Arc<ModuleScene>, Arc<BTreeSet<(NodePath, u32)>>),
+    /// Replace the user arrangement (moved blocks).
+    Arrangement(Arrangement),
+    /// Grouping suggestions for the unbundled ports of the module at `path`.
+    Suggest(NodePath),
+    /// Rule candidates for these ports of a module definition (`seq` identifies the request).
+    Infer {
+        seq: u64,
+        module: ModuleKey,
+        ports: Vec<String>,
+    },
+}
+
+/// One grouping suggestion with the names of its member ports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuggestRow {
+    pub suggestion: Suggestion,
+    pub names: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct SuggestData {
+    /// Definition name of the module the ports belong to.
+    pub module: String,
+    pub rows: Vec<SuggestRow>,
 }
 
 pub enum Resp {
@@ -294,6 +324,8 @@ pub enum Resp {
     Bundles(NodePath, PreviewData),
     Trace(NodePath, Id, Box<TraceResult>),
     Highlight(Arc<ModuleScene>, HashSet<Id>),
+    Suggest(NodePath, SuggestData),
+    Inferred(u64, Result<Vec<RuleCandidate>, String>),
 }
 
 /// Handle to the scene worker thread.
@@ -451,6 +483,62 @@ fn preview(design: &Design, root: usize, path: &NodePath, conv: &ConventionSet) 
         }
     }
     d
+}
+
+/// Suggestions for the ports shown unbundled under `conv`.
+pub fn suggestions(
+    design: &Design,
+    root: usize,
+    path: &NodePath,
+    conv: &ConventionSet,
+) -> SuggestData {
+    let Some(db) = module_db_at(design, root, path) else {
+        return SuggestData::default();
+    };
+    let view = build_view(
+        &db,
+        conv,
+        &ViewOptions {
+            apply_conventions: true,
+            expand_all: false,
+        },
+    );
+    let view = rtlv_heur::collapse_typed_ports(&db, &view);
+    let rows = suggest(&db, &view, &SuggestOptions::default())
+        .into_iter()
+        .map(|s| SuggestRow {
+            names: s
+                .members
+                .iter()
+                .filter_map(|p| db.ports.get(p.idx()))
+                .map(|p| db.string(p.name).to_owned())
+                .collect(),
+            suggestion: s,
+        })
+        .collect();
+    SuggestData {
+        module: db.def_name().to_owned(),
+        rows,
+    }
+}
+
+fn infer(
+    design: &Design,
+    module: &ModuleKey,
+    names: &[String],
+) -> Result<Vec<RuleCandidate>, String> {
+    let db = design.module(module).map_err(|e| e.to_string())?;
+    let ids = names
+        .iter()
+        .map(|n| {
+            db.ports
+                .iter()
+                .position(|p| db.string(p.name) == n)
+                .map(|i| PortId(i as u32))
+                .ok_or_else(|| format!("no port `{n}` in {}", db.def_name()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    infer_rule_for_ports(&db, &ids).map_err(|e| e.to_string())
 }
 
 fn flags(design: &Design, root: usize, path: &NodePath) -> Vec<FlagRow> {
@@ -628,7 +716,27 @@ pub fn trace_item(design: &Design, sc: &ModuleScene, id: Id) -> Result<TraceResu
     let mut seeds: Vec<(HierPath, NetId)> = Vec::new();
     let mut seed = String::new();
     let mut what = "";
+    let merged = sc.merged(id);
+    let members = merged
+        .as_ref()
+        .and_then(|m| {
+            module_db_of(design, &sc.hier).map(|db| {
+                m.nets
+                    .iter()
+                    .filter_map(|n| db.nets.get(n.idx()))
+                    .map(|n| db.string(n.name).to_owned())
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
     match sc.ids.get(id) {
+        // a merged wire or connector: every signal it stands for
+        _ if merged.is_some() => {
+            let m = merged.expect("checked");
+            seeds.extend(m.nets.iter().map(|n| (sc.hier.clone(), *n)));
+            seed = format!("{} in {}", m.label, hier_label(design, &sc.hier));
+            what = "merged wire";
+        }
         Some(IdTarget::Port { inst, port }) => {
             let h = child_hier(*inst);
             seeds.extend(port_net(design, &h, *port).map(|n| (h.clone(), n)));
@@ -718,6 +826,7 @@ pub fn trace_item(design: &Design, sc: &ModuleScene, id: Id) -> Result<TraceResu
         what: what.to_owned(),
         wired,
         nets: Arc::new(nets),
+        members,
     })
 }
 
@@ -1044,8 +1153,21 @@ fn worker(
             }
             Req::Conventions(c) => {
                 conv = c;
+                let arrangement = builder.arrangement();
                 builder = SceneBuilder::new(design.clone(), conv.clone(), builder.options());
+                builder.set_arrangement(arrangement);
                 continue;
+            }
+            Req::Arrangement(a) => {
+                builder.set_arrangement(a);
+                continue;
+            }
+            Req::Suggest(p) => {
+                let d = suggestions(&design, root, &p, &conv);
+                Resp::Suggest(p, d)
+            }
+            Req::Infer { seq, module, ports } => {
+                Resp::Inferred(seq, infer(&design, &module, &ports))
             }
             Req::Expanded(set) => {
                 let mut o = builder.options();
@@ -1098,7 +1220,7 @@ impl Service {
     pub fn send(&mut self, req: Req) {
         if !matches!(
             req,
-            Req::Options { .. } | Req::Conventions(_) | Req::Expanded(_)
+            Req::Options { .. } | Req::Conventions(_) | Req::Expanded(_) | Req::Arrangement(_)
         ) {
             self.pending += 1;
         }

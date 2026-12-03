@@ -14,6 +14,7 @@ use rtlv_render::scene::{Align, EdgeInst, Far, ItemKind, RectInst, Show, TextRun
 use rtlv_render::text::{Face, measure};
 use rtlv_render::{Id, Scene};
 
+use crate::arrange::{Positions, arranged, item_key, tag_id};
 use crate::build::*;
 use crate::logic::Cue;
 use crate::metrics::*;
@@ -59,9 +60,17 @@ impl Em {
 
     /// Dashed lead and tag showing that the pin at `at` continues through internal logic.
     /// Returns the tag rect.
-    fn stub(&mut self, cue: &Cue, at: Point, rightwards: bool, pin: Id, pin_key: &str) -> [f32; 4] {
+    fn stub(
+        &mut self,
+        cue: &Cue,
+        at: Point,
+        rightwards: bool,
+        pin: Id,
+        pin_key: &str,
+        max: f32,
+    ) -> [f32; 4] {
         let text = stub_text(cue);
-        let w = stub_tag_w(&text);
+        let w = stub_tag_w(&text, max);
         let dir = if rightwards { 1.0 } else { -1.0 };
         // a stub standing for a net is that net: clicking and tracing follow it
         let id = match cue.net {
@@ -248,9 +257,17 @@ fn place_label(
 pub(crate) struct Emitted {
     pub scene: Scene,
     pub ids: IdMap,
+    /// Draggable items: `(key, id, [x, y, w, h])`.
+    pub movable: Vec<(String, Id, [f32; 4])>,
 }
 
-pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
+pub(crate) fn emit(
+    ml: &ModuleLayout,
+    db: &ModuleDb,
+    path: &str,
+    moved: &Positions,
+    live: bool,
+) -> Emitted {
     let mut em = Em {
         scene: Scene::new(),
         ids: IdMap::default(),
@@ -258,9 +275,11 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
     };
     em.ids.targets.push(IdTarget::None);
     em.ids.layers.push(0);
-    let frame = ml.frame;
-    let (ox, oy) = ml.origin;
-    let placed: &Placed = &ml.placed;
+    let geo = arranged(ml, moved, live);
+    let frame = geo.frame;
+    let (fx, fy) = (frame[0], frame[1]);
+    let placed: &Placed = &geo.placed;
+    let mut movable = Vec::new();
 
     let top = em.scene.add_module("", None, 0, frame);
     let topid = em.scene.modules[top].id;
@@ -272,11 +291,11 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
 
     // ---- frame, title, rail legend -------------------------------------------------------
     em.rect(frame, FRAME_RADIUS, style::FRAME, kind::BOX, 0, rootid, 0.0);
-    let legend_x = frame[2] - FRAME_PAD * 0.7 - ml.legend_w;
+    let legend_x = fx + frame[2] - FRAME_PAD * 0.7 - ml.legend_w;
     let title_w = if ml.rails.is_empty() {
         frame[2] - 2.0 * FRAME_PAD
     } else {
-        legend_x - 2.0 * FRAME_PAD
+        legend_x - fx - 2.0 * FRAME_PAD
     };
     for (text, y, size, face, color) in [
         (
@@ -296,7 +315,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
     ] {
         em.text(TextRun {
             text,
-            pos: [FRAME_PAD, y],
+            pos: [fx + FRAME_PAD, fy + y],
             size,
             face,
             color,
@@ -322,7 +341,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
         rail_ids.push(id);
         let pill = [
             legend_x + r.pill.0,
-            31.0 - RAIL_PILL_H * 0.5,
+            fy + 31.0 - RAIL_PILL_H * 0.5,
             r.pill.1,
             RAIL_PILL_H,
         ];
@@ -336,7 +355,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
             RAIL_SIZE,
         );
         em.rect(
-            [pill[0] + 10.0, 31.0 - RAIL_D * 0.5, RAIL_D, RAIL_D],
+            [pill[0] + 10.0, fy + 31.0 - RAIL_D * 0.5, RAIL_D, RAIL_D],
             RAIL_D * 0.5,
             style::SWATCH,
             kind::CHIP,
@@ -346,7 +365,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
         );
         em.text(TextRun {
             text: r.caption.clone(),
-            pos: [pill[0] + 10.0 + RAIL_D + 7.0, 31.0],
+            pos: [pill[0] + 10.0 + RAIL_D + 7.0, fy + 31.0],
             size: RAIL_SIZE,
             face: Face::Semibold,
             color: paint::TEXT_DIM,
@@ -360,11 +379,11 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
     // node rects (absolute)
     let mut rect_of: HashMap<u32, [f32; 4]> = HashMap::new();
     for n in &placed.nodes {
-        rect_of.insert(n.id, [n.rect.x + ox, n.rect.y + oy, n.rect.w, n.rect.h]);
+        rect_of.insert(n.id, [n.rect.x, n.rect.y, n.rect.w, n.rect.h]);
     }
     let mut pin_pos: HashMap<(u32, u32, bool), (f32, f32)> = HashMap::new();
     for p in &placed.ports {
-        pin_pos.insert((p.node, p.port, p.is_input), (p.x + ox, p.y + oy));
+        pin_pos.insert((p.node, p.port, p.is_input), (p.x, p.y));
     }
     let mut occupied: Vec<[f32; 4]> = Vec::new();
 
@@ -383,6 +402,9 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
         em.scene.set_key(mid, key(&["M", &box_path[ni]]));
         em.reg(mid, IdTarget::Module { inst: Some(inst) }, BODY as u8);
         em.ids.by_inst.insert(inst, mid);
+        let card = item_key(&ml.nodes, ni, 0);
+        em.ids.drag.insert(mid, card.clone());
+        movable.push((card, mid, r));
         let accent = module_accent(&n.def_name);
         em.rect(
             r,
@@ -472,7 +494,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
             if room < 34.0 {
                 break;
             }
-            let cw = chip_w(c).min(room);
+            let cw = param_chip_w(c).min(room);
             let pill = [cx, cy - CHIP_H * 0.5, cw, CHIP_H];
             em.rect(
                 pill,
@@ -537,19 +559,21 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                         em.ids.by_port.insert((hier_inst, *m), id);
                     }
                 }
-                ItemBody::Ghost(_) => {}
+                ItemBody::Ghost(_) | ItemBody::Dense { .. } => {}
             }
         }
-        let Some(r) = rect_of.get(&(ni as u32)).copied() else {
-            continue;
-        };
-        let [x, y, w, _] = r;
         for (row_i, row) in n.rows.iter().enumerate() {
-            let yc = y + if ni < 2 {
-                TAG_ROW * (row_i as f32 + 0.5)
-            } else {
-                row_y(n, row_i)
+            // a card, or the boundary tag of this row
+            let flat = match (ni < 2, row.left.or(row.right)) {
+                (true, Some(i)) => tag_id(ni, i),
+                (true, None) => continue,
+                (false, _) => ni as u32,
             };
+            let Some(r) = rect_of.get(&flat).copied() else {
+                continue;
+            };
+            let [x, y, w, h] = r;
+            let yc = y + if ni < 2 { h * 0.5 } else { row_y(n, row_i) };
             let natural = |i: Option<u32>| i.map_or(0.0, |i| item_w(&n.items[i as usize]));
             // a box item with pins on both sides is labelled on both
             let single = row.left.or(row.right);
@@ -581,6 +605,16 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                         },
                         g.clone(),
                     ),
+                    ItemBody::Dense { key, members } => (
+                        ItemKind::Bundle,
+                        IdTarget::Bundle {
+                            inst: hier_inst,
+                            module: n.child.unwrap_or(ml.key),
+                            key: key.clone(),
+                            members: members.clone(),
+                        },
+                        it.name.clone(),
+                    ),
                     ItemBody::Bundle {
                         members, key, name, ..
                     } => (
@@ -595,7 +629,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                     ),
                 };
                 let identity = match &it.body {
-                    ItemBody::Bundle { key, .. } => key.as_str(),
+                    ItemBody::Bundle { key, .. } | ItemBody::Dense { key, .. } => key.as_str(),
                     _ => it.name.as_str(),
                 };
                 let pkey = format!("{}:{identity}", box_path[ni]);
@@ -611,6 +645,11 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                 if both.is_some() {
                     mirrored = Some(id);
                 }
+                let drag = item_key(&ml.nodes, ni, ii);
+                if ni < 2 {
+                    movable.push((drag.clone(), id, r));
+                }
+                em.ids.drag.insert(id, drag);
                 match &it.body {
                     // a tapped member keeps resolving to its bundle
                     ItemBody::Single(p) if it.tap => {
@@ -624,6 +663,11 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                             em.ids.by_port.insert((hier_inst, *m), id);
                         }
                     }
+                    ItemBody::Dense { members, .. } => {
+                        for m in members {
+                            em.ids.by_port.entry((hier_inst, *m)).or_insert(id);
+                        }
+                    }
                     ItemBody::Ghost(_) => {}
                 }
                 let accent = it.group.as_deref().map(kind_paint);
@@ -632,7 +676,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                 // have it on their right edge
                 let right = if boundary { ni == 0 } else { right };
                 let clip = if boundary {
-                    let tag = [x, yc - TAG_H * 0.5, w, TAG_H];
+                    let tag = r;
                     occupied.push(tag);
                     em.rect(
                         tag,
@@ -681,7 +725,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                         [hx, yc - ROW_H * 0.5 + 1.0, hw, ROW_H - 2.0],
                         5.0,
                         style::ROW,
-                        if it.is_bundle() {
+                        if it.is_connector() {
                             kind::BUNDLE
                         } else {
                             kind::PORT
@@ -769,7 +813,8 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                         continue;
                     }
                     let pid = slot * 2 + if side_in { 0 } else { 1 };
-                    let Some(&(px, py)) = pin_pos.get(&(ni as u32, pid, side_in)) else {
+                    let flat = if ni < 2 { tag_id(ni, slot) } else { ni as u32 };
+                    let Some(&(px, py)) = pin_pos.get(&(flat, pid, side_in)) else {
                         continue;
                     };
                     let connected = wired.contains(&(ni as u32, slot, side_in));
@@ -783,10 +828,12 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                             .get(&(ni as u32, slot))
                             .cloned()
                             .unwrap_or_default();
-                        let clear = em.stub(cue, (px, py), !side_in, id, &pkey);
+                        let clear = em.stub(cue, (px, py), !side_in, id, &pkey, ml.stub_max);
                         occupied.push(clear);
                     }
-                    if it.is_bundle() {
+                    // a boundary pin leaves with its tag
+                    let fades_at = if ni < 2 { h } else { 0.0 };
+                    if it.is_connector() {
                         em.rect(
                             [px - SOCKET_W * 0.5, py - SOCKET_H * 0.5, SOCKET_W, SOCKET_H],
                             SOCKET_W * 0.5,
@@ -794,7 +841,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                             kind::BUNDLE,
                             it.group.as_deref().map_or(paint::WIRE, kind_paint),
                             id,
-                            0.0,
+                            fades_at,
                         );
                     } else {
                         let accent = if !connected && it.cue.is_some() {
@@ -808,10 +855,15 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                             [px - PORT_D * 0.5, py - PORT_D * 0.5, PORT_D, PORT_D],
                             PORT_D * 0.5,
                             style::PORT,
-                            if ni < 2 { kind::BOX } else { kind::PORT },
+                            match (ni < 2, connected) {
+                                (true, _) => kind::BOX,
+                                (false, true) => kind::PORT,
+                                // no wire to explain it from far out: leaves with the labels
+                                (false, false) => kind::CHIP,
+                            },
                             accent,
                             id,
-                            0.0,
+                            fades_at,
                         );
                     }
                 }
@@ -834,13 +886,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
             e.map_or(Vec::new(), |pts| {
                 pts.windows(2)
                     .filter(|s| (s[0].1 - s[1].1).abs() < 1e-3)
-                    .map(|s| {
-                        (
-                            s[0].0.min(s[1].0) + ox,
-                            s[0].0.max(s[1].0) + ox,
-                            s[0].1 + oy,
-                        )
-                    })
+                    .map(|s| (s[0].0.min(s[1].0), s[0].0.max(s[1].0), s[0].1))
                     .collect()
             })
         })
@@ -850,19 +896,23 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
     for gi in order {
         let g = &ml.groups[gi];
         let Some(raw) = edge_pts[gi] else { continue };
-        let pts: Vec<Point> = raw.iter().map(|p| (p.0 + ox, p.1 + oy)).collect();
+        let pts: &[Point] = raw;
         let n = g.signals.len();
         let end = |e: (u32, u32)| port_key.get(&e).cloned().unwrap_or_default();
         let single = (!g.bundled).then(|| g.signals[0].net);
         let net_key = single.map(net_name).unwrap_or_default();
         let ekey = key(&["E", path, &end(g.src), &end(g.dst), &net_key]);
         let id = match single {
-            Some(net) => em.item(
-                ItemKind::Edge,
-                net_key.clone(),
-                IdTarget::Net { net, rail: false },
-                ekey,
-            ),
+            Some(net) => {
+                let id = em.item(
+                    ItemKind::Edge,
+                    net_key.clone(),
+                    IdTarget::Net { net, rail: false },
+                    ekey,
+                );
+                em.ids.wire_group.insert(id, gi);
+                id
+            }
             None => {
                 let l = |p: (u32, u32)| &ml.nodes[p.0 as usize].items[p.1 as usize].label;
                 let name = format!("{} -> {} x{n}", l(g.src), l(g.dst));
@@ -892,7 +942,7 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
             )
         };
         em.scene.push_wire(
-            &pts,
+            pts,
             WIRE_RADIUS,
             EdgeInst {
                 width,
@@ -913,7 +963,14 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
                 .filter(|(k, _)| *k != gi && ml.groups.len() <= 600)
                 .flat_map(|(_, r)| r.iter().copied())
                 .collect();
-            let (cx, cy) = place_label(&pts, w, g.label_at_dst, &occupied, &others);
+            // merged wires are read from far out, where the pill is drawn relatively larger:
+            // look for room for that size
+            let (cx, cy) = if g.dense.is_some() {
+                let far = w * MERGE_LABEL_ROOM;
+                place_label(pts, far, g.label_at_dst, &occupied, &others)
+            } else {
+                place_label(pts, w, g.label_at_dst, &occupied, &others)
+            };
             let h = label_pill_h();
             let pill = [cx - w * 0.5, cy - h * 0.5, w, h];
             occupied.push(pill);
@@ -946,8 +1003,14 @@ pub(crate) fn emit(ml: &ModuleLayout, db: &ModuleDb, path: &str) -> Emitted {
     }
     em.scene.modules[top].child_w = frame[2];
     em.scene.finish();
+    em.scene.live = live;
+    if ml.nodes[..2].iter().any(|n| !n.rows.is_empty()) {
+        let (_, height) = tag_size(ml.nodes[0].far_tags);
+        em.scene.legible_zoom = LEGIBLE_TAG_PX / height;
+    }
     Emitted {
         scene: em.scene,
         ids: em.ids,
+        movable,
     }
 }

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use glam::Vec2;
-use rtlv_render::camera::{DIVE_IN_FRAC, GO_UP_FRAC};
+use rtlv_render::camera::{DIVE_IN_FRAC, FIT_FILL, GO_UP_FRAC};
 use rtlv_render::{Camera, Id, Transition};
 use rtlv_scene::ModuleScene;
 
@@ -85,8 +85,10 @@ pub struct View {
     camera: Option<Camera>,
     size_px: [u32; 2],
     ppp: f32,
-    /// The user has not moved the view since it was last fitted: a resize fits again.
-    follow_fit: bool,
+    /// Unless the user has moved the view since it was last fitted, a resize fits again.
+    follow: Follow,
+    /// The module was too large to open readably as a whole.
+    cropped: bool,
     pending_fly: Option<Id>,
     /// Sign of the wheel / pinch gesture still being applied (zoom-driven dive and up).
     zoom_dir: i8,
@@ -94,6 +96,94 @@ pub struct View {
     /// A dive/up was requested by zooming and the new scene has not arrived yet.
     nav_since: Option<f64>,
     last_move: f64,
+    drag: Drag,
+}
+
+/// How the view was last fitted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Follow {
+    /// The user moved it.
+    #[default]
+    Free,
+    /// First view of a module: the whole of it, but never below the readable zoom.
+    Open,
+    /// Everything ("fit to window").
+    Full,
+}
+
+/// Fit for the first view of a module. A module too large to read as a whole is shown at its
+/// readable zoom with the inputs (left) side in view; returns `true` in that case.
+fn open_view(cam: &mut Camera, scene: &ModuleScene) -> bool {
+    let rs = &scene.render_scene;
+    if cam.fit_legible(rs) {
+        return false;
+    }
+    let frame = rs.modules[rs.root()].rect;
+    let ppp = cam.pixels_per_point();
+    let zoom = rs.legible_zoom * ppp;
+    let visible = cam.viewport / zoom;
+    let mut centre = rect_centre(frame);
+    if frame[2] > visible.x {
+        centre.x = frame[0] - 16.0 * ppp / zoom + visible.x * 0.5;
+    }
+    // a rectangle whose fit is exactly the readable zoom
+    let size = cam.viewport * (FIT_FILL / zoom);
+    cam.fit_rect([
+        centre.x - size.x * 0.5,
+        centre.y - size.y * 0.5,
+        size.x,
+        size.y,
+    ]);
+    true
+}
+
+/// What the pointer drag in progress does.
+#[derive(Default)]
+enum Drag {
+    #[default]
+    None,
+    Pan,
+    /// A box or boundary tag follows the pointer; the shown scene is a live copy of `base`.
+    Item {
+        base: Arc<ModuleScene>,
+        key: String,
+        start: [f32; 2],
+        grab: Vec2,
+        at: [f32; 2],
+    },
+    /// Rubber band from `from` (world) to `to` (world).
+    Band {
+        from: Vec2,
+        to: Vec2,
+    },
+}
+
+/// The draggable item (box or boundary tag) under the world point `p`.
+pub fn movable_at(scene: &ModuleScene, p: Vec2) -> Option<(&str, Id, [f32; 4])> {
+    scene
+        .movable()
+        .iter()
+        .filter(|(_, _, r)| p.x >= r[0] && p.x <= r[0] + r[2] && p.y >= r[1] && p.y <= r[1] + r[3])
+        .min_by(|a, b| (a.2[2] * a.2[3]).total_cmp(&(b.2[2] * b.2[3])))
+        .map(|(k, id, r)| (k.as_str(), *id, *r))
+}
+
+/// CPU hit test (used when there is no GPU picking): a port or wire within `slack` world units,
+/// otherwise the box or tag containing the point.
+pub fn pick_at(scene: &ModuleScene, p: Vec2, slack: f32) -> Option<Id> {
+    let near = scene.select_in_rect([p.x - slack, p.y - slack, 2.0 * slack, 2.0 * slack]);
+    let pin = near.iter().copied().find(|id| {
+        !matches!(
+            scene.ids.get(*id),
+            Some(rtlv_scene::IdTarget::Net { .. } | rtlv_scene::IdTarget::Edge { .. })
+        )
+    });
+    pin.or_else(|| movable_at(scene, p).map(|m| m.1))
+        .or_else(|| near.first().copied())
+}
+
+fn multi(m: egui::Modifiers) -> bool {
+    m.shift || m.ctrl || m.command
 }
 
 fn rect_centre(r: [f32; 4]) -> Vec2 {
@@ -128,7 +218,8 @@ impl View {
                 c.fit_zoom(s.modules[s.root()].rect) / c.pixels_per_point()
             }),
             animating: c.is_animating(),
-            following_fit: self.follow_fit,
+            following_fit: self.follow != Follow::Free,
+            cropped: self.cropped && self.follow == Follow::Open,
         })
     }
 
@@ -150,21 +241,27 @@ impl View {
         self.nav_since = None;
         self.zoom_dir = 0;
         self.pending_fly = None;
+        if matches!(self.drag, Drag::Item { .. }) {
+            self.drag = Drag::None;
+        }
         let (Some(cam), Some(old)) = (self.camera.as_mut(), old) else {
             return;
         };
         match cam.transition(&old.render_scene, &scene.render_scene) {
-            Transition::Dive | Transition::Rise => self.follow_fit = true,
+            Transition::Dive | Transition::Rise => {
+                self.cropped = open_view(cam, &scene);
+                self.follow = Follow::Open;
+            }
             Transition::Jump => {
                 cam.zoom *= 0.88;
-                cam.fit(&scene.render_scene);
-                self.follow_fit = true;
+                self.cropped = open_view(cam, &scene);
+                self.follow = Follow::Open;
             }
-            Transition::Reshape => {
-                if self.follow_fit {
-                    cam.fit(&scene.render_scene);
-                }
-            }
+            Transition::Reshape => match self.follow {
+                Follow::Free => {}
+                Follow::Open => self.cropped = open_view(cam, &scene),
+                Follow::Full => cam.fit(&scene.render_scene),
+            },
         }
     }
 
@@ -180,7 +277,7 @@ impl View {
         let r = rs.modules[m].rect;
         let (px, py) = (r[2] * FLY_PAD, r[3] * FLY_PAD);
         cam.fit_rect([r[0] - px, r[1] - py, r[2] + 2.0 * px, r[3] + 2.0 * py]);
-        self.follow_fit = false;
+        self.follow = Follow::Free;
     }
 
     /// Follow the size of the area the canvas occupies (window resize, maximize, fullscreen,
@@ -198,9 +295,9 @@ impl View {
                 let mut cam = Camera::with_pixels_per_point(&scene.render_scene, view, ppp);
                 // entrance: settle into the fitted view
                 cam.zoom *= 0.9;
-                cam.fit(&scene.render_scene);
+                self.cropped = open_view(&mut cam, &scene);
                 self.camera = Some(cam);
-                self.follow_fit = true;
+                self.follow = Follow::Open;
                 if let Some(id) = self.pending_fly.take() {
                     self.fly_to(id);
                 }
@@ -208,20 +305,40 @@ impl View {
             Some(cam) if changed => {
                 cam.set_pixels_per_point(ppp);
                 cam.resize(view[0], view[1]);
-                if self.follow_fit {
-                    if cam.is_animating() {
-                        cam.fit(&scene.render_scene);
-                    } else {
+                if self.follow != Follow::Free {
+                    let still = !cam.is_animating();
+                    if still {
                         // nothing in flight: the picture tracks the window edge exactly
                         let mut fresh =
                             Camera::with_pixels_per_point(&scene.render_scene, view, ppp);
                         fresh.rebase(cam.origin);
                         *cam = fresh;
                     }
+                    if self.follow == Follow::Open {
+                        self.cropped = open_view(cam, &scene);
+                        while still && cam.is_animating() {
+                            cam.update(0.1);
+                        }
+                    } else if !still {
+                        cam.fit(&scene.render_scene);
+                    }
                 }
             }
             Some(_) => {}
         }
+    }
+
+    /// The rubber band being drawn, as two world corners.
+    pub fn band(&self) -> Option<[Vec2; 2]> {
+        match self.drag {
+            Drag::Band { from, to } => Some([from, to]),
+            _ => None,
+        }
+    }
+
+    /// Is a box or tag being dragged right now?
+    pub fn dragging_item(&self) -> bool {
+        matches!(self.drag, Drag::Item { .. })
     }
 
     pub fn command(&mut self, cmd: CanvasCmd) {
@@ -233,7 +350,7 @@ impl View {
         match cmd {
             CanvasCmd::Fit => {
                 cam.fit(&sc.render_scene);
-                self.follow_fit = true;
+                self.follow = Follow::Full;
                 return;
             }
             CanvasCmd::ZoomIn => cam.zoom_smooth(centre, ZOOM_STEP),
@@ -242,7 +359,7 @@ impl View {
             // the content moves against the arrow, as when scrolling a page
             CanvasCmd::Pan(x, y) => cam.fling(Vec2::new(-x, -y) * KEY_FLING * ppp),
         }
-        self.follow_fit = false;
+        self.follow = Follow::Free;
         self.zoom_dir = 0;
     }
 
@@ -293,36 +410,130 @@ impl View {
                     cam.zoom_smooth(at, factor);
                     self.zoom_dir = if factor > 1.0 { 1 } else { -1 };
                     self.zoom_cursor = at;
-                    self.follow_fit = false;
+                    self.follow = Follow::Free;
                 }
                 // horizontal trackpad scroll pans
                 if scroll.x.abs() > 0.5 {
                     cam.target.x -= scroll.x * ppp / cam.zoom;
-                    self.follow_fit = false;
+                    self.follow = Follow::Free;
                 }
             }
         }
+        let (origin, pointer, mods) = ui.input(|i| {
+            (
+                i.pointer.press_origin(),
+                i.pointer.latest_pos(),
+                i.modifiers,
+            )
+        });
         if resp.drag_started() {
-            cam.drag_start();
-            self.last_move = now;
-        }
-        if resp.dragged() {
-            let d = resp.drag_delta() * ppp;
-            if d != egui::Vec2::ZERO {
-                cam.drag(Vec2::new(d.x, d.y), dt);
-                self.last_move = now;
-                self.follow_fit = false;
+            let press = origin
+                .or(resp.interact_pointer_pos())
+                .unwrap_or(rect.center());
+            let world = cam.unproject(to_px(press));
+            let primary = resp.drag_started_by(egui::PointerButton::Primary);
+            self.drag = if primary && multi(mods) {
+                cam.stop();
+                Drag::Band {
+                    from: world,
+                    to: world,
+                }
+            } else if let Some((key, _, r)) =
+                movable_at(&scene, world).filter(|_| primary && !flying)
+            {
+                cam.stop();
+                self.follow = Follow::Free;
                 self.zoom_dir = 0;
+                Drag::Item {
+                    base: scene.clone(),
+                    key: key.to_owned(),
+                    start: [r[0], r[1]],
+                    grab: world,
+                    at: [r[0], r[1]],
+                }
+            } else {
+                cam.drag_start();
+                self.last_move = now;
+                Drag::Pan
+            };
+        }
+        let here = pointer.map(|p| cam.unproject(to_px(p)));
+        if resp.dragged() || resp.drag_stopped() {
+            match &mut self.drag {
+                Drag::Pan => {
+                    let d = resp.drag_delta() * ppp;
+                    if d != egui::Vec2::ZERO {
+                        cam.drag(Vec2::new(d.x, d.y), dt);
+                        self.last_move = now;
+                        self.follow = Follow::Free;
+                        self.zoom_dir = 0;
+                    }
+                }
+                Drag::Item {
+                    base,
+                    key,
+                    start,
+                    grab,
+                    at,
+                } => {
+                    if let Some(w) = here {
+                        let d = w - *grab;
+                        let new = [(start[0] + d.x).round(), (start[1] + d.y).round()];
+                        if new != *at {
+                            *at = new;
+                            self.scene = Some(Arc::new(base.moved(key, new)));
+                        }
+                    }
+                    ui.ctx().request_repaint();
+                }
+                Drag::Band { to, .. } => {
+                    if let Some(w) = here {
+                        *to = w;
+                    }
+                    ui.ctx().request_repaint();
+                }
+                Drag::None => {}
             }
         }
         if resp.drag_stopped() {
-            if now - self.last_move > REST_SECS {
-                cam.stop();
-            } else {
-                cam.drag_end();
+            match std::mem::take(&mut self.drag) {
+                Drag::Pan => {
+                    if now - self.last_move > REST_SECS {
+                        cam.stop();
+                    } else {
+                        cam.drag_end();
+                    }
+                }
+                Drag::Item {
+                    base,
+                    key,
+                    start,
+                    at,
+                    ..
+                } => {
+                    if (at[0] - start[0]).abs() > 0.5 || (at[1] - start[1]).abs() > 0.5 {
+                        events.push(CanvasEvent::Moved {
+                            def_name: base.def_name().to_owned(),
+                            key,
+                            pos: at,
+                        });
+                    } else {
+                        self.scene = Some(base);
+                    }
+                }
+                Drag::Band { from, to } => events.push(CanvasEvent::BoxSelect([
+                    from.x.min(to.x),
+                    from.y.min(to.y),
+                    (to.x - from.x).abs(),
+                    (to.y - from.y).abs(),
+                ])),
+                Drag::None => {}
             }
         }
         cam.update(dt);
+        let Some(scene) = self.scene.clone() else {
+            return events;
+        };
 
         // semantic zoom: wheeling far enough into a box dives, far enough out goes up
         if self.nav_since.is_some_and(|t| now - t > ZOOM_NAV_TIMEOUT) {

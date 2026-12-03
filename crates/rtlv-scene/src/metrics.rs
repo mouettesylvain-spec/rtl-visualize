@@ -46,6 +46,25 @@ pub const CHIP_GAP: f32 = 6.0;
 pub const TAG_H: f32 = 20.0;
 /// Same pitch as card rows, so that parallel connections run straight.
 pub const TAG_ROW: f32 = ROW_H;
+/// Taller tags of a module whose boundary was grouped (a crowded drawing, read from far out):
+/// high enough for a legible name at about 30 % zoom.
+pub const FAR_TAG_H: f32 = 34.0;
+pub const FAR_TAG_ROW: f32 = 38.0;
+/// How much wider than their text at 100 % such tags are.
+pub const FAR_TAG_ROOM: f32 = 1.9;
+
+/// On-screen height (logical px) from which a boundary tag shows its name (a line of text at
+/// the smallest legible size, with a little margin).
+pub const LEGIBLE_TAG_PX: f32 = 8.4;
+
+/// `(row pitch, tag height)` of the boundary columns.
+pub fn tag_size(far: bool) -> (f32, f32) {
+    if far {
+        (FAR_TAG_ROW, FAR_TAG_H)
+    } else {
+        (TAG_ROW, TAG_H)
+    }
+}
 pub const TAG_MIN_W: f32 = 56.0;
 pub const TAG_MAX_W: f32 = 300.0;
 // ---- logic stubs (pins connected through assignments / processes)
@@ -54,6 +73,13 @@ pub const STUB_LEAD: f32 = 15.0;
 pub const STUB_H: f32 = 14.0;
 pub const STUB_SIZE: f32 = 9.5;
 pub const STUB_MAX_TEXT: f32 = 150.0;
+/// A module with more wires than this is drawn compactly: shorter stubs and tighter gaps keep
+/// it narrow enough to fit on screen with its names readable.
+pub const CROWDED_WIRES: usize = 30;
+pub const CROWDED_STUB_TEXT: f32 = 76.0;
+pub const CROWDED_TRACK: f32 = 7.0;
+pub const CROWDED_LAYER_GAP: f32 = 36.0;
+pub const CROWDED_LABEL_ROOM: f32 = 12.0;
 // ---- focus frame
 pub const FRAME_PAD: f32 = 34.0;
 pub const TITLE_H: f32 = 60.0;
@@ -89,6 +115,18 @@ pub fn chip_w(text: &str) -> f32 {
     measure(Face::Semibold, CHIP_SIZE, text) + 2.0 * CHIP_PAD
 }
 
+/// How much larger than at 100 % a merged wire's label is allowed for when it is placed.
+pub const MERGE_LABEL_ROOM: f32 = 2.2;
+
+/// Widest a parameter chip gets; longer ones are ellipsized.
+pub const PARAM_CHIP_MAX_W: f32 = 200.0;
+/// Widest the chip row may make a card; further chips are cut or dropped.
+pub const CHIP_ROW_MAX_W: f32 = 320.0;
+
+pub fn param_chip_w(text: &str) -> f32 {
+    chip_w(text).min(PARAM_CHIP_MAX_W)
+}
+
 pub fn stub_text(c: &Cue) -> String {
     if c.constant {
         c.text.clone()
@@ -97,13 +135,13 @@ pub fn stub_text(c: &Cue) -> String {
     }
 }
 
-pub fn stub_tag_w(text: &str) -> f32 {
-    measure(Face::Mono, STUB_SIZE, text).min(STUB_MAX_TEXT) + 10.0
+pub fn stub_tag_w(text: &str, max: f32) -> f32 {
+    measure(Face::Mono, STUB_SIZE, text).min(max) + 10.0
 }
 
 /// Room a stub needs beside its box.
-pub fn stub_w(text: &str) -> f32 {
-    STUB_LEAD + stub_tag_w(text) + 5.0
+pub fn stub_w(text: &str, max: f32) -> f32 {
+    STUB_LEAD + stub_tag_w(text, max) + 5.0
 }
 
 /// Natural widths of the parts of a port row: name, then width suffix or count chip (each
@@ -155,8 +193,13 @@ pub fn header_w(n: &NodeDef) -> f32 {
     let name = NAME_X + measure(Face::Semibold, NAME_SIZE, &n.name) + dots + 16.0;
     let more = if n.expandable { 18.0 } else { 0.0 };
     let def = INSET + measure(Face::Regular, DEF_SIZE, &n.def_line()) + more + INSET;
-    let chips: f32 = n.chips.iter().map(|c| chip_w(c) + CHIP_GAP).sum::<f32>() + 2.0 * INSET;
-    name.max(def).max(chips)
+    let chips: f32 = n
+        .chips
+        .iter()
+        .map(|c| param_chip_w(c) + CHIP_GAP)
+        .sum::<f32>()
+        + 2.0 * INSET;
+    name.max(def).max(chips.min(CHIP_ROW_MAX_W))
 }
 
 pub fn card_w(n: &NodeDef) -> f32 {

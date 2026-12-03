@@ -28,3 +28,7 @@ color = "accent-apb"
 ## Required tests
 Property: losslessness, no signal in two bundles, determinism. Golden: bundled views of APB/AXI/AHB/struct fixtures with prefixed names.
 Unit: each preset on positive+negative names; incomplete-bundle flagging; config layering/priority; bad regex; perf (10k ports < 50 ms).
+## Suggestions and rule inference (ADR-0008)
+Suggest groups (>=3 unbundled, non-global signals) from shared prefix/suffix, ignoring direction affixes (`_i`,`_o`,`_ni`...). Never applied without acceptance.
+Rule inference: from selected names + all module names, propose a valid `[[bundle]]` rule (with `sig` capture) matching the selection; report extras/misses; offer narrow (this prefix) and general (any prefix) forms.
+Required tests: selection round-trips through TOML to exactly the reported matches; determinism; no suggestion contains bundled/global signals.

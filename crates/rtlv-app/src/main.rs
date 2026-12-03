@@ -80,6 +80,7 @@ fn main() -> eframe::Result {
                 session.design = Some(p.clone());
             }
             let mut app = App::new(canvas, session, session_path);
+            app.set_project_override(opts.project.clone());
             app.enable_convention_files();
             app.custom_frame = own_frame;
             if let Some(src) = source {

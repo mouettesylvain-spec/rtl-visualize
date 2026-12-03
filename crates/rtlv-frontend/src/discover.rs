@@ -1,4 +1,5 @@
 use crate::ast::{AstJson, Body, Member};
+use crate::canon::TypeTable;
 use crate::error::FrontendError;
 use crate::runner::{SlangConfig, SlangRunner};
 use std::collections::HashMap;
@@ -41,7 +42,16 @@ pub fn discover(config: &SlangConfig) -> Result<Discovery, FrontendError> {
 
 /// Discovery over an already parsed AST.
 pub fn discover_ast(ast: &AstJson) -> Discovery {
-    let mut st = State::default();
+    discover_with(ast, &TypeTable::new(ast))
+}
+
+pub(crate) fn discover_with(ast: &AstJson, types: &TypeTable) -> Discovery {
+    let mut st = State {
+        out: Discovery::default(),
+        index: HashMap::new(),
+        by_addr: HashMap::new(),
+        types,
+    };
     for top in ast.design.members.iter().filter(|m| m.kind == "Instance") {
         st.instance(top, None, "", true);
     }
@@ -51,19 +61,24 @@ pub fn discover_ast(ast: &AstJson) -> Discovery {
     d
 }
 
-#[derive(Default)]
-struct State {
+/// Overridable parameters of an instance body with their run-independent values.
+pub(crate) fn spec_params(body: &Member, types: &TypeTable) -> Vec<(String, String)> {
+    body.members
+        .iter()
+        .filter(|m| (m.kind == "Parameter" || m.kind == "TypeParameter") && m.is_port)
+        .map(|m| (m.name.clone(), types.value_string(m)))
+        .collect()
+}
+
+struct State<'t, 'a> {
+    types: &'t TypeTable<'a>,
     out: Discovery,
     index: HashMap<(String, Vec<(String, String)>), usize>,
     /// Body address -> module index (slang emits repeated identical bodies as references).
     by_addr: HashMap<u64, usize>,
 }
 
-pub(crate) fn val_string(m: &Member) -> String {
-    m.value_string()
-}
-
-impl State {
+impl State<'_, '_> {
     fn instance(&mut self, inst: &Member, parent: Option<usize>, gen_prefix: &str, emit: bool) {
         let (idx, walk_body) = match inst.body.as_ref() {
             None => return,
@@ -72,12 +87,7 @@ impl State {
                 None => return,
             },
             Some(Body::Full(body)) => {
-                let params: Vec<(String, String)> = body
-                    .members
-                    .iter()
-                    .filter(|m| (m.kind == "Parameter" || m.kind == "TypeParameter") && m.is_port)
-                    .map(|m| (m.name.clone(), val_string(m)))
-                    .collect();
+                let params = spec_params(body, self.types);
                 let key = (body.name.clone(), params);
                 let (idx, fresh) = match self.index.get(&key) {
                     Some(&i) => (i, false),

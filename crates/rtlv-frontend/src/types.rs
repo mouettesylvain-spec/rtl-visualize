@@ -180,6 +180,10 @@ impl<'a> TypeParser<'a> {
         c.skip_ws();
         let name = c.take_while(|ch| !(ch.is_whitespace() || "[;}{,".contains(ch)));
         let addr: Option<u64> = digits.parse().ok();
+        if depth > 32 {
+            self.warn("type reference chain too deep".into());
+            return Ty::scalar(1, false);
+        }
         if let Some(a) = addr
             && let Some(t) = self.by_addr.get(&a)
         {
@@ -193,8 +197,14 @@ impl<'a> TypeParser<'a> {
             _ => name,
         };
         let t = match addr.and_then(|a| self.aliases.get(&a).copied()) {
-            Some(m) if m.kind == "TypeAlias" => {
-                let target = m.target.clone().unwrap_or_default();
+            Some(m) if m.kind == "TypeAlias" || m.kind == "TypeParameter" => {
+                // a `parameter type` reference stands for the type bound to it
+                let target = if m.kind == "TypeAlias" {
+                    &m.target
+                } else {
+                    &m.ty
+                };
+                let target = target.clone().unwrap_or_default();
                 let mut tc = Cursor { s: &target, pos: 0 };
                 self.ty(&mut tc, depth + 1)
             }

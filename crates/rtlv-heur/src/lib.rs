@@ -29,3 +29,13 @@ pub use presets::{
     PRESET_AHB, PRESET_AXI, PRESET_CSR, PRESET_DMI, PRESET_RVFI, PRESET_SOURCES, PRESET_TILELINK,
     PRESET_WISHBONE, all_presets,
 };
+
+mod infer;
+mod names;
+mod suggest;
+
+pub use infer::{
+    InferError, PreviewGroup, RuleCandidate, RuleForm, RuleSpec, append_rule, infer_rule,
+    infer_rule_for_ports,
+};
+pub use suggest::{SuggestOptions, Suggestion, SuggestionKind, suggest, suggest_global_options};

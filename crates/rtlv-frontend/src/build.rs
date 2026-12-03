@@ -1,7 +1,8 @@
 //! slang AST JSON -> per-module [`ModuleDb`] (signal level).
 
 use crate::ast::{AstJson, Body, Member};
-use crate::discover::{Discovery, ModuleSpec, discover_ast, val_string};
+use crate::canon::TypeTable;
+use crate::discover::{Discovery, ModuleSpec, discover_with, spec_params};
 use crate::error::FrontendError;
 use crate::types::{Shape, Ty, TypeParser};
 use rtlv_db::{
@@ -59,38 +60,16 @@ pub(crate) struct Built {
 
 pub(crate) type SpecKey = (String, Vec<(String, String)>);
 
-fn spec_key(body: &Member) -> SpecKey {
-    let params = body
-        .members
-        .iter()
-        .filter(|m| (m.kind == "Parameter" || m.kind == "TypeParameter") && m.is_port)
-        .map(|m| (m.name.clone(), val_string(m)))
-        .collect();
-    (body.name.clone(), params)
+fn spec_key(body: &Member, types: &TypeTable) -> SpecKey {
+    (body.name.clone(), spec_params(body, types))
 }
 
-/// What a parent needs to know about an already built (or cache-loaded) child.
+/// What a parent needs to know about an already built child.
 #[derive(Clone)]
 pub(crate) struct ChildInfo {
     pub key: ModuleKey,
     pub interface_hash: InterfaceHash,
     pub ports: HashMap<String, PortId>,
-}
-
-impl ChildInfo {
-    /// Reconstruct from a loaded db (port ids are row indices).
-    pub(crate) fn from_db(db: &ModuleDb) -> Self {
-        ChildInfo {
-            key: db.key(),
-            interface_hash: db.interface_hash(),
-            ports: db
-                .ports
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (db.string(p.name).to_owned(), PortId(i as u32)))
-                .collect(),
-        }
-    }
 }
 
 /// Immutable (and `Sync`) per-AST context shared by all module builds.
@@ -102,13 +81,14 @@ pub(crate) struct Shared<'a> {
     pub(crate) inst_of: Vec<Option<&'a Member>>,
     /// Body address -> spec index (covers deduplicated back-references).
     pub(crate) body_addr: HashMap<u64, usize>,
-    aliases: HashMap<u64, &'a Member>,
+    canon: TypeTable<'a>,
     src_hash: Mutex<HashMap<String, ([u8; 32], bool)>>,
 }
 
 impl<'a> Shared<'a> {
     pub(crate) fn new(ast: &'a AstJson) -> Self {
-        let disc = discover_ast(ast);
+        let canon = TypeTable::new(ast);
+        let disc = discover_with(ast, &canon);
         let spec_index: HashMap<SpecKey, usize> = disc
             .modules
             .iter()
@@ -121,28 +101,21 @@ impl<'a> Shared<'a> {
             disc,
             spec_index,
             body_addr: HashMap::new(),
-            aliases: HashMap::new(),
+            canon,
             src_hash: Mutex::new(HashMap::new()),
         };
-        let mut aliases = HashMap::new();
-        sh.index(&ast.design, &mut aliases);
-        sh.aliases = aliases;
+        sh.index(&ast.design);
         sh
     }
 
-    fn index(&mut self, m: &'a Member, aliases: &mut HashMap<u64, &'a Member>) {
-        if (m.kind == "TypeAlias" || m.kind == "EnumType")
-            && let Some(a) = m.addr
-        {
-            aliases.insert(a, m);
-        }
+    fn index(&mut self, m: &'a Member) {
         if m.is_uninstantiated {
             return;
         }
         if m.kind == "Instance"
             && let Some(Body::Full(b)) = &m.body
         {
-            if let Some(&idx) = self.spec_index.get(&spec_key(b)) {
+            if let Some(&idx) = self.spec_index.get(&spec_key(b, &self.canon)) {
                 if self.inst_of[idx].is_none() {
                     self.inst_of[idx] = Some(m);
                 }
@@ -150,10 +123,10 @@ impl<'a> Shared<'a> {
                     self.body_addr.entry(a).or_insert(idx);
                 }
             }
-            self.index(b, aliases);
+            self.index(b);
         }
         for c in &m.members {
-            self.index(c, aliases);
+            self.index(c);
         }
     }
 
@@ -179,7 +152,10 @@ impl<'a> Shared<'a> {
             .iter()
             .filter(|m| m.kind == "Instance")
             .filter_map(|m| match &m.body {
-                Some(Body::Full(b)) => Some((m.name.clone(), *self.spec_index.get(&spec_key(b))?)),
+                Some(Body::Full(b)) => {
+                    let idx = *self.spec_index.get(&spec_key(b, &self.canon))?;
+                    Some((m.name.clone(), idx))
+                }
                 _ => None,
             })
             .collect()
@@ -218,7 +194,7 @@ impl<'a> Shared<'a> {
         let mut m = Mod {
             f: self,
             kids,
-            types: TypeParser::new(self.aliases.clone()),
+            types: TypeParser::new(self.canon.aliases.clone()),
             b: ModuleDbBuilder::new(&spec.def_name),
             syms: HashMap::new(),
             type_ids: HashMap::new(),
@@ -557,8 +533,13 @@ impl<'x, 'a> Mod<'x, 'a> {
                     };
                     let overridden =
                         m.kind == "Parameter" && kind == ParamKind::Param && param_overridden(m);
-                    self.b
-                        .add_param(&m.name, kind, tid, &val_string(m), overridden);
+                    self.b.add_param(
+                        &m.name,
+                        kind,
+                        tid,
+                        &self.f.canon.value_string(m),
+                        overridden,
+                    );
                 }
                 "Port" => {
                     let dir = to_dir(m.direction.as_deref());
@@ -833,7 +814,10 @@ impl<'x, 'a> Mod<'x, 'a> {
 
     fn child_of(&self, im: &Member) -> Option<usize> {
         match im.body.as_ref()? {
-            Body::Full(b) => self.f.spec_index.get(&spec_key(b)).copied(),
+            Body::Full(b) => {
+                let key = spec_key(b, &self.f.canon);
+                self.f.spec_index.get(&key).copied()
+            }
             r @ Body::Ref(_) => self.f.body_addr.get(&r.addr()?).copied(),
         }
     }
@@ -860,7 +844,7 @@ impl<'x, 'a> Mod<'x, 'a> {
                 b.members
                     .iter()
                     .filter(|p| p.kind == "Parameter" && p.is_port && param_overridden(p))
-                    .map(|p| (p.name.clone(), val_string(p)))
+                    .map(|p| (p.name.clone(), self.f.canon.value_string(p)))
                     .collect()
             })
             .unwrap_or_default();

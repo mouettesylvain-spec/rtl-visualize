@@ -362,15 +362,18 @@ fn lazy_case(index: &Path, picks: &[usize]) {
     // baseline: root + the direct children the focus scene needed
     let base = design.load_count();
     assert!(base <= 1 + root_kids, "baseline {base} > 1 + {root_kids}");
+    // loads are cumulative: collapsing a node again does not unload it
+    let mut ever = std::collections::BTreeSet::new();
     for &pick in picks {
         let paths = known_paths(r.app());
         let p = paths[pick % paths.len()].clone();
         r.h.state_mut().dispatch(Action::ToggleExpand(p));
         r.settle();
-        let expanded = r.app().state.session.expanded.len();
+        ever.extend(r.app().state.session.expanded.iter().cloned());
+        let expanded = ever.len();
         assert!(
             design.load_count() <= 1 + root_kids + expanded,
-            "loaded {} modules with only {expanded} expanded (+root +{root_kids} children)",
+            "loaded {} modules with only {expanded} ever expanded (+root +{root_kids} children)",
             design.load_count()
         );
     }

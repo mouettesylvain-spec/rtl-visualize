@@ -7,24 +7,30 @@
 //! instances of one module share one layout. The builder is `Send + Sync` and has no global state.
 #![deny(unsafe_code)]
 
+mod arrange;
 mod build;
 mod emit;
 mod info;
 mod logic;
 mod metrics;
 mod model;
+mod params;
+mod select;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
-use rtlv_db::{ChildRef, Design, HierPath, InstId, ModuleKey};
+use rtlv_db::{ChildRef, Design, HierPath, InstId, ModuleDb, ModuleKey};
 use rtlv_heur::ConventionSet;
 use rtlv_layout::Placed;
 use rtlv_render::{Id, Scene};
 
+pub use arrange::{Arrangement, LAYOUT_FILE, Positions};
 pub use build::ModuleLayout;
 pub use model::*;
+pub use params::summarize_param;
+pub use select::{Merge, ModulePorts, PortDesc, PortRefs};
 
 use build::{Ctx, compute_layout};
 
@@ -37,6 +43,11 @@ pub struct ModuleScene {
     pub hier: HierPath,
     pub layout: Arc<ModuleLayout>,
     pub(crate) ctx: Arc<Ctx>,
+    db: Arc<ModuleDb>,
+    /// Display path of the focus module.
+    pub(crate) path: String,
+    positions: Positions,
+    movable: Vec<(String, Id, [f32; 4])>,
 }
 
 /// Cache statistics.
@@ -67,6 +78,8 @@ pub struct SceneBuilder {
     hits: AtomicUsize,
     /// First (smallest) instance path seen per loaded module key.
     loaded: Mutex<BTreeMap<ModuleKey, HierPath>>,
+    /// User positions, applied on top of the cached layouts.
+    arrangement: RwLock<Arrangement>,
 }
 
 impl SceneBuilder {
@@ -81,6 +94,7 @@ impl SceneBuilder {
             computed: AtomicUsize::new(0),
             hits: AtomicUsize::new(0),
             loaded: Mutex::new(BTreeMap::new()),
+            arrangement: RwLock::new(Arrangement::default()),
         }
     }
 
@@ -124,6 +138,26 @@ impl SceneBuilder {
     /// Collapse every bundle.
     pub fn collapse_all(&self) {
         self.opts.write().unwrap().expanded.clear();
+    }
+
+    /// All user positions (what the project file holds).
+    pub fn arrangement(&self) -> Arrangement {
+        self.arrangement.read().unwrap().clone()
+    }
+
+    /// Replaces all user positions (project file loaded, undo).
+    pub fn set_arrangement(&self, a: Arrangement) {
+        *self.arrangement.write().unwrap() = a;
+    }
+
+    /// Pins one item of the module definition `def_name`; see [`Arrangement`] for the keys.
+    pub fn set_position(&self, def_name: &str, key: &str, pos: [f32; 2]) {
+        self.arrangement.write().unwrap().set(def_name, key, pos);
+    }
+
+    /// "Reset layout" for one module definition; `true` if anything was arranged.
+    pub fn reset_positions(&self, def_name: &str) -> bool {
+        self.arrangement.write().unwrap().reset(def_name)
     }
 
     pub fn stats(&self) -> SceneStats {
@@ -231,7 +265,13 @@ impl SceneBuilder {
         let layout = self.layout_for(&ctx, &key)?;
         let db = self.design.module(&key)?;
         let name = info::display_path(&self.design, hier)?;
-        let em = emit::emit(&layout, &db, &name);
+        let positions = self
+            .arrangement
+            .read()
+            .unwrap()
+            .positions(db.def_name())
+            .cloned()
+            .unwrap_or_default();
         {
             let mut l = self.loaded.lock().unwrap();
             let mut note = |k: ModuleKey, h: &HierPath| {
@@ -256,14 +296,15 @@ impl SceneBuilder {
                 }
             }
         }
-        Ok(ModuleScene {
-            render_scene: em.scene,
-            placed: layout.placed.clone(),
-            ids: em.ids,
-            hier: hier.clone(),
+        Ok(ModuleScene::assemble(
             layout,
             ctx,
-        })
+            db,
+            name,
+            hier.clone(),
+            positions,
+            false,
+        ))
     }
 
     /// Scene of the design's first root.
@@ -302,16 +343,104 @@ impl SceneBuilder {
 }
 
 impl ModuleScene {
+    fn assemble(
+        layout: Arc<ModuleLayout>,
+        ctx: Arc<Ctx>,
+        db: Arc<ModuleDb>,
+        path: String,
+        hier: HierPath,
+        positions: Positions,
+        live: bool,
+    ) -> ModuleScene {
+        let em = emit::emit(&layout, &db, &path, &positions, live);
+        ModuleScene {
+            render_scene: em.scene,
+            placed: layout.placed.clone(),
+            ids: em.ids,
+            movable: em.movable,
+            hier,
+            layout,
+            ctx,
+            db,
+            path,
+            positions,
+        }
+    }
+
+    /// Definition name of the focus module (the key of its arrangement).
+    pub fn def_name(&self) -> &str {
+        self.db.def_name()
+    }
+
+    /// Lowest zoom (logical px per world unit) at which every name is shown; 0 = any. When
+    /// the fit zoom is below it the module cannot be read as a whole: use
+    /// `Camera::fit_legible` for the first view.
+    pub fn legible_zoom(&self) -> f32 {
+        self.render_scene.legible_zoom
+    }
+
+    /// The user positions this scene was built with.
+    pub fn positions(&self) -> &Positions {
+        &self.positions
+    }
+
+    /// Key of what a drag starting on `id` moves: the box owning it, or the boundary tag.
+    /// `None` for wires, rails, the focus frame and the background.
+    pub fn drag_key(&self, id: Id) -> Option<&str> {
+        self.ids.drag.get(&id).map(String::as_str)
+    }
+
+    /// Current rectangle `[x, y, w, h]` of a draggable item; its position is the first two.
+    pub fn item_rect(&self, key: &str) -> Option<[f32; 4]> {
+        self.movable.iter().find(|m| m.0 == key).map(|m| m.2)
+    }
+
+    /// Every draggable item with its id and current rectangle.
+    pub fn movable(&self) -> &[(String, Id, [f32; 4])] {
+        &self.movable
+    }
+
+    /// This scene with item `key` at `pos`: one frame of a live drag. Only the affected wires
+    /// are rerouted; no database access or layout, so it may run on the UI thread. Ids are those
+    /// of `self`. The result is flagged live (the renderer shows it without a swap animation);
+    /// on release store the position with `SceneBuilder::set_position`.
+    pub fn moved(&self, key: &str, pos: [f32; 2]) -> ModuleScene {
+        let mut positions = self.positions.clone();
+        if pos.iter().all(|v| v.is_finite()) {
+            positions.insert(key.to_string(), pos);
+        }
+        ModuleScene::assemble(
+            self.layout.clone(),
+            self.ctx.clone(),
+            self.db.clone(),
+            self.path.clone(),
+            self.hier.clone(),
+            positions,
+            true,
+        )
+    }
+
     /// Expand keys of the bundles an id represents (a bundle pill, or the bundle ends of a
     /// bundled edge); empty for everything else.
     pub fn expand_keys(&self, id: Id) -> Vec<ExpandKey> {
         match self.ids.get(id) {
+            // a merge belongs to the focus module whichever box shows the connector
             Some(IdTarget::Bundle { module, key, .. }) => vec![ExpandKey {
-                module: *module,
+                module: if key.starts_with("dense:") {
+                    self.layout.key
+                } else {
+                    *module
+                },
                 bundle: key.clone(),
             }],
             Some(IdTarget::Edge { group }) => {
                 let g = &self.layout.groups[*group];
+                if let Some(k) = &g.dense {
+                    return vec![ExpandKey {
+                        module: self.layout.key,
+                        bundle: k.clone(),
+                    }];
+                }
                 let mut v = Vec::new();
                 for (n, i) in [g.src, g.dst] {
                     let node = &self.layout.nodes[n as usize];

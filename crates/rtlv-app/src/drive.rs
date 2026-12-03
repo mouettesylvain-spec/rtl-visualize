@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, ViewportCommand, pos2};
 
 use crate::app::App;
-use crate::canvas::CanvasEvent;
-use crate::state::{Action, ThemePref};
+use crate::canvas::{CanvasCmd, CanvasEvent};
+use crate::editor::Layer;
+use crate::state::{Action, BuildState, ThemePref};
 
 /// A step that never finishes aborts the run after this long.
 const STEP_TIMEOUT: Duration = Duration::from_secs(120);
@@ -33,6 +34,30 @@ pub enum Step {
     Editor,
     Search(String),
     ExpandAll,
+    /// Drag the named box or boundary tag by `(dx, dy)` logical pixels.
+    Move(String, f32, f32),
+    /// Ctrl-click the named item.
+    CtrlClick(String),
+    /// Shift-drag a box around the named items.
+    BoxItems(Vec<String>),
+    /// Shift-drag a box between two logical positions.
+    BoxSelect(f32, f32, f32, f32),
+    UndoLayout,
+    ResetLayout,
+    CreateBundle,
+    Candidate(usize),
+    SaveBundle(Layer),
+    /// Preview / accept / dismiss the n-th suggestion on offer.
+    Preview(usize),
+    Accept(usize, Layer),
+    Dismiss(usize),
+    Select(String),
+    /// Click the n-th merged "N signals" wire of the focus module.
+    Merged(usize),
+    /// Press the button with this accessible name in the info panel, by key
+    /// (`param NAME`).
+    Unfold(String),
+    Fit,
     Fullscreen(bool),
     Maximize(bool),
     /// Raw input at logical positions.
@@ -53,6 +78,14 @@ fn numbers<const N: usize>(s: &str) -> Result<[f32; N], String> {
         .map(|x| x.trim().parse().map_err(|_| format!("bad number `{x}`")))
         .collect::<Result<_, _>>()?;
     v.try_into().map_err(|_| format!("`{s}` needs {N} numbers"))
+}
+
+fn layer(s: &str) -> Result<Layer, String> {
+    match s {
+        "user" => Ok(Layer::User),
+        "workspace" => Ok(Layer::Workspace),
+        l => Err(format!("unknown layer `{l}`")),
+    }
 }
 
 /// Parse `step[=value];step[=value];…`. Every step that changes the view is followed by a
@@ -85,6 +118,34 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
             "editor" => Step::Editor,
             "search" => Step::Search(need()?),
             "expand" => Step::ExpandAll,
+            "move" => {
+                let v = need()?;
+                let (name, d) = v.split_once(',').ok_or("move=NAME,DX,DY")?;
+                let [x, y] = numbers(d)?;
+                Step::Move(name.to_owned(), x, y)
+            }
+            "ctrlclick" => Step::CtrlClick(need()?),
+            "boxitems" => Step::BoxItems(need()?.split(',').map(str::to_owned).collect()),
+            "boxselect" => {
+                let [a, b, c, d] = numbers(&need()?)?;
+                Step::BoxSelect(a, b, c, d)
+            }
+            "undo" => Step::UndoLayout,
+            "reset" => Step::ResetLayout,
+            "bundle" => Step::CreateBundle,
+            "candidate" => Step::Candidate(numbers::<1>(&need()?)?[0] as usize),
+            "save" => Step::SaveBundle(layer(&need()?)?),
+            "preview" => Step::Preview(numbers::<1>(&need()?)?[0] as usize),
+            "accept" => {
+                let v = need()?;
+                let (i, l) = v.split_once(',').ok_or("accept=N,user|workspace")?;
+                Step::Accept(numbers::<1>(i)?[0] as usize, layer(l)?)
+            }
+            "dismiss" => Step::Dismiss(numbers::<1>(&need()?)?[0] as usize),
+            "select" => Step::Select(need()?),
+            "merged" => Step::Merged(numbers::<1>(&need()?)?[0] as usize),
+            "unfold" => Step::Unfold(need()?),
+            "fit" => Step::Fit,
             "fullscreen" => Step::Fullscreen(true),
             "maximize" => Step::Maximize(true),
             "windowed" => {
@@ -143,8 +204,8 @@ pub fn save_png(path: &Path, size: [usize; 2], rgba: &[u8]) -> Result<(), String
 pub struct Driven {
     app: App,
     steps: VecDeque<Step>,
-    /// Input to inject, one batch per frame.
-    input: VecDeque<Vec<Event>>,
+    /// Input to inject, one batch per frame, with the modifiers held.
+    input: VecDeque<(Vec<Event>, Modifiers)>,
     started: Instant,
     frames: u64,
     waited: u32,
@@ -189,21 +250,47 @@ impl Driven {
     }
 
     fn pointer(&mut self, path: &[Pos2], press: bool) {
+        self.pointer_with(path, press, Modifiers::NONE);
+    }
+
+    fn pointer_with(&mut self, path: &[Pos2], press: bool, modifiers: Modifiers) {
         let button = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
             pressed,
-            modifiers: Modifiers::NONE,
+            modifiers,
         };
-        self.input.push_back(vec![Event::PointerMoved(path[0])]);
+        let mut push = |e: Event| self.input.push_back((vec![e], modifiers));
+        push(Event::PointerMoved(path[0]));
         if press {
-            self.input.push_back(vec![button(path[0], true)]);
+            push(button(path[0], true));
             for p in &path[1..] {
-                self.input.push_back(vec![Event::PointerMoved(*p)]);
+                push(Event::PointerMoved(*p));
             }
-            self.input
-                .push_back(vec![button(path[path.len() - 1], false)]);
+            push(button(path[path.len() - 1], false));
         }
+    }
+
+    fn item(&self, name: &str) -> Option<egui::Rect> {
+        let r = self.app.item_screen_rect(name);
+        if r.is_none() {
+            eprintln!("rtlv: script: no item `{name}` on screen");
+        }
+        r
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2, modifiers: Modifiers) {
+        let path: Vec<Pos2> = (0..=8).map(|k| from.lerp(to, k as f32 / 8.0)).collect();
+        self.pointer_with(&path, true, modifiers);
+    }
+
+    fn suggestion(&self, i: usize) -> Option<crate::app::SuggestionRef> {
+        let rows = self.app.suggestion_rows();
+        let r = rows.get(i);
+        if r.is_none() {
+            eprintln!("rtlv: script: no suggestion #{i} ({} on offer)", rows.len());
+        }
+        r.map(|r| (self.app.info_path(), r.suggestion.fingerprint.clone()))
     }
 
     fn step(&mut self, ctx: &egui::Context) {
@@ -221,6 +308,10 @@ impl Driven {
         }
         match step {
             Step::Settle => {
+                if let BuildState::Failed { message, .. } = &self.app.state.build {
+                    eprintln!("rtlv: script: build failed: {message}");
+                    std::process::exit(1);
+                }
                 let moving = self.app.view_info().is_some_and(|v| v.animating);
                 self.calm = if self.app.is_ready() && !moving {
                     self.calm + 1
@@ -268,12 +359,32 @@ impl Driven {
                 });
                 println!(
                     "report: frame {} screen {:?} ppp {ppp} inner {inner:?} fullscreen {full:?}\n\
-                     report: canvas {:?}\nreport: hud {}",
+                     report: canvas {:?}\nreport: hud {}\nreport: selected {:?}\n\
+                     report: notice {:?}",
                     self.frames,
                     screen.size(),
                     self.app.view_info(),
-                    self.app.hud()
+                    self.app.hud(),
+                    self.app.selected_signals(),
+                    self.app.notice
                 );
+                println!(
+                    "report: focus {:?} selection {:?} info {:?}",
+                    self.app.state.focus(),
+                    self.app.state.selection(),
+                    self.app.info_rect.map(|r| r.width())
+                );
+                for (i, r) in self.app.suggestion_rows().iter().enumerate().take(12) {
+                    println!("report: suggestion {i} {} {:?}", r.suggestion.name, r.names);
+                }
+                if let Some(d) = &self.app.dialog {
+                    println!(
+                        "report: dialog `{}` {:?}",
+                        d.name,
+                        d.candidate()
+                            .map(|c| (c.form, c.extras.len(), c.misses.len()))
+                    );
+                }
                 self.next();
             }
             Step::Shot(path) => {
@@ -334,29 +445,87 @@ impl Driven {
                     Step::Maximize(b) => ctx.send_viewport_cmd(ViewportCommand::Maximized(b)),
                     Step::Pointer(x, y) => self.pointer(&[pos2(x, y)], false),
                     Step::Mouse(x, y) => self.pointer(&[pos2(x, y)], true),
-                    Step::Drag(a, b, c, d) => {
-                        let path: Vec<Pos2> = (0..=8)
-                            .map(|k| pos2(a, b).lerp(pos2(c, d), k as f32 / 8.0))
-                            .collect();
-                        self.pointer(&path, true);
+                    Step::Drag(a, b, c, d) => self.drag(pos2(a, b), pos2(c, d), Modifiers::NONE),
+                    Step::Move(n, dx, dy) => {
+                        if let Some(r) = self.item(&n) {
+                            // grab a box by its header, a tag by its middle
+                            let grab = pos2(r.center().x, r.top() + (r.height() * 0.5).min(8.0));
+                            self.drag(grab, grab + egui::vec2(dx, dy), Modifiers::NONE);
+                        }
                     }
+                    Step::CtrlClick(n) => {
+                        if let Some(r) = self.item(&n) {
+                            let m = Modifiers {
+                                ctrl: true,
+                                command: true,
+                                ..Modifiers::NONE
+                            };
+                            self.pointer_with(&[r.center()], true, m);
+                        }
+                    }
+                    Step::BoxItems(names) => {
+                        let mut area: Option<egui::Rect> = None;
+                        for n in &names {
+                            if let Some(r) = self.item(n) {
+                                let c =
+                                    egui::Rect::from_center_size(r.center(), egui::vec2(2.0, 2.0));
+                                area = Some(area.map_or(c, |a| a.union(c)));
+                            }
+                        }
+                        if let Some(a) = area {
+                            let a = a.expand(2.0);
+                            self.drag(a.min, a.max, Modifiers::SHIFT);
+                        }
+                    }
+                    Step::BoxSelect(a, b, c, d) => {
+                        self.drag(pos2(a, b), pos2(c, d), Modifiers::SHIFT)
+                    }
+                    Step::UndoLayout => self.app.undo_layout(),
+                    Step::ResetLayout => self.app.reset_layout(),
+                    Step::CreateBundle => self.app.open_bundle_dialog(),
+                    Step::Candidate(i) => self.app.choose_candidate(i),
+                    Step::SaveBundle(l) => self.app.save_bundle(l),
+                    Step::Preview(i) => {
+                        if let Some(s) = self.suggestion(i) {
+                            self.app.preview_suggestion(s);
+                        }
+                    }
+                    Step::Accept(i, l) => {
+                        if let Some(s) = self.suggestion(i) {
+                            self.app.accept_suggestion(&s, l);
+                        }
+                    }
+                    Step::Dismiss(i) => {
+                        if let Some(s) = self.suggestion(i) {
+                            self.app.dismiss_suggestion(&s.1);
+                        }
+                    }
+                    Step::Select(n) => self.click_item(&n, false),
+                    Step::Merged(n) => match self.app.merged_wire(n) {
+                        Some(id) => self.app.inject_canvas_event(CanvasEvent::Click(id)),
+                        None => eprintln!("rtlv: script: no merged wire #{n}"),
+                    },
+                    Step::Unfold(k) => self.app.toggle_long(&k),
+                    Step::Fit => self.app.inject_canvas_command(CanvasCmd::Fit),
                     Step::Wheel(x, y, d) => {
                         self.pointer(&[pos2(x, y)], false);
-                        self.input.push_back(vec![Event::MouseWheel {
+                        let wheel = Event::MouseWheel {
                             unit: MouseWheelUnit::Line,
                             delta: egui::vec2(0.0, d),
                             modifiers: Modifiers::NONE,
-                        }]);
+                        };
+                        self.input.push_back((vec![wheel], Modifiers::NONE));
                     }
                     Step::Press(key) => {
                         for pressed in [true, false] {
-                            self.input.push_back(vec![Event::Key {
+                            let event = Event::Key {
                                 key,
                                 physical_key: None,
                                 pressed,
                                 repeat: false,
                                 modifiers: Modifiers::NONE,
-                            }]);
+                            };
+                            self.input.push_back((vec![event], Modifiers::NONE));
                         }
                     }
                     _ => unreachable!("handled above"),
@@ -370,7 +539,8 @@ impl Driven {
 
 impl eframe::App for Driven {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if let Some(batch) = self.input.pop_front() {
+        if let Some((batch, modifiers)) = self.input.pop_front() {
+            raw.modifiers = modifiers;
             raw.events.extend(batch);
         }
     }

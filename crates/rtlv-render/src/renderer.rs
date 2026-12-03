@@ -125,6 +125,9 @@ struct View {
     glyph_ranges: Vec<Range<u32>>,
     hud: Range<u32>,
     layers: Vec<u32>,
+    /// Rubber-band rectangle (current scene only).
+    band: Grow,
+    band_n: u32,
 }
 
 impl View {
@@ -153,6 +156,8 @@ impl View {
             glyph_ranges: Vec::new(),
             hud: 0..0,
             layers: Vec::new(),
+            band: Grow::new(device),
+            band_n: 0,
         }
     }
 }
@@ -341,6 +346,8 @@ pub struct Renderer {
     selected: Fade,
     state_pending: bool,
     highlight: HashSet<Id>,
+    marked: HashSet<Id>,
+    rubber_band: Option<[f32; 4]>,
     flow: bool,
     started: Instant,
     seen: Option<Snapshot>,
@@ -821,6 +828,8 @@ impl Renderer {
             selected: Fade::default(),
             state_pending: false,
             highlight: HashSet::new(),
+            marked: HashSet::new(),
+            rubber_band: None,
             flow: false,
             started: Instant::now(),
             seen: None,
@@ -867,6 +876,28 @@ impl Renderer {
 
     pub fn highlight(&self) -> &HashSet<Id> {
         &self.highlight
+    }
+
+    /// Multi-selection: every item of the set is drawn selected, in addition to the single
+    /// [`Renderer::select`] item. Replaces the previous set; empty clears.
+    pub fn set_selection_set(&mut self, ids: &HashSet<Id>) {
+        if *ids != self.marked {
+            self.marked = ids.clone();
+            self.state_pending = true;
+        }
+    }
+
+    pub fn selection_set(&self) -> &HashSet<Id> {
+        &self.marked
+    }
+
+    /// Rubber-band rectangle `[x, y, w, h]` in physical pixels of the render target (negative
+    /// sizes allowed); `None` removes it.
+    pub fn set_rubber_band(&mut self, rect: Option<[f32; 4]>) {
+        if rect != self.rubber_band {
+            self.rubber_band = rect;
+            self.state_pending = true;
+        }
     }
 
     /// Animated dashes running along highlighted wires. Off by default: while on (and a highlight
@@ -938,6 +969,8 @@ impl Renderer {
             if self.transitions {
                 if linked {
                     self.previous = old;
+                } else if scene.live {
+                    self.previous = None;
                 } else {
                     self.previous = None;
                     self.trans = snap.map(|s| (s, Instant::now()));
@@ -1018,12 +1051,18 @@ impl Renderer {
             view.params = storage_buffer(&self.device, view.params_cap as u64 * 16);
             rebind = true;
         }
+        // two bits per id: highlighted (trace), multi-selected
         let max_id = if ghost {
             0
         } else {
-            self.highlight.iter().map(|i| i.0).max().unwrap_or(0)
+            self.highlight
+                .iter()
+                .chain(&self.marked)
+                .map(|i| i.0)
+                .max()
+                .unwrap_or(0)
         };
-        let words = (max_id as usize / 32 + 1).max(16).next_power_of_two();
+        let words = (max_id as usize / 16 + 1).max(16).next_power_of_two();
         if words > view.hl_words {
             view.hl_words = words;
             view.hl = storage_buffer(&self.device, words as u64 * 4);
@@ -1031,9 +1070,11 @@ impl Renderer {
         }
         let mut bits = vec![0u32; view.hl_words];
         if !ghost {
-            for id in &self.highlight {
-                if id.0 != 0 {
-                    bits[(id.0 >> 5) as usize] |= 1 << (id.0 & 31);
+            for (set, bit) in [(&self.highlight, 0), (&self.marked, 1)] {
+                for id in set {
+                    if id.0 != 0 {
+                        bits[(id.0 >> 4) as usize] |= 1 << ((id.0 & 15) * 2 + bit);
+                    }
                 }
             }
         }
@@ -1327,6 +1368,18 @@ impl Renderer {
         };
         self.main.backdrop.write(&self.device, &self.queue, &dots);
         self.main.backdrop_n = dots.len() as u32;
+        let band: Vec<RectInst> = self
+            .rubber_band
+            .iter()
+            .map(|&[x, y, w, h]| RectInst {
+                rect: [x.min(x + w), y.min(y + h), w.abs(), h.abs()],
+                radius: 2.0,
+                style: style::SCREEN + style::RUBBER,
+                ..Default::default()
+            })
+            .collect();
+        self.main.band.write(&self.device, &self.queue, &band);
+        self.main.band_n = band.len() as u32;
 
         if let Some((s, c, alpha, gfp, _)) = &ghost {
             let globals = self.make_globals(c, theme, *alpha, false);
@@ -1341,7 +1394,9 @@ impl Renderer {
         let (_, _, select_busy) = self.selected.values(self.transitions);
         self.state_pending = hover_busy || select_busy;
 
-        let mut draws = (self.main.backdrop_n > 0) as u32 + (!self.main.hud.is_empty()) as u32;
+        let mut draws = (self.main.backdrop_n > 0) as u32
+            + (!self.main.hud.is_empty()) as u32
+            + self.main.band_n;
         let views = [Some(&self.main), self.ghost_on.then_some(&self.ghost)];
         for v in views.into_iter().flatten() {
             for &l in &v.layers {
@@ -1404,6 +1459,12 @@ impl Renderer {
             self.paint_view(pass, &self.ghost);
         }
         self.paint_view(pass, &self.main);
+        if self.main.band_n > 0 {
+            pass.set_bind_group(0, bg, &[]);
+            pass.set_pipeline(&self.rect_pipe);
+            pass.set_vertex_buffer(0, self.main.band.buf.slice(..));
+            pass.draw(0..6, 0..self.main.band_n);
+        }
         if !self.main.hud.is_empty() {
             pass.set_bind_group(0, bg, &[]);
             pass.set_pipeline(&self.glyph_pipe);

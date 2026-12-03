@@ -89,6 +89,17 @@ fn port_groups(db: &ModuleDb, items: &[ItemDef]) -> Vec<PortGroupInfo> {
                     .collect(),
                 incomplete: *incomplete,
             },
+            ItemBody::Dense { members, .. } => PortGroupInfo {
+                name: it.name.clone(),
+                kind: "merged".into(),
+                dir: "mixed".into(),
+                width: it.width,
+                members: members
+                    .iter()
+                    .map(|m| db.string(db.ports[m.idx()].name).to_string())
+                    .collect(),
+                incomplete: false,
+            },
             ItemBody::Ghost(n) => PortGroupInfo {
                 name: n.clone(),
                 kind: "port".into(),
@@ -278,6 +289,13 @@ impl ModuleScene {
                     .iter()
                     .map(|m| db.nets[db.ports[m.idx()].net.idx()].width)
                     .sum();
+                if kind == "dense" {
+                    let merged = self.merged(id)?;
+                    i.name = merged.label;
+                    i.instance_path = path;
+                    i.detail = "merged".into();
+                    return Some(i);
+                }
                 // find role / completeness from the item list
                 let items = items_for(&self.ctx, &db, &module);
                 let pg = port_groups(&db, &items)
@@ -350,7 +368,12 @@ impl ModuleScene {
                 i.instance_path = format!("{path}.{}", i.name);
                 i.module_key_hex = self.layout.key.to_hex();
                 i.width = g.signals.len() as u32;
-                i.detail = "edge".into();
+                i.detail = if g.dense.is_some() {
+                    i.name = format!("{} signals: {}", g.signals.len(), i.name);
+                    "merged".into()
+                } else {
+                    "edge".into()
+                };
                 i.members = g
                     .signals
                     .iter()
@@ -396,22 +419,39 @@ impl ModuleScene {
             let (_, db) = self.module_of(inst)?;
             Some((self.child_hier(inst), db.ports.get(p.idx())?.net))
         };
+        let mut set: BTreeSet<(u8, Id)> = BTreeSet::new();
         match target {
             Some(IdTarget::Port { inst, port }) => seeds.extend(port_net(inst, port)),
-            Some(IdTarget::Bundle { inst, members, .. }) => {
+            Some(IdTarget::Bundle {
+                inst, members, key, ..
+            }) => {
+                if key.starts_with("dense:") {
+                    set.extend(
+                        (1..self.ids.len() as u32)
+                            .map(Id)
+                            .filter(|w| match self.ids.get(*w) {
+                                Some(IdTarget::Edge { group }) => {
+                                    self.layout.groups[*group].dense.as_ref() == Some(&key)
+                                }
+                                _ => false,
+                            })
+                            .map(|w| (2, w)),
+                    );
+                }
                 for m in members {
                     seeds.extend(port_net(inst, m));
                 }
             }
             Some(IdTarget::Net { net, .. }) => seeds.push((self.hier.clone(), net)),
             Some(IdTarget::Edge { group }) => {
+                // the wire itself is on every signal it carries
+                set.insert((2, id));
                 for s in &self.layout.groups[group].signals {
                     seeds.push((self.hier.clone(), s.net));
                 }
             }
             _ => {}
         }
-        let mut set: BTreeSet<(u8, Id)> = BTreeSet::new();
         let mut hl = Highlight::default();
         let nf = self.hier.insts.len();
         let in_scope =

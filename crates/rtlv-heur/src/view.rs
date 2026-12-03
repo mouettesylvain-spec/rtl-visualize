@@ -91,7 +91,21 @@ struct Candidate {
 }
 
 pub fn build_view(db: &ModuleDb, set: &ConventionSet, opts: &ViewOptions) -> BundledView {
-    let n = db.ports.len();
+    let ports: Vec<(&str, PortDir)> = db
+        .ports
+        .iter()
+        .map(|p| (db.string(p.name), p.dir))
+        .collect();
+    build_view_ports(&ports, set, opts)
+}
+
+/// [`build_view`] over bare `(name, direction)` pairs; `PortId(i)` is `ports[i]`.
+pub(crate) fn build_view_ports(
+    ports: &[(&str, PortDir)],
+    set: &ConventionSet,
+    opts: &ViewOptions,
+) -> BundledView {
+    let n = ports.len();
     let singles = || BundledView {
         items: (0..n as u32).map(|i| PortItem::Single(PortId(i))).collect(),
     };
@@ -100,8 +114,7 @@ pub fn build_view(db: &ModuleDb, set: &ConventionSet, opts: &ViewOptions) -> Bun
     }
 
     let mut groups: BTreeMap<(usize, String), Vec<(PortId, String)>> = BTreeMap::new();
-    for (i, p) in db.ports.iter().enumerate() {
-        let name = db.string(p.name);
+    for (i, &(name, _)) in ports.iter().enumerate() {
         for ri in set.regex_set().matches(name).iter() {
             let rule = &set.rules()[ri];
             let Some(caps) = rule.regex.captures(name) else {
@@ -163,7 +176,7 @@ pub fn build_view(db: &ModuleDb, set: &ConventionSet, opts: &ViewOptions) -> Bun
             .collect();
         let (mut m_votes, mut s_votes) = (0, 0);
         for (p, sig) in &members {
-            let dir = db.ports[p.idx()].dir;
+            let dir = ports[p.idx()].1;
             let is_m = rule.master.contains(sig);
             let is_s = rule.slave.contains(sig);
             match (dir, is_m, is_s) {

@@ -11,7 +11,7 @@ use super::{App, Out};
 use crate::pipeline::{RowRole, TraceRow};
 use crate::state::Action;
 use crate::theme::color;
-use crate::widgets::{Icon, chip, clipped_text, dim, icon_button, row, strong};
+use crate::widgets::{Icon, chip, clipped_text, dim, elide, icon_button, row, strong};
 
 const ROW_H: f32 = 38.0;
 /// Short downstream lists start open.
@@ -63,11 +63,12 @@ impl App {
                         .session
                         .bundle_expanded
                         .contains(&(k.module.to_hex(), k.bundle.clone()));
-                    let label = format!(
-                        "{} bundle {}",
-                        if open { "Collapse" } else { "Expand" },
-                        k.bundle
-                    );
+                    let verb = if open { "Collapse" } else { "Expand" };
+                    let label = if k.bundle.starts_with("dense:") {
+                        format!("{verb} merged wires")
+                    } else {
+                        format!("{verb} bundle {}", k.bundle)
+                    };
                     if ui.button(label).clicked() {
                         out.actions
                             .push(Action::ToggleBundle(k.module.to_hex(), k.bundle.clone()));
@@ -102,6 +103,24 @@ impl App {
             .wrap(),
         );
         let Some(r) = &trace.result else { return };
+        if !r.members.is_empty() {
+            egui::CollapsingHeader::new(format!("Signals in this wire ({})", r.members.len()))
+                .id_salt(("members", trace.id.0))
+                .default_open(r.members.len() <= 40)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("member_list")
+                        .max_height(72.0)
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for m in &r.members {
+                                    ui.label(RichText::new(elide(m, 48)).monospace().size(11.5))
+                                        .on_hover_text(m);
+                                }
+                            });
+                        });
+                });
+        }
         if r.nets.len() > r.wired.len() && !r.wired.is_empty() {
             let mut on = trace.downstream;
             if ui

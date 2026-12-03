@@ -21,3 +21,8 @@
 egui interaction tests: select, dive/up, search jump, theme switch persists, expand/collapse, convention edit -> view updates, trace highlight.
 Also: trace panel survives row click/navigation; window resize updates canvas size.
 Trace highlight lights only the signal's own wires by default; downstream-through-logic is an opt-in checkbox. On WSLg Wayland the app draws its own window frame (`RTLV_DECORATIONS=system` reverts) (ADR-0007).
+## Arrangement and grouping (ADR-0008)
+Drag a block to move it (drag on empty canvas pans); undo and reset layout; saved to the project file. Ctrl/Shift-click and Shift-drag box select signals -> "Create bundle" with proposed regex, preview, save to user/workspace.
+Suggestions panel on entering a module: preview, accept (user/workspace), dismiss (remembered). Long parameter values are truncated with expand/copy and never widen panels.
+Tests: drag persists and restores; selection -> saved rule -> view updates; suggestion accept/dismiss.
+Suggestion dismissals live in the session file. Modules too large to read at full fit open at a readable zoom with a pan hint; `F` shows all (ADR-0008).

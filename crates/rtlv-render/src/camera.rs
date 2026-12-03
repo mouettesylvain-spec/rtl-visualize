@@ -380,6 +380,23 @@ impl Camera {
         self.start_move(r);
     }
 
+    /// Animated fit of the focus module that does not zoom out past `scene.legible_zoom`: a
+    /// module too large to be read as a whole is shown centred at that zoom, to be panned.
+    /// Returns true if all of it is in view. [`Camera::fit`] still shows everything.
+    pub fn fit_legible(&mut self, scene: &Scene) -> bool {
+        let r = scene.modules[self.focus()].rect;
+        let fit = self.fit_zoom(r);
+        let floor = scene.legible_zoom * self.ppp;
+        self.start_move(r);
+        if fit >= floor {
+            return true;
+        }
+        if let Some(m) = &mut self.move_anim {
+            m.to_zoom = floor.clamp(self.min_zoom, self.max_zoom);
+        }
+        false
+    }
+
     /// Dives to the module behind `id` (or its owner for ports/edges): the camera animates to fit it
     /// and it becomes the front layer. A childless module is framed while its parent stays in front.
     pub fn dive_to(&mut self, scene: &Scene, id: Id) -> bool {

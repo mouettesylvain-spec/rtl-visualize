@@ -7,15 +7,15 @@ use egui::{
     StrokeKind, TextFormat, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 use rtlv_render::Theme;
-use rtlv_scene::InfoKind;
+use rtlv_scene::{InfoKind, summarize_param};
 
-use super::{App, Out};
+use super::{App, Cmd, Out};
 use crate::canvas::{CanvasCmd, CanvasEvent};
 use crate::state::{Action, BuildState, NodePath, ThemePref, filter_matches};
 use crate::theme::{color, semibold};
 use crate::widgets::{
-    Icon, caption, card, chip, clipped_text, dim, icon_button, paint_icon, primary_button, row,
-    section, strong, tint,
+    Icon, LongText, caption, card, chip, clipped_text, dim, elide, icon_button, paint_icon,
+    primary_button, row, section, strip_type_hashes, strong, tint,
 };
 
 const ROW_H: f32 = 27.0;
@@ -163,6 +163,13 @@ impl App {
                 out.toggle_editor = true;
             }
             ui.separator();
+            if item(ui, "Undo layout change", "Ctrl Z") {
+                out.cmds.push(Cmd::UndoLayout);
+            }
+            if item(ui, "Reset layout", "") {
+                out.cmds.push(Cmd::ResetLayout);
+            }
+            ui.separator();
             if item(ui, "Fit to window", "F") {
                 out.canvas.push(CanvasCmd::Fit);
             }
@@ -229,7 +236,17 @@ impl App {
                     .unwrap_or_else(|| "ready".to_owned()),
                 BuildState::Failed { .. } => "build failed".to_owned(),
             };
-            ui.label(RichText::new(b).size(11.5).color(dim(t)));
+            ui.label(RichText::new(elide(&b, 90)).size(11.5).color(dim(t)));
+            if let Some(n) = self.layout.error.as_ref().or(self.notice.as_ref()) {
+                ui.separator();
+                let c = if self.layout.error.is_some() {
+                    ui.visuals().warn_fg_color
+                } else {
+                    color(t.text)
+                };
+                ui.label(RichText::new(elide(n, 110)).size(11.5).color(c))
+                    .on_hover_text(n);
+            }
             if self.state.session.show_hud {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
@@ -290,6 +307,10 @@ impl App {
             BuildState::Ready(_) => {
                 let events = self.canvas.show(ui);
                 self.canvas_controls(ui, area, out);
+                self.layout_controls(ui, area, out);
+                if self.dialog.is_none() {
+                    self.selection_bar(ui, area, out);
+                }
                 events
             }
         }
@@ -360,10 +381,16 @@ impl App {
             });
         });
         if area.width() > 640.0 {
-            let hint = "Scroll to zoom  ·  drag to pan  ·  double-click to dive  ·  F fit";
-            let g =
-                ui.painter()
-                    .layout_no_wrap(hint.to_owned(), FontId::proportional(11.5), dim(t));
+            let cropped = self.canvas.view_info().is_some_and(|v| v.cropped);
+            let hint = if cropped {
+                "Large module, shown at readable size: drag to pan  ·  F shows all"
+            } else {
+                "Drag a block to move it  ·  Shift-drag selects signals  ·  F fit"
+            };
+            let ink = if cropped { color(t.text) } else { dim(t) };
+            let g = ui
+                .painter()
+                .layout_no_wrap(hint.to_owned(), FontId::proportional(11.5), ink);
             let size = g.size() + vec2(20.0, 12.0);
             let r = Rect::from_min_size(
                 pos2(area.left() + 14.0, area.bottom() - 14.0 - size.y),
@@ -375,7 +402,9 @@ impl App {
                     CornerRadius::same(9),
                     color(t.surface).gamma_multiply(0.86),
                 );
-                ui.painter().galley(r.min + vec2(10.0, 6.0), g, dim(t));
+                ui.painter().galley(r.min + vec2(10.0, 6.0), g, ink);
+                ui.interact(r, ui.id().with("canvas_hint"), Sense::hover())
+                    .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, hint));
             }
         }
     }
@@ -549,6 +578,107 @@ impl App {
 
     // ------------------------------------------------------------ info
 
+    /// A path or similar token that may be longer than the panel is wide.
+    fn long_path(
+        &self,
+        ui: &mut Ui,
+        out: &mut Out,
+        what: &str,
+        prefix: &str,
+        full: &str,
+        copy: bool,
+    ) {
+        let t = &self.theme;
+        let room = ((ui.available_width() / 7.0) as usize).max(20);
+        let style = |s: String| RichText::new(s).size(12.0).color(dim(t));
+        if full.chars().count() + prefix.len() <= room * 2 {
+            ui.add(egui::Label::new(style(format!("{prefix}{full}"))).wrap());
+            return;
+        }
+        let key = format!("{}:{what}", crate::app::path_key(&self.info_path()));
+        let long = LongText {
+            what,
+            full,
+            open: self.expanded_text.contains(&key),
+        };
+        ui.add(egui::Label::new(style(format!("{prefix}{}", elide(full, room)))).truncate());
+        let c = ui.horizontal(|ui| long.buttons(ui, copy)).inner;
+        if c.toggle {
+            out.cmds.push(Cmd::ToggleText(key));
+        }
+        if c.copy {
+            out.actions.push(Action::Copy(full.to_owned()));
+        }
+        long.body(ui, t);
+    }
+
+    /// One parameter: name and value on a line when both fit, else on two; long values are
+    /// summarized with buttons to unfold and copy them. Every row is sized beforehand, so that
+    /// nothing in it can push the panel wider.
+    fn param_row(&self, ui: &mut Ui, out: &mut Out, name: &str, value: &str, overridden: bool) {
+        let t = &self.theme;
+        let avail = ui.available_width();
+        let glyph =
+            ui.fonts(|f| f.glyph_width(&egui::TextStyle::Monospace.resolve(ui.style()), 'm'));
+        // the width of the "override" chip and the gap before it
+        let tag = if overridden { 72.0 } else { 0.0 };
+        let fits = |px: f32| ((px / glyph) as usize).max(8);
+        let shown = strip_type_hashes(value);
+        let mut short = summarize_param(&shown);
+        if short.chars().count() > fits(avail - tag) {
+            short = elide(&short, fits(avail - tag));
+        }
+        let key = format!("{}:param {name}", crate::app::path_key(&self.info_path()));
+        let what = format!("parameter {}", elide(name, 40));
+        let long = (short != shown).then(|| LongText {
+            what: &what,
+            full: &shown,
+            open: self.expanded_text.contains(&key),
+        });
+        let label = elide(name, fits(avail));
+        let one_line = (label.chars().count() + short.chars().count()) as f32 * glyph
+            + tag
+            + ui.spacing().item_spacing.x * 2.0
+            <= avail;
+        let name_ui = |ui: &mut Ui| {
+            ui.add(egui::Label::new(RichText::new(&label).monospace().color(dim(t))).truncate())
+                .on_hover_text(elide(name, 200));
+        };
+        let value_ui = |ui: &mut Ui| {
+            let mut v = RichText::new(&short).monospace();
+            if overridden {
+                v = v.color(ui.visuals().hyperlink_color);
+            }
+            ui.add(egui::Label::new(v).wrap_mode(egui::TextWrapMode::Extend));
+            if overridden {
+                chip(ui, t, "override", t.accent[0]);
+            }
+        };
+        if one_line {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(&label).monospace().color(dim(t)))
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                )
+                .on_hover_text(elide(name, 200));
+                value_ui(ui);
+            });
+        } else {
+            name_ui(ui);
+            ui.horizontal(value_ui);
+        }
+        if let Some(l) = &long {
+            let c = ui.horizontal(|ui| l.buttons(ui, true)).inner;
+            if c.toggle {
+                out.cmds.push(Cmd::ToggleText(key));
+            }
+            if c.copy {
+                out.actions.push(Action::Copy(value.to_owned()));
+            }
+            l.body(ui, t);
+        }
+    }
+
     pub(super) fn info_panel(&self, ui: &mut Ui, out: &mut Out) {
         let t = &self.theme;
         ui.set_min_width(ui.available_width());
@@ -576,27 +706,30 @@ impl App {
                     InfoKind::Module => "module",
                     _ => "item",
                 };
-                let rt = strong(ui, &info.name, 19.0);
+                let rt = strong(ui, elide(&info.name, 60), 19.0);
                 ui.add(egui::Label::new(rt).wrap());
-                ui.horizontal_wrapped(|ui| {
-                    chip(ui, t, &format!("{kind}: {}", info.def_name), t.accent[0]);
-                    if info.unresolved {
-                        chip(ui, t, "unresolved module", t.accent[4]);
-                    }
+                let def = format!("{kind}: {}", elide(&info.def_name, 26));
+                ui.horizontal(|ui| {
+                    chip(ui, t, &def, t.accent[0]).on_hover_text(&info.def_name);
                 });
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!("path: {}", info.instance_path))
-                            .size(12.0)
-                            .color(dim(t)),
-                    )
-                    .wrap(),
+                if info.unresolved {
+                    ui.horizontal(|ui| chip(ui, t, "unresolved module", t.accent[4]));
+                }
+                self.long_path(
+                    ui,
+                    out,
+                    "instance path",
+                    "path: ",
+                    &info.instance_path,
+                    true,
                 );
                 ui.add_space(4.0);
+                self.suggestions_section(ui, out);
                 if !info.source_file.is_empty() {
                     let loc = format!("{}:{}", info.source_file, info.line);
                     section(ui, t, "Source", |ui| {
-                        ui.add(egui::Label::new(RichText::new(&loc).monospace()).wrap());
+                        // "Copy location" below copies it
+                        self.long_path(ui, out, "source path", "", &loc, false);
                         let b = ui.add(egui::Button::new("Copy location").small());
                         b.widget_info(|| {
                             WidgetInfo::labeled(WidgetType::Button, true, "Copy source location")
@@ -608,23 +741,10 @@ impl App {
                 }
                 if !info.params.is_empty() {
                     section(ui, t, "Parameters", |ui| {
-                        egui::Grid::new("params")
-                            .num_columns(3)
-                            .spacing(vec2(14.0, 5.0))
-                            .show(ui, |ui| {
-                                for (n, v, overridden) in &info.params {
-                                    ui.label(RichText::new(n).monospace().color(dim(t)));
-                                    if *overridden {
-                                        let c = ui.visuals().hyperlink_color;
-                                        ui.label(RichText::new(v).monospace().color(c));
-                                        chip(ui, t, "override", t.accent[0]);
-                                    } else {
-                                        ui.label(RichText::new(v).monospace());
-                                        ui.label("");
-                                    }
-                                    ui.end_row();
-                                }
-                            });
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        for (n, v, overridden) in &info.params {
+                            self.param_row(ui, out, n, v, *overridden);
+                        }
                     });
                 }
                 let flags = self.flags_for(&path);
@@ -636,7 +756,11 @@ impl App {
                                 egui::Label::new(
                                     RichText::new(format!(
                                         "[!] expression not traced: port {} ({}: {}) {}:{}",
-                                        f.port, f.kind, f.text, f.file, f.line
+                                        elide(&f.port, 40),
+                                        f.kind,
+                                        elide(&f.text, 80),
+                                        elide(&f.file, 40),
+                                        f.line
                                     ))
                                     .size(12.0)
                                     .color(c),
@@ -670,11 +794,15 @@ impl App {
                                         .push(Action::ToggleBundle(k.0.clone(), k.1.clone()));
                                 }
                                 let mut job = LayoutJob::default();
-                                job.append(&pb.name, 0.0, text_format(13.0, color(t.text)));
+                                job.append(
+                                    &elide(&pb.name, 40),
+                                    0.0,
+                                    text_format(13.0, color(t.text)),
+                                );
                                 job.append(
                                     &format!(
                                         "  {} · {} · {} signals{}",
-                                        pb.kind,
+                                        elide(&strip_type_hashes(&pb.kind), 30),
                                         pb.role,
                                         pb.members.len(),
                                         if pb.incomplete { " · incomplete" } else { "" }
@@ -696,27 +824,46 @@ impl App {
                             let warned = flags
                                 .iter()
                                 .any(|f| f.port == g.name || g.members.contains(&f.port));
-                            let job = port_job(
-                                ui,
-                                t,
-                                warned,
-                                &g.dir.to_string(),
-                                &g.name,
-                                &format!("[{}]", g.width),
-                            );
+                            let warned_job = |ui: &Ui, name: usize| {
+                                port_job(
+                                    ui,
+                                    t,
+                                    warned,
+                                    &g.dir.to_string(),
+                                    &elide(&g.name, name),
+                                    &format!("[{}]", g.width),
+                                )
+                            };
                             if g.members.is_empty() {
-                                ui.add(egui::Label::new(job).truncate());
-                            } else {
-                                let mut job = job;
-                                job.append(&format!(" {}", g.kind), 0.0, text_format(11.5, dim(t)));
-                                egui::CollapsingHeader::new(job)
-                                    .id_salt(&g.name)
-                                    .show(ui, |ui| {
-                                        for m in &g.members {
-                                            ui.label(RichText::new(m).monospace());
-                                        }
-                                    });
+                                ui.add(egui::Label::new(warned_job(ui, 80)).truncate())
+                                    .on_hover_text(&g.name);
+                                continue;
                             }
+                            // a folding header never truncates: size its text to the panel
+                            let room = ui.available_width() - ui.spacing().indent - 18.0;
+                            let kind = format!(" {}", elide(&strip_type_hashes(&g.kind), 14));
+                            let mut chars = 40;
+                            let job = loop {
+                                let mut job = warned_job(ui, chars);
+                                job.append(&kind, 0.0, text_format(11.5, dim(t)));
+                                let wide = ui.fonts(|f| f.layout_job(job.clone())).size().x;
+                                if wide <= room || chars <= 6 {
+                                    break job;
+                                }
+                                chars -= 2;
+                            };
+                            egui::CollapsingHeader::new(job)
+                                .id_salt(&g.name)
+                                .show(ui, |ui| {
+                                    for m in &g.members {
+                                        ui.add(
+                                            egui::Label::new(RichText::new(m).monospace())
+                                                .truncate(),
+                                        );
+                                    }
+                                })
+                                .header_response
+                                .on_hover_text(&g.name);
                         }
                     });
                 }
@@ -738,7 +885,7 @@ impl App {
                         line(ui, format!("build: {s}"));
                     }
                     if !info.detail.is_empty() {
-                        line(ui, info.detail.clone());
+                        line(ui, elide(&strip_type_hashes(&info.detail), 300));
                     }
                 });
             });

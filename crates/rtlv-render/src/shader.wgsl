@@ -44,6 +44,7 @@ const CHIP: u32 = 5u;
 const ROW: u32 = 6u;
 const TAG: u32 = 7u;
 const SWATCH: u32 = 8u;
+const RUBBER: u32 = 9u;
 const SCREEN: u32 = 100u;
 
 fn corner(vi: u32) -> vec2<f32> {
@@ -99,10 +100,11 @@ fn sd_round_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     return length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-fn in_set(id: u32) -> bool {
-    let w = id >> 5u;
-    if (w >= arrayLength(&hl_bits)) { return false; }
-    return ((hl_bits[w] >> (id & 31u)) & 1u) != 0u;
+// two bits per id: highlighted (trace), multi-selected
+fn set_bits(id: u32) -> u32 {
+    let w = id >> 4u;
+    if (w >= arrayLength(&hl_bits)) { return 0u; }
+    return (hl_bits[w] >> ((id & 15u) * 2u)) & 3u;
 }
 
 // x: hover amount, y: select amount, z: member of the highlight set (trace results)
@@ -111,8 +113,10 @@ fn states(id: u32) -> vec3<f32> {
     var h = 0.0;
     if (id == g.ids.x) { h = g.anim.x; }
     else if (id == g.ids.z) { h = g.anim.y; }
-    let s = select(0.0, g.anim.z, id == g.ids.y);
-    return vec3<f32>(h, s, select(0.0, 1.0, in_set(id)));
+    let bits = set_bits(id);
+    var s = select(0.0, g.anim.z, id == g.ids.y);
+    if ((bits & 2u) != 0u) { s = 1.0; }
+    return vec3<f32>(h, s, select(0.0, 1.0, (bits & 1u) != 0u));
 }
 
 // Straight-alpha "source over destination".
@@ -156,6 +160,10 @@ fn vs_rect(
         }
         // a boundary tag too low for a line of text is not drawn as a blank bar
         if (ids.z == TAG) { w = w * smoothstep(6.5, 7.5, rect.w * g.viewport.z / g.cam.z); }
+        // ... and neither is its pin (`param` = tag height), so no column of unnamed dots
+        if ((ids.z == PORT || ids.z == SOCKET) && param > 0.0) {
+            w = w * smoothstep(6.5, 7.5, param * g.viewport.z / g.cam.z);
+        }
     }
     o.pos = DEAD;
     o.lp = vec2<f32>(0.0, 0.0);
@@ -290,6 +298,9 @@ fn fs_rect(v: RectOut) -> @location(0) vec4<f32> {
 
     if (st == CARD || st == GHOST || st == TAG) {
         col = card(v, d, r, hl);
+    } else if (st == RUBBER) {
+        let inner = clamp(d + ppp + 0.5, 0.0, 1.0);
+        col = vec4<f32>(g.select.rgb, mix(0.12, 0.9, inner) * cov);
     } else if (st == FRAME) {
         var edge = g.border.rgb;
         var bw = ppp;

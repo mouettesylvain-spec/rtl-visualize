@@ -41,6 +41,7 @@ cargo run --release -p rtlv-app -- --sv tests/fixtures/axi_ahb/axi_ahb.sv --top 
 ```text
 rtlv-app <design_dir|index.json> [--session FILE]
 rtlv-app --sv FILE... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP [--cache DIR] [--session FILE]
+either form: [--project DIR]
 ```
 
 For example:
@@ -56,14 +57,16 @@ the system temp directory is chosen from the command line arguments. There is no
 
 | Action | Control |
 |---|---|
-| Pan | Drag, or arrow keys |
+| Pan | Drag empty canvas, or arrow keys |
+| Move a block or boundary tag | Drag it; `Ctrl+Z` undoes |
+| Select signals | `Ctrl`/`Shift`-click ports or wires, `Shift`-drag a box |
 | Zoom | Scroll wheel, pinch, `+` / `-` |
 | Fit to window | `F` |
 | Enter a module | Double-click, `Enter`, or keep zooming in |
 | Go up | `Backspace`, zoom out, or the breadcrumb |
 | Search | `Ctrl+K` |
 | Fullscreen | `F11` |
-| Close a trace or palette | `Esc` |
+| Close a dialog, selection, trace or palette | `Esc` |
 
 - **Hierarchy tree** (left) and **info panel** (right): parameters, ports, bundles, source file and line.
 - **Bundles:** signals following a protocol or naming convention are drawn as one thick wire labelled
@@ -73,13 +76,26 @@ the system temp directory is chosen from the command line arguments. There is no
 - **`ƒ` tags:** the pin is connected through internal logic (`assign`, process or expression). `const`
   marks a tie-off.
 - **View menu:** theme (system, light, dark), raw and global signals, expand or collapse all bundles,
-  and the convention editor.
+  and the convention editor; undo or reset the layout.
+
+- **Create bundle:** with signals selected, the app proposes naming rules (regex) with their matches,
+  extras and misses, and saves the chosen one to your user or workspace conventions.
+- **Suggestions** (info panel): ports of a module with similar names. Preview, accept or dismiss;
+  nothing changes until you accept.
+- **Large modules** open at a readable zoom with the inputs in view; `F` shows everything.
+
+## Project directory
+
+Moved blocks are saved in `rtlv-layout.json` and workspace conventions in `rtlv-conventions.toml`, both
+in the project directory: the design directory, or with `--sv` the directory of the file list (else of
+the first source file). `--project DIR` chooses another one.
 
 ## Naming conventions
 
 Presets cover common buses (APB, AHB, AXI4, AXI4-Lite, AXI-Stream and others). Add your own in the
 convention editor or in `rtlv-conventions.toml`. Layers, from lowest to highest priority: built-in
-presets, user (`~/.config/rtlv/`), workspace (the design directory, or the cache directory with `--sv`).
+presets, user (`~/.config/rtlv/`), workspace (the project directory, see above; a file left in an old
+cache directory is still read while the project has none).
 
 ```toml
 schema_version = 1

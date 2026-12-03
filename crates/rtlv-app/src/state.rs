@@ -55,6 +55,10 @@ pub struct Session {
     pub raw: bool,
     pub show_globals: bool,
     pub show_hud: bool,
+    /// The suggestions panel is unfolded.
+    pub suggestions_open: bool,
+    /// Fingerprints of dismissed grouping suggestions.
+    pub dismissed: BTreeSet<String>,
 }
 
 impl Default for Session {
@@ -71,6 +75,8 @@ impl Default for Session {
             raw: false,
             show_globals: true,
             show_hud: true,
+            suggestions_open: true,
+            dismissed: BTreeSet::new(),
         }
     }
 }
@@ -172,6 +178,10 @@ pub enum Action {
     ToggleRaw,
     ToggleGlobals,
     ToggleHud,
+    ToggleSuggestions,
+    DismissSuggestion(String),
+    /// Forget these dismissals.
+    RestoreSuggestions(Vec<String>),
     Copy(String),
     BuildProgress(String),
     BuildDone(String),
@@ -275,7 +285,9 @@ impl AppState {
                         self.session.raw,
                         self.session.show_globals,
                     );
+                    let dismissed = std::mem::take(&mut self.session.dismissed);
                     self.session = Session {
+                        dismissed,
                         theme: keep.0,
                         raw: keep.1,
                         show_globals: keep.2,
@@ -434,6 +446,17 @@ impl AppState {
                 });
             }
             Action::ToggleHud => self.session.show_hud = !self.session.show_hud,
+            Action::ToggleSuggestions => {
+                self.session.suggestions_open = !self.session.suggestions_open
+            }
+            Action::DismissSuggestion(fp) => {
+                self.session.dismissed.insert(fp);
+            }
+            Action::RestoreSuggestions(fps) => {
+                for fp in fps {
+                    self.session.dismissed.remove(&fp);
+                }
+            }
             Action::Copy(s) => {
                 fx.push(Effect::CopyText(s));
                 save = false;

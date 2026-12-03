@@ -27,3 +27,6 @@ Layout: golden placement on fixtures, determinism, no overlaps, port ordering, 5
 Also: label non-overlap on fixtures at several zoom levels; one wire per collapsed bundle connection; motion converges and then stops requesting repaints.
 LOD thresholds: Mid 70, Near 120 logical px; far shows faint wires and may hide a wire label that would collide (ADR-0007).
 Glue logic: pins connected only through logic show a dashed `ƒ net` / `const` / `expr` stub; a single bundle member wired to a plain port gets its own named pin and a neutral wire (ADR-0007).
+## Manual arrangement and density (ADR-0008)
+Layout accepts fixed node positions and reroutes wires around them; the rest stays auto. Dense merge: >6 unbundled connections between a block pair (or block and boundary side) = one "N signals" wire, expandable.
+Long parameter values/types are summarized on cards. Tests: moved nodes keep position and wires stay attached and orthogonal; merge threshold 6/7; reroute time budget.

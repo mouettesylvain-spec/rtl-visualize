@@ -229,6 +229,128 @@ pub fn row(ui: &mut Ui, t: &Theme, h: f32, selected: bool, label: String) -> (Re
     (rect, r)
 }
 
+/// A type or parameter text without the structural hashes (`#` and 16 hex digits) that tell
+/// equally named types apart. For display only: copying keeps the full text.
+pub fn strip_type_hashes(s: &str) -> std::borrow::Cow<'_, str> {
+    if !s.contains('#') {
+        return s.into();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('#') {
+        let tail = &rest.as_bytes()[i + 1..];
+        let hash = tail.len() >= 16
+            && tail[..16].iter().all(u8::is_ascii_hexdigit)
+            && !tail.get(16).is_some_and(u8::is_ascii_alphanumeric);
+        out.push_str(&rest[..i]);
+        if hash {
+            rest = &rest[i + 17..];
+        } else {
+            out.push('#');
+            rest = &rest[i + 1..];
+        }
+    }
+    out.push_str(rest);
+    out.into()
+}
+
+/// `s` with its middle replaced by an ellipsis when longer than `max` characters. The end (the
+/// most telling part of a path or a name) gets the larger share.
+pub fn elide(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        return s.to_owned();
+    }
+    let head = max.saturating_sub(1) * 2 / 5;
+    let tail = max.saturating_sub(1) - head;
+    let mut o: String = s.chars().take(head).collect();
+    o.push('\u{2026}');
+    o.extend(s.chars().skip(n - tail));
+    o
+}
+
+/// A floating card over the canvas, placed with its `pivot` corner at `pos`.
+pub fn floating(
+    ctx: &egui::Context,
+    t: &Theme,
+    id: &str,
+    pos: Pos2,
+    pivot: Align2,
+    add: impl FnOnce(&mut Ui),
+) {
+    egui::Area::new(egui::Id::new(id))
+        .order(egui::Order::Middle)
+        .fixed_pos(pos)
+        .pivot(pivot)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(color(t.surface))
+                .stroke(Stroke::new(1.0, color(t.border)))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(Margin::symmetric(12, 8))
+                .shadow(ui.visuals().popup_shadow)
+                .show(ui, add);
+        });
+}
+
+/// Text that is only ever shown shortened (`short`), with buttons to unfold the whole of it in
+/// a bounded, wrapping box and to copy it. `what` names the buttons.
+pub struct LongText<'a> {
+    pub what: &'a str,
+    pub full: &'a str,
+    pub open: bool,
+}
+
+#[derive(Default)]
+pub struct LongClicks {
+    pub toggle: bool,
+    pub copy: bool,
+}
+
+impl LongText<'_> {
+    /// The "Expand" and (with `copy`) "Copy" buttons; place them next to the short form.
+    pub fn buttons(&self, ui: &mut Ui, copy: bool) -> LongClicks {
+        let mut c = LongClicks::default();
+        let verb = if self.open { "Collapse" } else { "Expand" };
+        for (text, label, hit) in [
+            (
+                verb,
+                format!("{} {}", verb.to_lowercase(), self.what),
+                &mut c.toggle,
+            ),
+            ("Copy", format!("copy {}", self.what), &mut c.copy),
+        ]
+        .into_iter()
+        .take(if copy { 2 } else { 1 })
+        {
+            let r = ui.add(egui::Button::new(RichText::new(text).size(11.0)).small());
+            r.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label.clone()));
+            *hit = r.clicked();
+        }
+        c
+    }
+
+    /// The unfolded text, wrapped anywhere, scrolling after a few lines.
+    pub fn body(&self, ui: &mut Ui, t: &Theme) {
+        if !self.open {
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt(("long", self.what))
+            .max_height(140.0)
+            .show(ui, |ui| {
+                let mut job = egui::text::LayoutJob::simple(
+                    self.full.to_owned(),
+                    FontId::monospace(11.0),
+                    color(t.text),
+                    ui.available_width(),
+                );
+                job.wrap.break_anywhere = true;
+                ui.add(egui::Label::new(job));
+            });
+    }
+}
+
 /// One line of text ending in an ellipsis when wider than `max_w`; returns the painted width.
 pub fn clipped_text(
     ui: &Ui,
@@ -246,4 +368,32 @@ pub fn clipped_text(
     let r = anchor.anchor_size(pos, size);
     ui.painter().galley(r.min, g, c);
     size.x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_hashes_are_hidden_and_only_them() {
+        assert_eq!(
+            strip_type_hashes("struct{logic a;}t#0123456789abcdef"),
+            "struct{logic a;}t"
+        );
+        assert_eq!(
+            strip_type_hashes("a#00000000deadBEEF b#00000000deadbeef;"),
+            "a b;"
+        );
+        for keep in ["#(4)", "x#123", "x#0123456789abcdef0", "é#zz", "#"] {
+            assert_eq!(strip_type_hashes(keep), keep);
+        }
+    }
+
+    #[test]
+    fn elide_keeps_head_and_tail() {
+        assert_eq!(elide("short", 10), "short");
+        let e = elide("top.u_a.u_b.u_c.u_leaf", 12);
+        assert_eq!(e.chars().count(), 12);
+        assert!(e.starts_with("top.") && e.ends_with("u_leaf"), "{e}");
+    }
 }
