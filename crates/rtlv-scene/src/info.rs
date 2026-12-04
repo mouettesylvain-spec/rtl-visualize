@@ -11,6 +11,7 @@ use rtlv_render::Id;
 
 use crate::build::{ItemBody, ItemDef, items_for};
 use crate::logic::slice_name;
+use crate::marks::UNUSED_KEY;
 use crate::model::*;
 use crate::{ModuleScene, SceneError};
 
@@ -294,6 +295,15 @@ impl ModuleScene {
                     i.name = merged.label;
                     i.instance_path = path;
                     i.detail = "merged".into();
+                    if key == UNUSED_KEY {
+                        i.members = self
+                            .layout
+                            .shelf
+                            .stubs
+                            .iter()
+                            .map(|s| s.text.clone())
+                            .collect();
+                    }
                     return Some(i);
                 }
                 // find role / completeness from the item list
@@ -425,6 +435,11 @@ impl ModuleScene {
             Some(IdTarget::Bundle {
                 inst, members, key, ..
             }) => {
+                if key == UNUSED_KEY {
+                    set.insert((2, id));
+                    let stubs = self.layout.shelf.stubs.iter();
+                    seeds.extend(stubs.map(|s| (self.hier.clone(), s.net)));
+                }
                 if key.starts_with("dense:") {
                     set.extend(
                         (1..self.ids.len() as u32)

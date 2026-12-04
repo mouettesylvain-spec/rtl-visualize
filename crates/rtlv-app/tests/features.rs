@@ -131,26 +131,30 @@ fn editor_edit_rule_updates_preview_and_scene() {
     assert_eq!(sel.len(), 1);
     r.h.get_by_label("View").click();
     r.h.run_steps(2);
-    r.h.get_by_label("Convention editor").click();
+    r.h.get_by_label("Conventions window").click();
     r.settle();
     assert!(r.app().editor_open);
-    r.h.get_by_label_contains("[preset] APB");
     let p = r.app().preview.clone().expect("preview");
     assert_eq!(p.path, sel);
     let apb: Vec<_> = p.data.bundles.iter().filter(|b| b.kind == "APB").collect();
     assert_eq!(apb.len(), 1);
     assert_eq!(apb[0].members.len(), 11);
     r.h.get_by_label_contains("bundle APB u0");
+    r.h.get_by_label("tab Presets").click();
+    r.settle();
+    r.h.get_by_label_contains("[preset] APB");
     // copy the preset to the user layer through the UI, then edit it
     r.h.get_by_label("copy APB to user").click();
     r.settle();
     assert_eq!(r.app().editor.user.len(), 1);
-    r.h.get_by_label_contains("[user] APB");
     r.h.get_by_label_contains("overridden by user");
+    r.h.get_by_label("tab User").click();
+    r.settle();
+    r.h.get_by_label_contains("[user] APB");
     // live preview of an unsaved draft: min_members 12 > 11 signals => no APB bundle
     {
         let app = r.h.state_mut();
-        app.form = rtlv_app::app::RuleForm::load(Layer::User, Some(0), &apb_user_rule(12));
+        app.form = rtlv_app::app::RuleForm::edit(Layer::User, &apb_user_rule(12));
     }
     r.settle();
     let p = r.app().preview.clone().unwrap();
@@ -179,6 +183,8 @@ fn editor_edit_rule_updates_preview_and_scene() {
     assert!(p.data.bundles.iter().all(|b| b.kind != "APB"));
     // delete the user rule: back to the preset behaviour (no stale layout)
     r.h.get_by_label("delete user APB").click();
+    r.settle();
+    r.h.get_by_label("confirm delete user APB").click();
     r.settle();
     assert!(r.app().editor.user.is_empty());
     assert_eq!(r.app().scene_bundle_count(), before);
@@ -339,7 +345,9 @@ fn trace_click_highlights_and_list_jumps() {
     let u_mid = sc.ids.inst_id(InstId(0)).unwrap();
     assert!(expect.contains(&u_mid));
     assert!(expect.contains(&id));
-    // list view
+    // the list is the panel's second tab
+    r.h.get_by_label("Drivers and loads").click();
+    r.settle();
     r.h.get_by_label("Signal trace");
     r.h.get_by_label_contains("driver  top.a");
     let loads =
@@ -487,6 +495,8 @@ fn trace_separates_the_signal_from_what_it_feeds_through_logic() {
     assert!(has(true, RowRole::Load, "u0.i"), "{:#?}", res.rows);
     assert!(has(false, RowRole::Load, "u1.i"), "{:#?}", res.rows);
     assert!(!has(true, RowRole::Load, "u1.i"), "{:#?}", res.rows);
+    r.h.get_by_label("Drivers and loads").click();
+    r.settle();
     r.h.get_by_label("Drivers");
     r.h.get_by_label("Loads");
     r.h.get_by_label_contains("Further downstream");
@@ -630,6 +640,9 @@ fn convention_editor_sections_fit_the_default_window() {
         );
     }
     r.h.get_by_label("Add rule");
+    r.h.get_by_label("Export workspace");
+    r.h.get_by_label("tab User").click();
+    r.settle();
     r.h.get_by_label("Export user");
 }
 

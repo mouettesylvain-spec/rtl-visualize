@@ -25,6 +25,8 @@ fn environment_and_slang_binary_are_inputs() {
     // SAFETY: this is the only test of this binary; no other thread uses the environment.
     let set = |k: &str, v: &std::path::Path| unsafe { std::env::set_var(k, v) };
     set("RTLV_SLANG", &p("slang"));
+    // about stock slang: a helper found in `target/` would be what runs
+    set("RTLV_SLANG_HELPER", std::path::Path::new("off"));
     set("RTLV_T10_SRC", &p("a"));
     std::thread::sleep(Duration::from_millis(100));
 

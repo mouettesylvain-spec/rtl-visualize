@@ -24,3 +24,8 @@
 Generate synthetic 100k-net module; measure JSON size/parse time; if >2 s use streaming parser. Record numbers in handoff.
 ## Required tests
 Per-construct fixtures with golden ModuleDb dumps; slang-missing skip path; error diagnostics surfaced; filelist (-f), defines, incdirs pass-through.
+
+## Live builds and helper (ADR-0009, ADR-0010)
+Live builds: cancellable; non-zero slang exit with usable JSON = partial result with diagnostics; generation directories; watch set available even after failures; extra tops. Optional helper binary replaces stock slang with identical databases; wide literals (>1024 bits) take the canonical elided form.
+Tests: mid-edit corpus (never panics, keeps what slang kept), cancel kills the child, published generation never modified, helper/stock parity on all fixtures (skips when helper absent).
+The slang child is bounded: memory (half of RAM, 1-16 GB, Linux; `RTLV_SLANG_MAX_MEMORY_MB`) and time (600 s; `RTLV_SLANG_TIMEOUT_SECS`); `0`/`off` disables. Non-UTF-8 source bytes are read as Latin-1.

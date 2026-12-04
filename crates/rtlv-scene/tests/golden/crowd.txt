@@ -1,0 +1,25 @@
+legible 0.24705881
+module  [0.0, 0.0, 783.0, 158.0] 783.0
+module crowd [0.0, 0.0, 783.0, 158.0] 783.0
+item 0 Module  0 None
+item 1 Module  0 Some(None)
+item 2 Module crowd dcf1cd3e94c7f815 Some(Module { inst: None })
+item 3 Bundle 10 inputs to logic dd641b3a4d1a081d Bundle None dense:<in>|<unwired> [PortId(0), PortId(1), PortId(2), PortId(3), PortId(4), PortId(5), PortId(6), PortId(7), PortId(8), PortId(9)]
+item 4 Bundle 11 outputs from logic 3eb82c3fb231114b Bundle None dense:<out>|<unwired> [PortId(10), PortId(11), PortId(12), PortId(13), PortId(14), PortId(15), PortId(16), PortId(17), PortId(18), PortId(19), PortId(20)]
+RectInst { rect: [0.0, 0.0, 783.0, 158.0], radius: 18.0, layer: 1.0, kind: 0.0, accent: 0.0, id: 2, owner: 1, style: 1, param: 0.0 }
+RectInst { rect: [34.0, 80.0, 204.0, 34.0], radius: 7.0, layer: 2.0, kind: 0.0, accent: 0.0, id: 3, owner: 1, style: 7, param: 0.0 }
+RectInst { rect: [253.0, 90.0, 67.194824, 14.0], radius: 4.0, layer: 2.0, kind: 3.0, accent: 1.0, id: 3, owner: 1, style: 5, param: 9.5 }
+RectInst { rect: [233.5, 88.5, 9.0, 17.0], radius: 4.5, layer: 2.0, kind: 2.0, accent: 2.0, id: 3, owner: 1, style: 4, param: 34.0 }
+RectInst { rect: [502.70654, 80.0, 246.0, 34.0], radius: 7.0, layer: 2.0, kind: 0.0, accent: 0.0, id: 4, owner: 1, style: 7, param: 0.0 }
+RectInst { rect: [420.51172, 90.0, 67.194824, 14.0], radius: 4.0, layer: 2.0, kind: 3.0, accent: 1.0, id: 4, owner: 1, style: 5, param: 9.5 }
+RectInst { rect: [498.20654, 88.5, 9.0, 17.0], radius: 4.5, layer: 2.0, kind: 2.0, accent: 2.0, id: 4, owner: 1, style: 4, param: 34.0 }
+EdgeInst { p: [243.0, 97.0, 246.5, 97.0], width: 1.2, layer: 2.0, kind: 3.0, accent: 0.0, id: 3, owner: 1, shape: 0, dist: 0.0, ctr: [0.0, 0.0] }
+EdgeInst { p: [249.0, 97.0, 252.5, 97.0], width: 1.2, layer: 2.0, kind: 3.0, accent: 0.0, id: 3, owner: 1, shape: 0, dist: 0.0, ctr: [0.0, 0.0] }
+EdgeInst { p: [497.70654, 97.0, 494.20654, 97.0], width: 1.2, layer: 2.0, kind: 3.0, accent: 0.0, id: 4, owner: 1, shape: 0, dist: 0.0, ctr: [0.0, 0.0] }
+EdgeInst { p: [491.70654, 97.0, 488.20654, 97.0], width: 1.2, layer: 2.0, kind: 3.0, accent: 0.0, id: 4, owner: 1, shape: 0, dist: 0.0, ctr: [0.0, 0.0] }
+TextRun { text: "crowd", pos: [34.0, 28.0], size: 20.0, face: Semibold, align: Left, max_w: 715.0, clip: [0.0, 0.0, 783.0, 158.0], color: 0, show: Always, keep: false, far: None, min_px: 0.0, pill: false, id: 2, layer: 1, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "module crowd  ·  ƒ = through internal logic", pos: [34.0, 49.0], size: 12.0, face: Regular, align: Left, max_w: 715.0, clip: [0.0, 0.0, 783.0, 158.0], color: 1, show: Always, keep: false, far: None, min_px: 0.0, pill: false, id: 2, layer: 1, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "10 inputs to logic", pos: [225.0, 97.0], size: 12.0, face: Regular, align: Right, max_w: 91.717995, clip: [34.0, 80.0, 204.0, 34.0], color: 0, show: Always, keep: true, far: None, min_px: 0.0, pill: false, id: 3, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ƒ logic ×7", pos: [286.5974, 97.0], size: 9.5, face: Mono, align: Center, max_w: 61.194824, clip: [253.0, 90.0, 67.194824, 14.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 3, layer: 2, kind: 9, owner: 1, alpha: 1.0 }
+TextRun { text: "11 outputs from logic", pos: [515.70654, 97.0], size: 12.0, face: Regular, align: Left, max_w: 114.07999, clip: [502.70654, 80.0, 246.0, 34.0], color: 0, show: Always, keep: true, far: None, min_px: 0.0, pill: false, id: 4, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ƒ logic ×7", pos: [454.10913, 97.0], size: 9.5, face: Mono, align: Center, max_w: 61.194824, clip: [420.51172, 90.0, 67.194824, 14.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 4, layer: 2, kind: 9, owner: 1, alpha: 1.0 }

@@ -24,7 +24,8 @@ use crate::model::*;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum EndpointKind {
-    /// Assign/process driver on a net of the module at `hier`.
+    /// Assign/process driver on a net of the module at `hier`. The endpoint does not say which
+    /// net; use [`Design::driver_sources`] for that.
     Driver { kind: DriverKind, target: u32 },
     /// Port of the design root module (`hier.insts` is empty).
     RootPort(PortId),
@@ -84,7 +85,7 @@ struct Node {
 const ROOT_PARENT: u32 = u32::MAX;
 
 /// Add `[lo, hi]` to a sorted disjoint interval list; return the newly covered pieces.
-fn add_interval(set: &mut Vec<(u32, u32)>, lo: u32, hi: u32) -> Vec<(u32, u32)> {
+pub(crate) fn add_interval(set: &mut Vec<(u32, u32)>, lo: u32, hi: u32) -> Vec<(u32, u32)> {
     let mut fresh = Vec::new();
     let mut cur = lo;
     let mut done = false;
@@ -186,6 +187,18 @@ impl Design {
         bits: Option<(u32, u32)>,
         opts: TraceOptions,
     ) -> Result<Trace, DesignError> {
+        self.walk(start, net, bits, Some(opts))
+    }
+
+    /// Shared hierarchy walk. `flow = None` follows only the signal itself (ports and
+    /// connections), never logic.
+    pub(crate) fn walk(
+        &self,
+        start: &HierPath,
+        net: NetId,
+        bits: Option<(u32, u32)>,
+        flow: Option<TraceOptions>,
+    ) -> Result<Trace, DesignError> {
         let mut cx = Ctx {
             design: self,
             mods: HashMap::new(),
@@ -262,8 +275,13 @@ impl Design {
                     }
                 }
 
-                for e in db.flows_from(net) {
-                    if e.kind == FlowKind::ProcessSeq && !opts.through_seq {
+                let edges = if flow.is_some() {
+                    db.flows_from(net)
+                } else {
+                    &[]
+                };
+                for e in edges {
+                    if e.kind == FlowKind::ProcessSeq && !flow.is_some_and(|o| o.through_seq) {
                         continue;
                     }
                     let (sl, sh) = (e.src.lsb.min(e.src.msb), e.src.lsb.max(e.src.msb));

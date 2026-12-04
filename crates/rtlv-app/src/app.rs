@@ -3,6 +3,10 @@
 
 mod arrange;
 mod conventions;
+mod follow;
+mod issues;
+mod live;
+mod open;
 mod panels;
 mod search;
 mod select;
@@ -10,30 +14,37 @@ mod suggest;
 mod trace;
 mod window;
 
+pub use conventions::{ConvTab, FormConflict, conventions_viewport, match_lines};
+pub use follow::{ChipInfo, QUIET as FOLLOW_QUIET};
+pub use issues::{counts as issue_counts, issue_label};
+pub use live::{LiveInfo, Swapped};
 pub use select::BundleDialog;
 pub use suggest::SuggestionRef;
-pub use trace::row_label;
+pub use trace::{entry_label, row_label, show_label};
 pub use window::resize_zone;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
 
 use egui::{Key, Modifiers};
-use rtlv_db::{Design, InstId, ModuleKey};
+use rtlv_db::{ChildRef, Design, InstId, ModuleKey, NetId};
 use rtlv_heur::ConventionSet;
 use rtlv_render::{Id, Theme, ThemeTransition};
-use rtlv_scene::{ExpandKey, IdTarget, ModuleScene, NodeInfo};
+use rtlv_scene::{DesignIssues, ExpandKey, IdTarget, Issue, ModuleIssues, ModuleScene, NodeInfo};
 
-use crate::canvas::{CanvasBackend, CanvasCmd, CanvasEvent, ViewInfo};
+use crate::canvas::{CanvasBackend, CanvasCmd, CanvasEvent, Target, ViewInfo};
 use crate::cli::project_dir;
+use crate::code::{CodeData, Jump, SourceContext};
 use crate::editor::{
     Editor, EditorAction, FILE_NAME, Layer, RuleDraft, default_user_path, split_list,
 };
+use crate::launch::EditorKind;
 use crate::pipeline::{
-    BuildMsg, ChildRow, FlagRow, PreviewData, Req, Resp, Service, Source, SuggestData, TraceResult,
-    row_item, spawn_build,
+    BuildMsg, ChildRow, FlagRow, PreviewData, Req, Resp, RowTarget, Service, Source, SuggestData,
+    TraceResult, row_item, spawn_build,
 };
 use crate::state::{Action, AppState, BuildState, Effect, NodePath, Session};
 use crate::theme::{apply_style, install_fonts, render_theme};
@@ -48,8 +59,32 @@ struct Cache {
     bundles: HashMap<NodePath, PreviewData>,
     requested_bundles: HashSet<NodePath>,
     scene: Option<(NodePath, Arc<ModuleScene>)>,
+    /// A new scene held back until its trace highlight is computed (the old one stays up).
+    next_scene: Option<(NodePath, Arc<ModuleScene>)>,
     suggestions: HashMap<NodePath, SuggestData>,
     requested_suggestions: HashSet<NodePath>,
+    issues: HashMap<NodePath, Result<Arc<ModuleIssues>, String>>,
+    requested_issues: HashSet<NodePath>,
+    design_issues: Option<Result<Arc<DesignIssues>, String>>,
+    requested_design_issues: bool,
+}
+
+impl Cache {
+    /// Everything derived from the conventions or scene options is stale: ask again when
+    /// needed, and keep showing the old answers until the new ones arrive.
+    fn refresh(&mut self) {
+        self.requested_info.clear();
+        self.requested_bundles.clear();
+        self.requested_suggestions.clear();
+    }
+}
+
+/// The bundles and merges the signal panel offers to expand or collapse for item `id`.
+fn panel_expand(sc: &ModuleScene, id: Id) -> Vec<ExpandKey> {
+    let mut keys = sc.expand_keys(id);
+    // an item of an expanded merge can merge it again
+    keys.extend(sc.expanded_merge(id).filter(|k| !keys.contains(k)));
+    keys
 }
 
 /// A node path as part of a text key.
@@ -72,14 +107,28 @@ enum Cmd {
     DismissSuggestion(String),
     /// Unfold / fold a long value of the info panel.
     ToggleText(String),
+    /// Open a source location (file as stored, line, column; column 0 = unknown).
+    OpenSource(String, u32, u32),
+    ChooseEditor(EditorKind),
+    Live(live::LiveAction),
+    /// Show the code of this member of the traced item.
+    Member(usize),
+    /// Go to this entry of the code list on the canvas.
+    CodeEntry(usize),
+    ShowIssues(bool),
+    IssueScope(bool),
+    Issue(Arc<Issue>),
+    ClearIssue,
 }
 
 /// Form state of the rule editor (strings as typed).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleForm {
+    /// Layer the rule will be saved to.
     pub layer: Layer,
-    /// Index of the rule being edited in `layer` (`None` = new rule).
-    pub editing: Option<usize>,
+    /// Layer and name of the rule being edited (`None` = new rule). Saving to another layer
+    /// adds a copy there; the edited rule is only replaced in its own layer.
+    pub editing: Option<(Layer, String)>,
     pub name: String,
     pub pattern: String,
     pub group_by: String,
@@ -120,10 +169,11 @@ impl RuleForm {
             color: self.color.trim().to_owned(),
         }
     }
-    pub fn load(layer: Layer, editing: Option<usize>, d: &RuleDraft) -> RuleForm {
+    /// The form for editing the rule of `layer` named like `d`.
+    pub fn edit(layer: Layer, d: &RuleDraft) -> RuleForm {
         RuleForm {
             layer,
-            editing,
+            editing: Some((layer, d.name.clone())),
             name: d.name.clone(),
             pattern: d.pattern.clone(),
             group_by: d.group_by.clone(),
@@ -133,6 +183,13 @@ impl RuleForm {
             slave: d.slave.join(", "),
             color: d.color.clone(),
         }
+    }
+    /// Index of the rule that saving the form replaces (`None`: saving adds a rule).
+    fn replaces(&self, editor: &Editor) -> Option<usize> {
+        let (layer, name) = self.editing.as_ref()?;
+        (*layer == self.layer)
+            .then(|| editor.index_of(*layer, name))
+            .flatten()
     }
     fn is_blank(&self) -> bool {
         self.name.trim().is_empty() && self.pattern.is_empty()
@@ -163,9 +220,20 @@ pub struct TraceView {
     pub expand: Vec<ExpandKey>,
     /// Also light what the signal feeds through assigns and logic (off: its own wires only).
     pub downstream: bool,
+    /// The net of `path` a search hit asked for (its wire stays marked as selected).
+    net: Option<NetId>,
+    /// Which of `result.signals` the code panel is to show.
+    pub member: usize,
+    /// Where the code entry last followed leads.
+    jump: Option<Jump>,
 }
 
 impl TraceView {
+    /// Name of the member whose code is wanted.
+    fn member_name(&self) -> Option<String> {
+        Some(self.result.as_ref()?.signals.get(self.member)?.0.clone())
+    }
+
     /// The nets the canvas lights.
     pub fn shown_nets(&self) -> Option<Arc<BTreeSet<(NodePath, u32)>>> {
         let r = self.result.as_ref()?;
@@ -183,7 +251,7 @@ struct Out {
     actions: Vec<Action>,
     want_children: Vec<NodePath>,
     expand_all: bool,
-    toggle_editor: bool,
+    open_conventions: bool,
     close_trace: bool,
     trace_row: Option<usize>,
     trace_downstream: Option<bool>,
@@ -202,6 +270,14 @@ pub struct App {
     root_names: Vec<String>,
     session_path: Option<PathBuf>,
     pending_fly: Option<NodePath>,
+    /// A net found by search, to be traced once its module is shown.
+    pending_net: Option<(NodePath, u32)>,
+    /// "Open in editor" settings and running launches.
+    open: open::Opener,
+    /// Rule whose deletion awaits confirmation.
+    confirm_delete: Option<(Layer, String)>,
+    /// State of the conventions window.
+    conv: conventions::ConvWindow,
     /// Chrome and canvas colours (cross-fades on theme changes).
     colors: Option<(bool, ThemeTransition)>,
     pub(crate) theme: Theme,
@@ -237,6 +313,28 @@ pub struct App {
     pub notice: Option<String>,
     /// Rectangle of the info panel in the last frame.
     pub info_rect: Option<egui::Rect>,
+    /// Update on save, for source builds.
+    live: Option<Box<live::Live>>,
+    /// "Update on save" is switched off.
+    watch_off: bool,
+    slang_path: Option<PathBuf>,
+    /// The conventions last handed to the scene worker.
+    conventions: Option<ConventionSet>,
+    /// Counts changes of what the scene worker was told (conventions, options, arrangement).
+    view_epoch: u64,
+    /// Where live sessions listen for editor notifications.
+    notify_dir: Option<PathBuf>,
+    /// The user's latest input.
+    last_input: Option<Instant>,
+    /// How long after it an update leaves the camera alone.
+    quiet: Duration,
+    /// Items marked as new in the current view.
+    fresh: HashSet<Id>,
+    /// Where the sources of the design on screen are and how they were when it was built.
+    sources: SourceContext,
+    issues: issues::IssueView,
+    /// A code entry whose item is to be framed once its module is shown.
+    pending_jump: Option<Jump>,
 }
 
 impl App {
@@ -254,6 +352,10 @@ impl App {
             root_names: Vec::new(),
             session_path,
             pending_fly: None,
+            pending_net: None,
+            open: Default::default(),
+            confirm_delete: None,
+            conv: Default::default(),
             colors: None,
             theme: Theme::dark(),
             fonts_installed: false,
@@ -281,6 +383,18 @@ impl App {
             expanded_text: HashSet::new(),
             notice: None,
             info_rect: None,
+            live: None,
+            watch_off: false,
+            slang_path: None,
+            conventions: None,
+            view_epoch: 0,
+            notify_dir: None,
+            last_input: None,
+            quiet: follow::QUIET,
+            fresh: HashSet::new(),
+            sources: SourceContext::default(),
+            issues: Default::default(),
+            pending_jump: None,
         }
     }
 
@@ -295,6 +409,17 @@ impl App {
         self.use_convention_files = true;
         let ws = self.editor.workspace_path.clone();
         self.editor = Editor::new(user, ws);
+        self.report_broken_layers();
+    }
+
+    /// Say so when a conventions file cannot be read.
+    fn report_broken_layers(&mut self) {
+        let broken = [Layer::User, Layer::Workspace]
+            .into_iter()
+            .find_map(|l| self.editor.read_only(l));
+        if let Some(why) = broken {
+            self.notice = Some(why.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
     }
 
     /// Project directory of a source (unless overridden): layout file and workspace
@@ -316,6 +441,7 @@ impl App {
             self.editor.workspace_fallback = (old != new).then_some(old);
             self.editor.workspace_path = Some(new);
             self.editor.reload();
+            self.report_broken_layers();
         }
         self.set_project_dir(Some(project));
     }
@@ -326,31 +452,44 @@ impl App {
         self.push_conventions();
     }
 
-    /// Open the editor window / hide it.
+    /// Open the conventions window / close it.
     pub fn set_editor_open(&mut self, open: bool) {
+        if open && !self.editor_open {
+            // look at the files at once
+            self.poll_conventions();
+        }
         self.editor_open = open;
     }
 
     /// Apply a convention editor change. On success the scene builder is rebuilt with the new
     /// `ConventionSet` (its fingerprint is part of every layout cache key).
     pub fn editor_action(&mut self, a: EditorAction) -> Result<bool, String> {
+        let before = self.editor.effective().fingerprint();
         let r = self.editor.apply(a);
-        if matches!(r, Ok(true)) {
+        if matches!(r, Ok(true)) || self.rules_loaded_since(before) {
             self.push_conventions();
         }
+        self.sync_form();
         r
+    }
+
+    /// Did a refused change load other rules from disk? (Not those of a file that cannot be
+    /// read: the view keeps what it has.)
+    fn rules_loaded_since(&self, before: [u8; 32]) -> bool {
+        [Layer::User, Layer::Workspace]
+            .into_iter()
+            .all(|l| self.editor.read_only(l).is_none())
+            && self.editor.effective().fingerprint() != before
     }
 
     fn push_conventions(&mut self) {
         let conv = self.editor.effective();
+        self.conventions = Some(conv.clone());
+        self.view_epoch += 1;
         self.send(Req::Conventions(conv));
-        self.cache.info.clear();
-        self.cache.requested_info.clear();
-        self.cache.bundles.clear();
-        self.cache.requested_bundles.clear();
-        self.cache.suggestions.clear();
-        self.cache.requested_suggestions.clear();
+        self.cache.refresh();
         self.preview_req = None;
+        self.form_seen = None;
         if self.service.is_some() && self.cache.scene.is_some() {
             let f = self.state.focus().clone();
             self.send(Req::Scene(f));
@@ -369,28 +508,135 @@ impl App {
     pub fn set_trace_downstream(&mut self, on: bool) {
         let Some(t) = self.trace.as_mut() else { return };
         t.downstream = on;
-        let (Some(nets), Some((_, sc))) = (t.shown_nets(), &self.cache.scene) else {
-            return;
-        };
-        let sc = sc.clone();
-        self.send(Req::Highlight(sc, nets));
+        let Some(nets) = t.shown_nets() else { return };
+        let scenes: Vec<_> = [&self.cache.next_scene, &self.cache.scene]
+            .into_iter()
+            .flatten()
+            .map(|(_, sc)| sc.clone())
+            .collect();
+        for sc in scenes {
+            self.send(Req::Highlight(sc, nets.clone()));
+        }
     }
 
-    /// Scene item of the selected trace row, while the view is still where that row led.
+    /// Scene item of the trace row or code entry last followed, while the view is still where
+    /// it led.
     fn trace_row_item(&self) -> Option<Id> {
         let t = self.trace.as_ref()?;
-        let row = t.result.as_ref()?.rows.get(t.selected?)?;
+        let (node, select, target) = match &t.jump {
+            Some(j) => (&j.node, j.select, j.target),
+            None => {
+                let row = t.result.as_ref()?.rows.get(t.selected?)?;
+                (&row.node, row.select, row.target)
+            }
+        };
         let (fp, sc) = self.cache.scene.as_ref()?;
-        let there = if row.select {
-            self.state.selection() == Some(&row.node)
-                && row.node.split_last().is_some_and(|(_, p)| p == &fp[..])
+        let there = if select {
+            self.state.selection() == Some(node)
+                && node.split_last().is_some_and(|(_, p)| p == &fp[..])
         } else {
-            self.state.selection().is_none() && *fp == row.node
+            self.state.selection().is_none() && fp == node
         };
         if !there {
             return None;
         }
-        row_item(self.design()?, sc, row.target)
+        row_item(self.design()?, sc, target)
+    }
+
+    /// The uses of the signal the panel shows, once read.
+    pub fn code(&self) -> Option<&CodeData> {
+        self.trace.as_ref()?.result.as_ref()?.code.as_deref()
+    }
+
+    /// Show the code of member `i` of the traced bundle or merged wire.
+    pub fn pick_member(&mut self, i: usize) {
+        let Some(t) = self.trace.as_mut() else { return };
+        let Some(seed) = t.result.as_ref().and_then(|r| r.signals.get(i)) else {
+            return;
+        };
+        let seed = seed.1.clone();
+        t.member = i;
+        t.jump = None;
+        self.send(Req::Code(i, seed));
+    }
+
+    /// Read the shown code again (files may have been saved since).
+    pub fn refresh_code(&mut self) {
+        let seed = self.trace.as_ref().and_then(|t| {
+            let s = t.result.as_ref()?.signals.get(t.member)?;
+            Some((t.member, s.1.clone()))
+        });
+        if let Some((i, s)) = seed {
+            self.send(Req::Code(i, s));
+        }
+    }
+
+    /// Go to where entry `i` of the code list (in listing order) is on the canvas.
+    pub fn activate_code_entry(&mut self, i: usize) {
+        let Some(jump) = self.code().and_then(|c| c.entry(i)).map(|e| e.jump.clone()) else {
+            return;
+        };
+        let Some(t) = self.trace.as_mut() else { return };
+        t.selected = None;
+        t.jump = Some(jump.clone());
+        if !jump.select && jump.node == *self.state.focus() {
+            self.dispatch(Action::Select(None));
+        }
+        if jump.select && !jump.node.is_empty() {
+            // flies to the box the pin is on
+            self.dispatch(Action::Reveal(jump.node));
+            return;
+        }
+        if jump.node != *self.state.focus() {
+            self.dispatch(Action::Dive(jump.node.clone()));
+        }
+        self.pending_jump = Some(jump);
+        self.try_jump();
+    }
+
+    /// Frame the item of a followed code entry once its module is on screen.
+    fn try_jump(&mut self) {
+        let Some(j) = &self.pending_jump else { return };
+        if j.node != *self.state.focus() {
+            self.pending_jump = None;
+            return;
+        }
+        let Some((fp, sc)) = &self.cache.scene else {
+            return;
+        };
+        if *fp != j.node {
+            return;
+        }
+        let item = self.design().and_then(|d| row_item(d, sc, j.target));
+        self.pending_jump = None;
+        match item {
+            Some(id) => {
+                self.canvas.frame(&Target {
+                    items: vec![id],
+                    around: None,
+                });
+                self.sync_canvas_selection();
+            }
+            None => {
+                self.notice = Some("that signal has no wire of its own in this view".to_owned());
+            }
+        }
+    }
+
+    /// What the live session knows about the sources, for the worker.
+    fn source_context(&self, hashes: Option<&Arc<HashMap<PathBuf, u64>>>) -> SourceContext {
+        SourceContext {
+            bases: self.open.bases(),
+            hashes: hashes.unwrap_or(&self.sources.hashes).clone(),
+            built: self.sources.built,
+        }
+    }
+
+    /// The files of the version on screen were read again and are as `hashes` say.
+    fn set_source_hashes(&mut self, hashes: Arc<HashMap<PathBuf, u64>>) {
+        self.sources.hashes = hashes;
+        let c = self.source_context(None);
+        self.send(Req::Sources(c));
     }
 
     /// Jump to the endpoint in row `i` of the trace list; the trace stays open.
@@ -401,6 +647,7 @@ impl App {
         };
         let (select, node) = (row.select, row.node.clone());
         t.selected = Some(i);
+        t.jump = None;
         if !select && node == *self.state.focus() {
             self.dispatch(Action::Select(None));
         }
@@ -456,8 +703,24 @@ impl App {
         })
     }
 
+    /// The first wire, rail or stub of the focus view standing for the net `name` (stubs
+    /// first: they are what an otherwise invisible net looks like).
+    pub fn net_item(&self, name: &str) -> Option<Id> {
+        let (_, sc) = self.cache.scene.as_ref()?;
+        let nets = || {
+            (1..sc.ids.len() as u32).map(Id).filter(|id| {
+                matches!(sc.ids.get(*id), Some(IdTarget::Net { .. }))
+                    && sc.reference_seeds(*id).iter().any(|s| s.name == name)
+            })
+        };
+        nets()
+            .find(|id| sc.mark(*id).is_some())
+            .or_else(|| nets().next())
+    }
+
     /// Inject a camera command (scripted runs).
     pub fn inject_canvas_command(&mut self, c: CanvasCmd) {
+        self.touched();
         self.canvas.command(c);
     }
 
@@ -470,12 +733,14 @@ impl App {
 
     /// Inject a canvas interaction (scripted runs).
     pub fn inject_canvas_event(&mut self, ev: CanvasEvent) {
+        self.touched();
         self.canvas_event(ev);
     }
 
     /// A scene is on screen and no background work is outstanding.
     pub fn is_ready(&self) -> bool {
         self.build_rx.is_none()
+            && !self.live_pending()
             && self
                 .cache
                 .scene
@@ -558,9 +823,18 @@ impl App {
     pub fn start(&mut self, ctx: &egui::Context, source: Source) {
         self.ctx = Some(ctx.clone());
         self.service = None;
+        // releases the cache before another session takes it
+        self.live = None;
+        self.build_rx = None;
+        self.sources = SourceContext::default();
         self.use_source(&source);
-        self.state.build = BuildState::Running("starting".into());
-        self.build_rx = Some(spawn_build(source, Some(ctx.clone())));
+        self.open.set_source(&source);
+        if matches!(source, Source::Sv { .. }) {
+            self.start_live(ctx, &source);
+        } else {
+            self.state.build = BuildState::Running("starting".into());
+            self.build_rx = Some(spawn_build(source, Some(ctx.clone())));
+        }
     }
 
     /// Use an already opened design (tests, embedding).
@@ -568,20 +842,31 @@ impl App {
         self.ctx = Some(ctx.clone());
         self.root_names = design.roots().iter().map(|r| r.0.clone()).collect();
         self.cache = Cache::default();
+        self.pending_net = None;
+        self.fresh.clear();
+        // a session may name a top that only an earlier run had
+        if self.state.session.root >= design.roots().len() {
+            let s = &mut self.state.session;
+            s.root = 0;
+            s.focus.clear();
+            s.selection = None;
+            s.expanded.clear();
+        }
         self.close_trace();
+        self.issues.forget();
+        self.pending_jump = None;
         self.preview = None;
         self.preview_req = None;
         self.clear_signal_selection();
         self.previews = Default::default();
         self.marked = None;
-        let mut svc = Service::spawn(
-            design,
-            self.state.session.root,
-            self.editor.effective(),
-            Some(ctx.clone()),
-        );
+        let conv = self.editor.effective();
+        self.conventions = Some(conv.clone());
+        let mut svc = Service::spawn(design, self.state.session.root, conv, Some(ctx.clone()));
         svc.send(Req::Expanded(self.expand_set()));
         svc.send(Req::Arrangement(self.layout.arrangement.clone()));
+        svc.send(Req::Markers(self.state.session.markers));
+        svc.send(Req::Sources(self.source_context(None)));
         self.service = Some(svc);
         let fx = self
             .state
@@ -613,6 +898,18 @@ impl App {
     // ------------------------------------------------------------ dispatch
 
     pub fn dispatch(&mut self, a: Action) {
+        if matches!(
+            a,
+            Action::Select(_)
+                | Action::Reveal(_)
+                | Action::Dive(_)
+                | Action::Up
+                | Action::Breadcrumb(_)
+                | Action::SearchAccept
+                | Action::SwitchRoot(_)
+        ) {
+            self.touched();
+        }
         let fx = self.state.update(a);
         self.apply(fx);
     }
@@ -640,10 +937,13 @@ impl App {
             match e {
                 Effect::LoadDesign(p) => {
                     self.service = None;
+                    self.live = None;
                     self.cache = Cache::default();
                     self.close_trace();
+                    self.sources = SourceContext::default();
                     let source = Source::Design(p);
                     self.use_source(&source);
+                    self.open.set_source(&source);
                     if let Some(ctx) = self.ctx.clone() {
                         self.build_rx = Some(spawn_build(source, Some(ctx)));
                     }
@@ -655,6 +955,7 @@ impl App {
                     }
                     let mut prefix = NodePath::new();
                     self.request_children(&prefix.clone());
+                    self.pending_net = None;
                     for i in &p {
                         prefix.push(*i);
                         self.request_children(&prefix.clone());
@@ -668,22 +969,37 @@ impl App {
                 Effect::RequestInfo(p) => self.request_info(&p),
                 Effect::Search(q) => self.send(Req::Search(q)),
                 Effect::SceneOptions { raw, show_globals } => {
+                    self.view_epoch += 1;
                     self.send(Req::Options { raw, show_globals });
                     // everything derived from the options is stale
-                    self.cache.info.clear();
-                    self.cache.requested_info.clear();
-                    self.cache.suggestions.clear();
-                    self.cache.requested_suggestions.clear();
+                    self.cache.refresh();
                     if self.service.is_some() && self.cache.scene.is_some() {
                         let f = self.state.focus().clone();
                         self.send(Req::Scene(f));
                     }
                 }
                 Effect::Bundles => {
+                    self.view_epoch += 1;
                     let set = self.expand_set();
                     self.send(Req::Expanded(set));
-                    self.cache.info.clear();
                     self.cache.requested_info.clear();
+                    if self.service.is_some() && self.cache.scene.is_some() {
+                        let f = self.state.focus().clone();
+                        self.send(Req::Scene(f));
+                    }
+                }
+                Effect::HighlightNet(p, net) => {
+                    self.close_trace();
+                    self.pending_net = Some((p, net));
+                    self.try_net();
+                }
+                Effect::SwitchRoot => self.switch_root(),
+                Effect::Markers(on) => {
+                    self.view_epoch += 1;
+                    if !on {
+                        self.clear_issue();
+                    }
+                    self.send(Req::Markers(on));
                     if self.service.is_some() && self.cache.scene.is_some() {
                         let f = self.state.focus().clone();
                         self.send(Req::Scene(f));
@@ -708,7 +1024,11 @@ impl App {
     }
 
     fn sync_canvas_selection(&mut self) {
-        let id = self.trace_row_item().or_else(|| self.selection_scene_id());
+        let id = self
+            .trace_row_item()
+            .or_else(|| self.issue_item())
+            .or_else(|| self.selection_scene_id())
+            .or_else(|| self.traced_net_item());
         self.canvas.set_selection(id);
     }
 
@@ -734,6 +1054,8 @@ impl App {
         }
         let resps = self.service.as_mut().map(Service::poll).unwrap_or_default();
         self.handle_responses(resps);
+        self.pump_live();
+        self.poll_launches();
     }
 
     /// Apply a message from the build thread (public so tests can inject failures).
@@ -745,8 +1067,11 @@ impl App {
                 self.dispatch(Action::BuildFailed { message, diags });
             }
             BuildMsg::Done {
-                design, summary, ..
+                design,
+                summary,
+                index,
             } => {
+                self.sources.built = std::fs::metadata(index).and_then(|m| m.modified()).ok();
                 self.build_rx = None;
                 self.build_summary = Some(summary);
                 if let Some(ctx) = self.ctx.clone() {
@@ -786,6 +1111,7 @@ impl App {
                     self.cache.bundles.insert(p, d);
                 }
                 Resp::Preview(p, fp, d) => {
+                    self.conventions_preview(&p, fp, &d);
                     if self.preview_req.as_ref() == Some(&(p.clone(), fp)) {
                         self.preview = Some(PreviewState {
                             path: p,
@@ -816,13 +1142,17 @@ impl App {
                     }
                 }
                 Resp::Highlight(sc, ids) => {
-                    if self.trace.is_some()
-                        && self
-                            .cache
-                            .scene
-                            .as_ref()
-                            .is_some_and(|s| Arc::ptr_eq(&s.1, &sc))
-                    {
+                    let is = |s: &Option<(NodePath, Arc<ModuleScene>)>| {
+                        s.as_ref().is_some_and(|s| Arc::ptr_eq(&s.1, &sc))
+                    };
+                    if is(&self.cache.next_scene) {
+                        let (p, sc) = self.cache.next_scene.take().expect("checked");
+                        // the trace may have been closed or replaced meanwhile
+                        let traced = self.trace.as_ref().is_some_and(|t| t.result.is_some());
+                        if &p == self.state.focus() {
+                            self.show_scene(p, sc, if traced { ids } else { HashSet::new() });
+                        }
+                    } else if self.trace.is_some() && is(&self.cache.scene) {
                         self.canvas.set_highlight(ids);
                     }
                 }
@@ -831,17 +1161,34 @@ impl App {
                     self.cache.suggestions.insert(p, d);
                 }
                 Resp::Inferred(seq, res) => self.inferred(seq, res),
+                // only asked of a worker preparing a new version
+                Resp::Retraced(_) | Resp::Changes(..) => {}
+                Resp::Code(i, seed, data) => {
+                    if let Some(t) = self.trace.as_mut()
+                        && t.member == i
+                        && let Some(r) = t.result.as_mut()
+                        && r.signals.get(i).is_some_and(|s| s.1 == seed)
+                    {
+                        r.member = i;
+                        r.code = Some(data);
+                    }
+                }
+                Resp::Issues(p, r) => {
+                    self.cache.issues.insert(p, r);
+                }
+                Resp::DesignIssues(r) => self.cache.design_issues = Some(r),
                 Resp::Scene(p, Ok(sc)) => {
                     if &p == self.state.focus() {
-                        self.canvas.set_scene(sc.clone());
-                        self.canvas.set_highlight(HashSet::new());
-                        self.marked = None;
-                        self.cache.scene = Some((p, sc.clone()));
-                        if let Some(nets) = self.trace.as_ref().and_then(TraceView::shown_nets) {
-                            self.send(Req::Highlight(sc, nets));
+                        match self.trace.as_ref().and_then(TraceView::shown_nets) {
+                            Some(nets) => {
+                                self.send(Req::Highlight(sc.clone(), nets));
+                                self.cache.next_scene = Some((p, sc));
+                            }
+                            None => {
+                                self.cache.next_scene = None;
+                                self.show_scene(p, sc, HashSet::new());
+                            }
                         }
-                        self.sync_canvas_selection();
-                        self.try_fly();
                     }
                 }
                 Resp::Scene(p, Err(msg)) => {
@@ -852,7 +1199,19 @@ impl App {
                 }
             }
         }
-        // keep the info panel fed
+        self.try_issue();
+        self.try_jump();
+        // keep the panels fed
+        if self.service.is_some() && self.state.session.markers {
+            let focus = self.state.focus().clone();
+            if self.cache.requested_issues.insert(focus.clone()) {
+                self.send(Req::Issues(focus));
+            }
+            if self.issues.open && !self.cache.requested_design_issues {
+                self.cache.requested_design_issues = true;
+                self.send(Req::DesignIssues);
+            }
+        }
         let want = self
             .state
             .selection()
@@ -867,6 +1226,111 @@ impl App {
                 self.send(Req::Suggest(want));
             }
         }
+    }
+
+    /// Put a new focus scene on screen, already highlighted.
+    fn show_scene(&mut self, p: NodePath, sc: Arc<ModuleScene>, lit: HashSet<Id>) {
+        if self.cache.scene.as_ref().is_some_and(|s| s.0 != p) {
+            self.clear_new();
+        }
+        self.canvas.set_scene(sc.clone());
+        let enterable = self.enterable(&sc);
+        self.canvas.set_enterable(enterable);
+        let lit = if self.trace.is_none() {
+            self.issue_lit(&p, &sc)
+        } else {
+            lit
+        };
+        self.canvas.set_highlight(lit);
+        self.marked = None;
+        self.cache.scene = Some((p, sc));
+        self.sync_canvas_selection();
+        self.try_fly();
+        self.try_net();
+    }
+
+    /// Child boxes that zooming may enter: modules that contain instances.
+    fn enterable(&self, sc: &ModuleScene) -> HashSet<Id> {
+        let Some(design) = self.design() else {
+            return HashSet::new();
+        };
+        let db = design
+            .module_chain(&sc.hier)
+            .ok()
+            .and_then(|c| c.last().copied().flatten())
+            .and_then(|k| design.module(&k).ok());
+        let Some(db) = db else {
+            return HashSet::new();
+        };
+        db.instances
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| match i.child {
+                ChildRef::Resolved { key, .. } => {
+                    design.module(&key).is_ok_and(|m| !m.instances.is_empty())
+                }
+                ChildRef::Unresolved { .. } => false,
+            })
+            .filter_map(|(i, _)| sc.ids.inst_id(InstId(i as u32)))
+            .collect()
+    }
+
+    /// Trace the net a search hit asked for, once its module is on screen.
+    fn try_net(&mut self) {
+        let Some((p, net)) = self.pending_net.clone() else {
+            return;
+        };
+        let Some((fp, sc)) = self.cache.scene.clone() else {
+            return;
+        };
+        let Some(design) = self.design().cloned() else {
+            return;
+        };
+        if fp != p {
+            return;
+        }
+        self.pending_net = None;
+        let net = NetId(net);
+        let item = row_item(&design, &sc, RowTarget::Net(net));
+        if item.is_none() {
+            self.notice = Some(
+                "that net has no wire of its own in this view; see the signal trace".to_owned(),
+            );
+        }
+        let id = item.unwrap_or(Id(0));
+        self.open_trace(fp.clone(), id, sc.clone(), Some(net));
+        self.send(Req::TraceNet(fp, sc, net, id));
+    }
+
+    /// Start the signal panel on item `id` of the scene `sc` of module `path`.
+    fn open_trace(&mut self, path: NodePath, id: Id, sc: Arc<ModuleScene>, net: Option<NetId>) {
+        self.issues.forget();
+        self.pending_jump = None;
+        self.canvas.set_highlight(HashSet::new());
+        self.trace = Some(TraceView {
+            path,
+            id,
+            result: None,
+            selected: None,
+            expand: panel_expand(&sc, id),
+            origin: sc,
+            downstream: false,
+            net,
+            member: 0,
+            jump: None,
+        });
+        self.sync_canvas_selection();
+    }
+
+    /// Scene item of the net found by search, while its module is shown.
+    fn traced_net_item(&self) -> Option<Id> {
+        let t = self.trace.as_ref()?;
+        let net = t.net?;
+        let (fp, sc) = self.cache.scene.as_ref()?;
+        if *fp != t.path || t.selected.is_some() || t.jump.is_some() {
+            return None;
+        }
+        row_item(self.design()?, sc, RowTarget::Net(net))
     }
 
     /// Fly to the pending target once the scene of its parent is the current one.
@@ -906,6 +1370,7 @@ impl App {
             CanvasEvent::BoxSelect(r) => self.box_select(&fp, &sc, r),
             CanvasEvent::Moved { def_name, key, pos } => self.item_moved(&def_name, &key, pos),
             CanvasEvent::Click(id) => {
+                self.clear_issue();
                 self.anchor_selection(&fp, &sc, id);
                 if let Some(p) = child_of(id) {
                     self.dispatch(Action::Select(Some(p)));
@@ -917,19 +1382,10 @@ impl App {
                             | IdTarget::Bundle { .. }
                             | IdTarget::Net { .. }
                             | IdTarget::Edge { .. }
+                            | IdTarget::GhostPort { .. }
                     )
                 ) {
-                    self.canvas.set_highlight(HashSet::new());
-                    self.trace = Some(TraceView {
-                        path: fp.clone(),
-                        id,
-                        result: None,
-                        selected: None,
-                        origin: sc.clone(),
-                        expand: sc.expand_keys(id),
-                        downstream: false,
-                    });
-                    self.sync_canvas_selection();
+                    self.open_trace(fp.clone(), id, sc.clone(), None);
                     self.send(Req::Trace(fp, sc, id));
                 }
             }
@@ -948,6 +1404,7 @@ impl App {
                 }
             }
             CanvasEvent::Background => {
+                self.clear_issue();
                 self.clear_signal_selection();
                 self.dispatch(Action::Select(None));
             }
@@ -1015,6 +1472,7 @@ impl App {
     /// One full UI frame.
     pub fn ui(&mut self, ctx: &egui::Context) {
         self.ctx.get_or_insert_with(|| ctx.clone());
+        self.note_input(ctx);
         self.pump();
         self.update_theme(ctx);
 
@@ -1039,14 +1497,15 @@ impl App {
             .frame(panels::side_frame(&t))
             .default_width(290.0)
             .width_range(200.0..=(width * 0.32).clamp(200.0, 560.0))
-            .show(ctx, |ui| self.info_panel(ui, &mut out));
+            .show(ctx, |ui| self.right_panel(ui, &mut out));
         self.info_rect = Some(info.response.rect);
         // between the side panels, under the canvas
+        self.live_panels(ctx, &mut out);
         if self.trace.is_some() {
             egui::TopBottomPanel::bottom("trace")
                 .frame(panels::side_frame(&t))
                 .resizable(true)
-                .default_height(250.0)
+                .default_height((ctx.screen_rect().height() * 0.36).clamp(250.0, 380.0))
                 .height_range(120.0..=600.0)
                 .show(ctx, |ui| self.trace_panel(ui, &mut out));
         }
@@ -1058,9 +1517,10 @@ impl App {
             self.search_palette(ctx, &mut out);
         }
         if self.editor_open {
-            self.editor_window(ctx);
+            self.conventions_window(ctx);
         }
         self.bundle_dialog(ctx);
+        self.open_failure_card(ctx);
 
         if std::mem::take(&mut out.expand_all) {
             let keys = self.scene_bundle_keys();
@@ -1069,8 +1529,9 @@ impl App {
         if std::mem::take(&mut out.close_trace) {
             self.close_trace();
         }
-        if std::mem::take(&mut out.toggle_editor) {
-            self.editor_open = !self.editor_open;
+        if std::mem::take(&mut out.open_conventions) {
+            self.show_conventions();
+            ctx.request_repaint();
         }
         if std::mem::take(&mut out.toggle_fullscreen) {
             let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
@@ -1104,6 +1565,15 @@ impl App {
             self.previews.hovered = out.hovered_suggestion.take();
             ctx.request_repaint();
         }
+        // back from the editor: what is shown may have been saved meanwhile
+        let back = ctx.input(|i| {
+            i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::WindowFocused(true)))
+        });
+        if back {
+            self.refresh_code();
+        }
         self.sync_marks(ctx);
         self.refresh_preview();
         self.window_edges(ctx);
@@ -1125,6 +1595,15 @@ impl App {
             Cmd::Candidate(i) => self.choose_candidate(i),
             Cmd::SaveBundle(l) => self.save_bundle(l),
             Cmd::CloseBundle => self.dialog = None,
+            Cmd::Live(a) => self.live_action(a),
+            Cmd::Member(i) => self.pick_member(i),
+            Cmd::CodeEntry(i) => self.activate_code_entry(i),
+            Cmd::ShowIssues(on) => self.show_issues(on),
+            Cmd::IssueScope(design) => self.set_issue_scope(design),
+            Cmd::Issue(i) => self.focus_issue((*i).clone()),
+            Cmd::ClearIssue => self.clear_issue(),
+            Cmd::OpenSource(file, line, col) => self.open_in_editor(&file, line, col),
+            Cmd::ChooseEditor(k) => self.choose_editor(k),
             Cmd::PreviewSuggestion(s) => self.preview_suggestion(s),
             Cmd::AcceptSuggestion(s, l) => self.accept_suggestion(&s, l),
             Cmd::DismissSuggestion(f) => self.dismiss_suggestion(&f),
@@ -1195,6 +1674,7 @@ impl App {
         let open = self.state.search.open;
         let wants_kb = ctx.wants_keyboard_input();
         let tracing = self.trace.is_some();
+        let issue = self.has_issue_focus();
         let selection = self.state.selection().cloned();
         let dialog = self.dialog.is_some();
         let picked = !self.picked.is_empty() || self.previews.pinned.is_some();
@@ -1237,6 +1717,8 @@ impl App {
                     out.cmds.push(Cmd::ClearSelection);
                 } else if tracing {
                     out.close_trace = true;
+                } else if issue {
+                    out.cmds.push(Cmd::ClearIssue);
                 } else if selection.is_some() {
                     out.actions.push(Action::Select(None));
                 }

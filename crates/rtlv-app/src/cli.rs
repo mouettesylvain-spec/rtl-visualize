@@ -18,9 +18,11 @@ pub struct Opts {
     pub ui_scale: Option<f32>,
     /// Project directory (layout file, workspace conventions) instead of the default.
     pub project: Option<PathBuf>,
+    /// Do not rebuild when sources are saved.
+    pub no_watch: bool,
 }
 
-pub const USAGE: &str = "usage: rtlv-app <design_dir|index.json> [--session FILE]\n       rtlv-app --sv FILE... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP [--cache DIR] [--session FILE]\n       either form: [--project DIR] [--size WxH] [--ui-scale F] [--screenshot PNG] [--script STEPS]";
+pub const USAGE: &str = "usage: rtlv-app <design_dir|index.json> [--session FILE]\n       rtlv-app --sv FILE... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP [--cache DIR] [--no-watch] [--session FILE]\n       either form: [--project DIR] [--size WxH] [--ui-scale F] [--screenshot PNG] [--script STEPS]";
 
 fn default_cache(args: &[String]) -> PathBuf {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -61,6 +63,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
     let mut sv = false;
     let (mut screenshot, mut script, mut size, mut ui_scale) = (None, None, None, None);
     let mut project = None;
+    let mut no_watch = false;
     let mut it = args.iter().peekable();
     let need = |it: &mut std::iter::Peekable<std::slice::Iter<String>>, f: &str| {
         it.next()
@@ -89,6 +92,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             }
             "--top" => top = Some(need(&mut it, "--top")?),
             "--cache" => cache = Some(PathBuf::from(need(&mut it, "--cache")?)),
+            "--no-watch" => no_watch = true,
             "--project" => project = Some(PathBuf::from(need(&mut it, "--project")?)),
             "--session" => session = Some(PathBuf::from(need(&mut it, "--session")?)),
             "--screenshot" => screenshot = Some(PathBuf::from(need(&mut it, "--screenshot")?)),
@@ -143,6 +147,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
         size,
         ui_scale,
         project,
+        no_watch,
     })
 }
 
@@ -167,6 +172,8 @@ mod tests {
         let o = p("--sv a.sv b.sv -f l.f -I inc -D X=1 -D Y --top t --cache c --session s.json")
             .unwrap();
         assert_eq!(o.session, Some("s.json".into()));
+        assert!(!o.no_watch);
+        assert!(p("--sv a.sv --top t --no-watch").unwrap().no_watch);
         match o.source.unwrap() {
             Source::Sv {
                 files,

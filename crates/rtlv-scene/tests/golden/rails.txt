@@ -1,0 +1,151 @@
+legible 0.42
+module  [0.0, 0.0, 451.0, 762.0] 451.0
+module railtop [0.0, 0.0, 451.0, 762.0] 184.0
+module f0 [66.0, 78.0, 184.0, 85.0] 184.0
+module f1 [66.0, 191.0, 184.0, 85.0] 184.0
+module f2 [66.0, 304.0, 184.0, 85.0] 184.0
+module f3 [66.0, 417.0, 184.0, 85.0] 184.0
+module f4 [66.0, 530.0, 184.0, 85.0] 184.0
+module f5 [66.0, 643.0, 184.0, 85.0] 184.0
+item 0 Module  0 None
+item 1 Module  0 Some(None)
+item 2 Module railtop 69f4b3d7dbfe4015 Some(Module { inst: None })
+item 3 Edge clk d625e1a3e7baf44f Some(Net { net: NetId(0), rail: true })
+item 4 Edge rst_n 118bdc3277c846ff Some(Net { net: NetId(1), rail: true })
+item 5 Module f0 afba4835372ae3b1 Some(Module { inst: Some(InstId(0)) })
+item 6 Module f1 abd668f460b08d0d Some(Module { inst: Some(InstId(1)) })
+item 7 Module f2 4adf3aceead64749 Some(Module { inst: Some(InstId(2)) })
+item 8 Module f3 e868c9722f95daa5 Some(Module { inst: Some(InstId(3)) })
+item 9 Module f4 429cebabb252f203 Some(Module { inst: Some(InstId(4)) })
+item 10 Module f5 c5f0f28cc7fc2fdf Some(Module { inst: Some(InstId(5)) })
+item 11 Port q0 4edb4d635cec02f9 Some(Port { inst: None, port: PortId(1) })
+item 12 Port q1 53a10790bd9d4ca1 Some(Port { inst: None, port: PortId(2) })
+item 13 Port q2 bc95aa1586311bff Some(Port { inst: None, port: PortId(3) })
+item 14 Port q3 36c6b972c418fc67 Some(Port { inst: None, port: PortId(4) })
+item 15 Port q4 64bc9b8112d653fd Some(Port { inst: None, port: PortId(5) })
+item 16 Port q5 77561ad0b44fa05 Some(Port { inst: None, port: PortId(6) })
+item 17 Port q a22966be47fddf79 Some(Port { inst: Some(InstId(0)), port: PortId(2) })
+item 18 Port q 4488d62bcbd05729 Some(Port { inst: Some(InstId(1)), port: PortId(2) })
+item 19 Port q d527a588b538f8f Some(Port { inst: Some(InstId(2)), port: PortId(2) })
+item 20 Port q 127cded3ef1c4e35 Some(Port { inst: Some(InstId(3)), port: PortId(2) })
+item 21 Port q d84fc94a63d17d6d Some(Port { inst: Some(InstId(4)), port: PortId(2) })
+item 22 Port q a5a315827a0a2fb7 Some(Port { inst: Some(InstId(5)), port: PortId(2) })
+item 23 Edge q0 a523ee44f965450d Some(Net { net: NetId(2), rail: false })
+item 24 Edge q1 2d46772d3896fd07 Some(Net { net: NetId(3), rail: false })
+item 25 Edge q2 ab5d446d0f749cab Some(Net { net: NetId(4), rail: false })
+item 26 Edge q3 ce74a298d0bbcd2d Some(Net { net: NetId(5), rail: false })
+item 27 Edge q4 ccb7fcaa159a0b8d Some(Net { net: NetId(6), rail: false })
+item 28 Edge q5 5ec1d2df594a1d95 Some(Net { net: NetId(7), rail: false })
+RectInst { rect: [0.0, 0.0, 451.0, 762.0], radius: 18.0, layer: 1.0, kind: 0.0, accent: 0.0, id: 2, owner: 1, style: 1, param: 0.0 }
+RectInst { rect: [278.69925, 20.0, 64.785, 22.0], radius: 11.0, layer: 2.0, kind: 3.0, accent: 1.0, id: 3, owner: 1, style: 5, param: 11.5 }
+RectInst { rect: [288.69925, 27.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 3.0, accent: 35.0, id: 3, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [351.48425, 20.0, 75.71575, 22.0], radius: 11.0, layer: 2.0, kind: 3.0, accent: 1.0, id: 4, owner: 1, style: 5, param: 11.5 }
+RectInst { rect: [361.48425, 27.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 3.0, accent: 37.0, id: 4, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [66.0, 78.0, 184.0, 85.0], radius: 10.0, layer: 2.0, kind: 0.0, accent: 1.0, id: 5, owner: 1, style: 0, param: 48.0 }
+RectInst { rect: [79.0, 90.5, 9.0, 9.0], radius: 2.5, layer: 2.0, kind: 0.0, accent: 33.0, id: 5, owner: 1, style: 8, param: 1.0 }
+RectInst { rect: [230.0, 91.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 35.0, id: 3, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [219.0, 91.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 37.0, id: 4, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [66.0, 191.0, 184.0, 85.0], radius: 10.0, layer: 2.0, kind: 0.0, accent: 1.0, id: 6, owner: 1, style: 0, param: 48.0 }
+RectInst { rect: [79.0, 203.5, 9.0, 9.0], radius: 2.5, layer: 2.0, kind: 0.0, accent: 33.0, id: 6, owner: 1, style: 8, param: 1.0 }
+RectInst { rect: [230.0, 204.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 35.0, id: 3, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [219.0, 204.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 37.0, id: 4, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [66.0, 304.0, 184.0, 85.0], radius: 10.0, layer: 2.0, kind: 0.0, accent: 1.0, id: 7, owner: 1, style: 0, param: 48.0 }
+RectInst { rect: [79.0, 316.5, 9.0, 9.0], radius: 2.5, layer: 2.0, kind: 0.0, accent: 33.0, id: 7, owner: 1, style: 8, param: 1.0 }
+RectInst { rect: [230.0, 317.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 35.0, id: 3, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [219.0, 317.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 37.0, id: 4, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [66.0, 417.0, 184.0, 85.0], radius: 10.0, layer: 2.0, kind: 0.0, accent: 1.0, id: 8, owner: 1, style: 0, param: 48.0 }
+RectInst { rect: [79.0, 429.5, 9.0, 9.0], radius: 2.5, layer: 2.0, kind: 0.0, accent: 33.0, id: 8, owner: 1, style: 8, param: 1.0 }
+RectInst { rect: [230.0, 430.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 35.0, id: 3, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [219.0, 430.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 37.0, id: 4, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [66.0, 530.0, 184.0, 85.0], radius: 10.0, layer: 2.0, kind: 0.0, accent: 1.0, id: 9, owner: 1, style: 0, param: 48.0 }
+RectInst { rect: [79.0, 542.5, 9.0, 9.0], radius: 2.5, layer: 2.0, kind: 0.0, accent: 33.0, id: 9, owner: 1, style: 8, param: 1.0 }
+RectInst { rect: [230.0, 543.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 35.0, id: 3, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [219.0, 543.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 37.0, id: 4, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [66.0, 643.0, 184.0, 85.0], radius: 10.0, layer: 2.0, kind: 0.0, accent: 1.0, id: 10, owner: 1, style: 0, param: 48.0 }
+RectInst { rect: [79.0, 655.5, 9.0, 9.0], radius: 2.5, layer: 2.0, kind: 0.0, accent: 33.0, id: 10, owner: 1, style: 8, param: 1.0 }
+RectInst { rect: [230.0, 656.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 35.0, id: 3, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [219.0, 656.5, 7.0, 7.0], radius: 3.5, layer: 2.0, kind: 0.0, accent: 37.0, id: 4, owner: 1, style: 8, param: 0.0 }
+RectInst { rect: [328.0, 313.5, 56.0, 20.0], radius: 7.0, layer: 2.0, kind: 0.0, accent: 0.0, id: 11, owner: 1, style: 7, param: 0.0 }
+RectInst { rect: [324.0, 319.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 0.0, accent: 2.0, id: 11, owner: 1, style: 3, param: 20.0 }
+RectInst { rect: [328.0, 336.5, 56.0, 20.0], radius: 7.0, layer: 2.0, kind: 0.0, accent: 0.0, id: 12, owner: 1, style: 7, param: 0.0 }
+RectInst { rect: [324.0, 342.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 0.0, accent: 2.0, id: 12, owner: 1, style: 3, param: 20.0 }
+RectInst { rect: [328.0, 359.5, 56.0, 20.0], radius: 7.0, layer: 2.0, kind: 0.0, accent: 0.0, id: 13, owner: 1, style: 7, param: 0.0 }
+RectInst { rect: [324.0, 365.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 0.0, accent: 2.0, id: 13, owner: 1, style: 3, param: 20.0 }
+RectInst { rect: [328.0, 382.5, 56.0, 20.0], radius: 7.0, layer: 2.0, kind: 0.0, accent: 0.0, id: 14, owner: 1, style: 7, param: 0.0 }
+RectInst { rect: [324.0, 388.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 0.0, accent: 2.0, id: 14, owner: 1, style: 3, param: 20.0 }
+RectInst { rect: [328.0, 405.5, 56.0, 20.0], radius: 7.0, layer: 2.0, kind: 0.0, accent: 0.0, id: 15, owner: 1, style: 7, param: 0.0 }
+RectInst { rect: [324.0, 411.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 0.0, accent: 2.0, id: 15, owner: 1, style: 3, param: 20.0 }
+RectInst { rect: [328.0, 428.5, 56.0, 20.0], radius: 7.0, layer: 2.0, kind: 0.0, accent: 0.0, id: 16, owner: 1, style: 7, param: 0.0 }
+RectInst { rect: [324.0, 434.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 0.0, accent: 2.0, id: 16, owner: 1, style: 3, param: 20.0 }
+RectInst { rect: [224.28, 133.0, 22.720001, 21.0], radius: 5.0, layer: 2.0, kind: 1.0, accent: 0.0, id: 17, owner: 1, style: 6, param: 0.0 }
+RectInst { rect: [246.0, 139.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 1.0, accent: 2.0, id: 17, owner: 1, style: 3, param: 0.0 }
+RectInst { rect: [224.28, 246.0, 22.720001, 21.0], radius: 5.0, layer: 2.0, kind: 1.0, accent: 0.0, id: 18, owner: 1, style: 6, param: 0.0 }
+RectInst { rect: [246.0, 252.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 1.0, accent: 2.0, id: 18, owner: 1, style: 3, param: 0.0 }
+RectInst { rect: [224.28, 359.0, 22.720001, 21.0], radius: 5.0, layer: 2.0, kind: 1.0, accent: 0.0, id: 19, owner: 1, style: 6, param: 0.0 }
+RectInst { rect: [246.0, 365.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 1.0, accent: 2.0, id: 19, owner: 1, style: 3, param: 0.0 }
+RectInst { rect: [224.28, 472.0, 22.720001, 21.0], radius: 5.0, layer: 2.0, kind: 1.0, accent: 0.0, id: 20, owner: 1, style: 6, param: 0.0 }
+RectInst { rect: [246.0, 478.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 1.0, accent: 2.0, id: 20, owner: 1, style: 3, param: 0.0 }
+RectInst { rect: [224.28, 585.0, 22.720001, 21.0], radius: 5.0, layer: 2.0, kind: 1.0, accent: 0.0, id: 21, owner: 1, style: 6, param: 0.0 }
+RectInst { rect: [246.0, 591.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 1.0, accent: 2.0, id: 21, owner: 1, style: 3, param: 0.0 }
+RectInst { rect: [224.28, 698.0, 22.720001, 21.0], radius: 5.0, layer: 2.0, kind: 1.0, accent: 0.0, id: 22, owner: 1, style: 6, param: 0.0 }
+RectInst { rect: [246.0, 704.5, 8.0, 8.0], radius: 4.0, layer: 2.0, kind: 1.0, accent: 2.0, id: 22, owner: 1, style: 3, param: 0.0 }
+EdgeInst { p: [250.0, 143.5, 303.0, 143.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 23, owner: 1, shape: 1, dist: 0.0, ctr: [0.0, 0.0] }
+EdgeInst { p: [303.0, 143.5, 315.0, 155.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 23, owner: 1, shape: 2, dist: 53.0, ctr: [303.0, 155.5] }
+EdgeInst { p: [315.0, 155.5, 315.0, 311.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 23, owner: 1, shape: 1, dist: 71.849556, ctr: [0.0, 0.0] }
+EdgeInst { p: [315.0, 311.5, 327.0, 323.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 23, owner: 1, shape: 2, dist: 227.84955, ctr: [327.0, 311.5] }
+EdgeInst { p: [327.0, 323.5, 328.0, 323.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 23, owner: 1, shape: 1, dist: 246.6991, ctr: [0.0, 0.0] }
+EdgeInst { p: [250.0, 256.5, 290.0, 256.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 24, owner: 1, shape: 1, dist: 0.0, ctr: [0.0, 0.0] }
+EdgeInst { p: [290.0, 256.5, 302.0, 268.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 24, owner: 1, shape: 2, dist: 40.0, ctr: [290.0, 268.5] }
+EdgeInst { p: [302.0, 268.5, 302.0, 334.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 24, owner: 1, shape: 1, dist: 58.849556, ctr: [0.0, 0.0] }
+EdgeInst { p: [302.0, 334.5, 314.0, 346.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 24, owner: 1, shape: 2, dist: 124.849556, ctr: [314.0, 334.5] }
+EdgeInst { p: [314.0, 346.5, 328.0, 346.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 24, owner: 1, shape: 1, dist: 143.69911, ctr: [0.0, 0.0] }
+EdgeInst { p: [250.0, 369.5, 328.0, 369.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 25, owner: 1, shape: 0, dist: 0.0, ctr: [0.0, 0.0] }
+EdgeInst { p: [250.0, 482.5, 251.0, 482.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 26, owner: 1, shape: 1, dist: 0.0, ctr: [0.0, 0.0] }
+EdgeInst { p: [251.0, 482.5, 263.0, 470.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 26, owner: 1, shape: 2, dist: 1.0, ctr: [251.0, 470.5] }
+EdgeInst { p: [263.0, 470.5, 263.0, 404.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 26, owner: 1, shape: 1, dist: 19.849556, ctr: [0.0, 0.0] }
+EdgeInst { p: [263.0, 404.5, 275.0, 392.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 26, owner: 1, shape: 2, dist: 85.849556, ctr: [275.0, 404.5] }
+EdgeInst { p: [275.0, 392.5, 328.0, 392.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 26, owner: 1, shape: 1, dist: 104.69911, ctr: [0.0, 0.0] }
+EdgeInst { p: [250.0, 595.5, 264.0, 595.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 27, owner: 1, shape: 1, dist: 0.0, ctr: [0.0, 0.0] }
+EdgeInst { p: [264.0, 595.5, 276.0, 583.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 27, owner: 1, shape: 2, dist: 14.0, ctr: [264.0, 583.5] }
+EdgeInst { p: [276.0, 583.5, 276.0, 427.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 27, owner: 1, shape: 1, dist: 32.849556, ctr: [0.0, 0.0] }
+EdgeInst { p: [276.0, 427.5, 288.0, 415.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 27, owner: 1, shape: 2, dist: 188.84955, ctr: [288.0, 427.5] }
+EdgeInst { p: [288.0, 415.5, 328.0, 415.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 27, owner: 1, shape: 1, dist: 207.6991, ctr: [0.0, 0.0] }
+EdgeInst { p: [250.0, 708.5, 277.0, 708.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 28, owner: 1, shape: 1, dist: 0.0, ctr: [0.0, 0.0] }
+EdgeInst { p: [277.0, 708.5, 289.0, 696.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 28, owner: 1, shape: 2, dist: 27.0, ctr: [277.0, 696.5] }
+EdgeInst { p: [289.0, 696.5, 289.0, 450.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 28, owner: 1, shape: 1, dist: 45.849556, ctr: [0.0, 0.0] }
+EdgeInst { p: [289.0, 450.5, 301.0, 438.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 28, owner: 1, shape: 2, dist: 291.84955, ctr: [301.0, 450.5] }
+EdgeInst { p: [301.0, 438.5, 328.0, 438.5], width: 1.5, layer: 2.0, kind: 4.0, accent: 0.0, id: 28, owner: 1, shape: 1, dist: 310.6991, ctr: [0.0, 0.0] }
+TextRun { text: "railtop", pos: [34.0, 28.0], size: 20.0, face: Semibold, align: Left, max_w: 210.69925, clip: [0.0, 0.0, 451.0, 762.0], color: 0, show: Always, keep: false, far: None, min_px: 0.0, pill: false, id: 2, layer: 1, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "module railtop", pos: [34.0, 49.0], size: 12.0, face: Regular, align: Left, max_w: 210.69925, clip: [0.0, 0.0, 451.0, 762.0], color: 1, show: Always, keep: false, far: None, min_px: 0.0, pill: false, id: 2, layer: 1, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "clk · 6", pos: [302.69925, 31.0], size: 11.5, face: Semibold, align: Left, max_w: 0.0, clip: [278.69925, 20.0, 64.785, 22.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 3, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "rst_n · 6", pos: [375.48425, 31.0], size: 11.5, face: Semibold, align: Left, max_w: 0.0, clip: [351.48425, 20.0, 75.71575, 22.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 4, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "f0", pos: [94.0, 95.0], size: 14.0, face: Semibold, align: Left, max_w: 121.0, clip: [66.0, 78.0, 184.0, 85.0], color: 0, show: Detail, keep: true, far: Some(Far { pos: [158.0, 110.1725], size: 22.95 }), min_px: 0.0, pill: false, id: 5, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [79.0, 112.0], size: 11.5, face: Regular, align: Left, max_w: 158.0, clip: [66.0, 78.0, 184.0, 85.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 5, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [158.0, 134.27], size: 15.147001, face: Regular, align: Center, max_w: 156.0, clip: [66.0, 78.0, 184.0, 85.0], color: 1, show: Overview, keep: false, far: None, min_px: 0.0, pill: false, id: 5, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "f1", pos: [94.0, 208.0], size: 14.0, face: Semibold, align: Left, max_w: 121.0, clip: [66.0, 191.0, 184.0, 85.0], color: 0, show: Detail, keep: true, far: Some(Far { pos: [158.0, 223.1725], size: 22.95 }), min_px: 0.0, pill: false, id: 6, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [79.0, 225.0], size: 11.5, face: Regular, align: Left, max_w: 158.0, clip: [66.0, 191.0, 184.0, 85.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 6, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [158.0, 247.27], size: 15.147001, face: Regular, align: Center, max_w: 156.0, clip: [66.0, 191.0, 184.0, 85.0], color: 1, show: Overview, keep: false, far: None, min_px: 0.0, pill: false, id: 6, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "f2", pos: [94.0, 321.0], size: 14.0, face: Semibold, align: Left, max_w: 121.0, clip: [66.0, 304.0, 184.0, 85.0], color: 0, show: Detail, keep: true, far: Some(Far { pos: [158.0, 336.1725], size: 22.95 }), min_px: 0.0, pill: false, id: 7, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [79.0, 338.0], size: 11.5, face: Regular, align: Left, max_w: 158.0, clip: [66.0, 304.0, 184.0, 85.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 7, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [158.0, 360.27], size: 15.147001, face: Regular, align: Center, max_w: 156.0, clip: [66.0, 304.0, 184.0, 85.0], color: 1, show: Overview, keep: false, far: None, min_px: 0.0, pill: false, id: 7, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "f3", pos: [94.0, 434.0], size: 14.0, face: Semibold, align: Left, max_w: 121.0, clip: [66.0, 417.0, 184.0, 85.0], color: 0, show: Detail, keep: true, far: Some(Far { pos: [158.0, 449.1725], size: 22.95 }), min_px: 0.0, pill: false, id: 8, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [79.0, 451.0], size: 11.5, face: Regular, align: Left, max_w: 158.0, clip: [66.0, 417.0, 184.0, 85.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 8, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [158.0, 473.27], size: 15.147001, face: Regular, align: Center, max_w: 156.0, clip: [66.0, 417.0, 184.0, 85.0], color: 1, show: Overview, keep: false, far: None, min_px: 0.0, pill: false, id: 8, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "f4", pos: [94.0, 547.0], size: 14.0, face: Semibold, align: Left, max_w: 121.0, clip: [66.0, 530.0, 184.0, 85.0], color: 0, show: Detail, keep: true, far: Some(Far { pos: [158.0, 562.1725], size: 22.95 }), min_px: 0.0, pill: false, id: 9, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [79.0, 564.0], size: 11.5, face: Regular, align: Left, max_w: 158.0, clip: [66.0, 530.0, 184.0, 85.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 9, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [158.0, 586.26996], size: 15.147001, face: Regular, align: Center, max_w: 156.0, clip: [66.0, 530.0, 184.0, 85.0], color: 1, show: Overview, keep: false, far: None, min_px: 0.0, pill: false, id: 9, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "f5", pos: [94.0, 660.0], size: 14.0, face: Semibold, align: Left, max_w: 121.0, clip: [66.0, 643.0, 184.0, 85.0], color: 0, show: Detail, keep: true, far: Some(Far { pos: [158.0, 675.1725], size: 22.95 }), min_px: 0.0, pill: false, id: 10, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [79.0, 677.0], size: 11.5, face: Regular, align: Left, max_w: 158.0, clip: [66.0, 643.0, 184.0, 85.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 10, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "ff", pos: [158.0, 699.26996], size: 15.147001, face: Regular, align: Center, max_w: 156.0, clip: [66.0, 643.0, 184.0, 85.0], color: 1, show: Overview, keep: false, far: None, min_px: 0.0, pill: false, id: 10, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "q0", pos: [341.0, 323.5], size: 12.0, face: Regular, align: Left, max_w: 14.18, clip: [328.0, 313.5, 56.0, 20.0], color: 0, show: Always, keep: true, far: None, min_px: 0.0, pill: false, id: 11, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "q1", pos: [341.0, 346.5], size: 12.0, face: Regular, align: Left, max_w: 14.18, clip: [328.0, 336.5, 56.0, 20.0], color: 0, show: Always, keep: true, far: None, min_px: 0.0, pill: false, id: 12, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "q2", pos: [341.0, 369.5], size: 12.0, face: Regular, align: Left, max_w: 14.18, clip: [328.0, 359.5, 56.0, 20.0], color: 0, show: Always, keep: true, far: None, min_px: 0.0, pill: false, id: 13, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "q3", pos: [341.0, 392.5], size: 12.0, face: Regular, align: Left, max_w: 14.18, clip: [328.0, 382.5, 56.0, 20.0], color: 0, show: Always, keep: true, far: None, min_px: 0.0, pill: false, id: 14, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "q4", pos: [341.0, 415.5], size: 12.0, face: Regular, align: Left, max_w: 14.18, clip: [328.0, 405.5, 56.0, 20.0], color: 0, show: Always, keep: true, far: None, min_px: 0.0, pill: false, id: 15, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "q5", pos: [341.0, 438.5], size: 12.0, face: Regular, align: Left, max_w: 14.18, clip: [328.0, 428.5, 56.0, 20.0], color: 0, show: Always, keep: true, far: None, min_px: 0.0, pill: false, id: 16, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "q", pos: [237.0, 143.5], size: 12.0, face: Regular, align: Right, max_w: 7.2200003, clip: [66.0, 78.0, 184.0, 85.0], color: 0, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 17, layer: 2, kind: 7, owner: 1, alpha: 1.0 }
+TextRun { text: "q", pos: [237.0, 256.5], size: 12.0, face: Regular, align: Right, max_w: 7.2200003, clip: [66.0, 191.0, 184.0, 85.0], color: 0, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 18, layer: 2, kind: 7, owner: 1, alpha: 1.0 }
+TextRun { text: "q", pos: [237.0, 369.5], size: 12.0, face: Regular, align: Right, max_w: 7.2200003, clip: [66.0, 304.0, 184.0, 85.0], color: 0, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 19, layer: 2, kind: 7, owner: 1, alpha: 1.0 }
+TextRun { text: "q", pos: [237.0, 482.5], size: 12.0, face: Regular, align: Right, max_w: 7.2200003, clip: [66.0, 417.0, 184.0, 85.0], color: 0, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 20, layer: 2, kind: 7, owner: 1, alpha: 1.0 }
+TextRun { text: "q", pos: [237.0, 595.5], size: 12.0, face: Regular, align: Right, max_w: 7.2200003, clip: [66.0, 530.0, 184.0, 85.0], color: 0, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 21, layer: 2, kind: 7, owner: 1, alpha: 1.0 }
+TextRun { text: "q", pos: [237.0, 708.5], size: 12.0, face: Regular, align: Right, max_w: 7.2200003, clip: [66.0, 643.0, 184.0, 85.0], color: 0, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 22, layer: 2, kind: 7, owner: 1, alpha: 1.0 }

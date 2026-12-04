@@ -1,0 +1,38 @@
+{
+  "name": "rtlv",
+  "displayName": "rtlv",
+  "description": "Tell the rtlv RTL viewer where you are: on save, and with \"Show This Module\".",
+  "publisher": "rtlv",
+  "version": "0.1.0",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "extensionKind": ["workspace"],
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "commands": [
+      { "command": "rtlv.showModule", "title": "Show This Module", "category": "rtlv" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "rtlv.showModule", "when": "resourceExtname =~ /^\\.(sv|svh|v|vh)$/", "group": "navigation" }
+      ]
+    },
+    "configuration": {
+      "title": "rtlv",
+      "properties": {
+        "rtlv.path": {
+          "type": "string",
+          "default": "rtlv",
+          "scope": "machine",
+          "description": "The rtlv command line tool (on the machine that has the sources)."
+        },
+        "rtlv.notifyOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Tell the viewer where you are whenever you save a Verilog file."
+        }
+      }
+    }
+  }
+}

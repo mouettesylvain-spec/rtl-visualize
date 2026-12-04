@@ -99,13 +99,35 @@ pub(crate) struct Inputs {
     env: BTreeMap<String, Option<String>>,
     files: BTreeMap<String, State>,
     libdirs: BTreeMap<String, State>,
+    /// A binary other than the request's that produced the result (helper fallback).
+    #[serde(default)]
+    tool: Option<(String, State)>,
 }
 
 impl Inputs {
+    /// Also depend on the binary at `path`.
+    pub(crate) fn also_ran(mut self, path: &Path) -> Res<Self> {
+        self.tool = Some((path_string(path)?, file_state(path)));
+        Ok(self)
+    }
+
+    /// Every file that existed when the snapshot was taken.
+    pub(crate) fn existing_files(&self) -> impl Iterator<Item = &str> {
+        self.files
+            .iter()
+            .filter(|(_, s)| s.is_some())
+            .map(|(p, _)| p.as_str())
+    }
+
     /// `Ok` if every recorded input is still in its recorded state.
     pub(crate) fn verify(&self, request: &Request) -> Res<()> {
         if self.request != *request {
             return Err("slang binary, arguments or working directory changed".into());
+        }
+        if let Some((p, s)) = &self.tool
+            && file_state(Path::new(p)) != *s
+        {
+            return Err("the fallback slang binary changed".into());
         }
         for (k, v) in &self.env {
             if std::env::var(k).ok() != *v {
@@ -271,6 +293,7 @@ impl Plan {
             env,
             files: out,
             libdirs,
+            tool: None,
         })
     }
 }
@@ -319,7 +342,7 @@ fn settled(p: &Path, started: SystemTime) -> bool {
 }
 
 /// Collect the file names of all `` `include `` directives (comments skipped).
-fn includes(text: &str, out: &mut BTreeSet<String>) -> Res<()> {
+pub(crate) fn includes(text: &str, out: &mut BTreeSet<String>) -> Res<()> {
     if text.contains("__has_include") {
         return Err("uses `__has_include".into());
     }
@@ -504,10 +527,12 @@ impl Args {
         if depth > 16 {
             return Err("command files nested too deeply".into());
         }
-        let text = std::fs::read_to_string(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+        let bytes = std::fs::read(&f).map_err(|e| format!("{}: {e}", f.display()))?;
+        // slang accepts any bytes in comments
+        let text = String::from_utf8_lossy(&bytes);
         self.command_files.push(f);
         let mut tokens = Vec::new();
-        let mut rest = text.as_str();
+        let mut rest: &str = &text;
         loop {
             rest = rest.trim_start();
             if rest.is_empty() {

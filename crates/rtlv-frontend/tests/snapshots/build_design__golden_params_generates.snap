@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### pg_top
-module pg_top (schema v3)
+module pg_top (schema v4)
 key H0
 iface H1
 source <fx>/params_generates/gen.sv:45-45
@@ -28,12 +28,23 @@ conn i0.p2 <- n2[7:0]
 conn i1.p0 <- n0[0:0]
 conn i1.p1 <- n1[3:0]
 conn i1.p2 <- n3[3:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/params_generates/gen.sv:46:23-46:26
+ref n1[7:0] Decl Decl <fx>/params_generates/gen.sv:47:23-47:24
+ref n2[7:0] Decl Decl <fx>/params_generates/gen.sv:48:23-48:24
+ref n3[3:0] Decl Decl <fx>/params_generates/gen.sv:49:23-49:24
+ref n0[0:0] PinIn pin(i0.clk) <fx>/params_generates/gen.sv:52:54-52:57
+ref n1[7:0] PinIn pin(i0.d) <fx>/params_generates/gen.sv:52:63-52:64
+ref n2[7:0] PinOut pin(i0.q) <fx>/params_generates/gen.sv:52:70-52:71
+ref n0[0:0] PinIn pin(i1.clk) <fx>/params_generates/gen.sv:53:54-53:57
+ref n1[3:0] PinIn pin(i1.d) <fx>/params_generates/gen.sv:53:63-53:69
+ref n3[3:0] PinOut pin(i1.q) <fx>/params_generates/gen.sv:53:75-53:76
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [7:0]
 drv n2 InstanceOutput #0 [7:0]
 drv n3 InstanceOutput #1 [3:0]
 ##### pg_grid
-module pg_grid (schema v3)
+module pg_grid (schema v4)
 key H2
 iface H3
 source <fx>/params_generates/gen.sv:26-26
@@ -59,6 +70,21 @@ conn i0.p2 <- n3[15:8]
 conn i1.p0 <- n0[0:0]
 conn i1.p1 <- n3[15:8]
 conn i1.p2 <- n3[7:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/params_generates/gen.sv:27:31-27:34
+ref n1[7:0] Decl Decl <fx>/params_generates/gen.sv:28:31-28:32
+ref n2[7:0] Decl Decl <fx>/params_generates/gen.sv:29:31-29:32
+ref n3[23:0] Decl Decl <fx>/params_generates/gen.sv:31:17-31:18
+ref n3[23:16] Write Assign(0) <fx>/params_generates/gen.sv:32:10-32:14
+ref n1[7:0] Read Assign(0) <fx>/params_generates/gen.sv:32:17-32:18
+ref n0[0:0] PinIn pin(i0.clk) <fx>/params_generates/gen.sv:35:48-35:51
+ref n3[23:16] PinIn pin(i0.d) <fx>/params_generates/gen.sv:35:57-35:61
+ref n3[15:8] PinOut pin(i0.q) <fx>/params_generates/gen.sv:35:67-35:73
+ref n0[0:0] PinIn pin(i1.clk) <fx>/params_generates/gen.sv:38:54-38:57
+ref n3[15:8] PinIn pin(i1.d) <fx>/params_generates/gen.sv:38:63-38:67
+ref n3[7:0] PinOut pin(i1.q) <fx>/params_generates/gen.sv:38:73-38:79
+ref n2[7:0] Write Assign(1) <fx>/params_generates/gen.sv:42:10-42:11
+ref n3[7:0] Read Assign(1) <fx>/params_generates/gen.sv:42:14-42:21
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [7:0]
 drv n2 Assign #1 [7:0]
@@ -68,7 +94,7 @@ drv n3 InstanceOutput #1 [7:0]
 flow n1[7:0] -> n3[23:16] Assign #0
 flow n3[7:0] -> n2[7:0] Assign #1
 ##### pg_row
-module pg_row (schema v3)
+module pg_row (schema v4)
 key H6
 iface H7
 source <fx>/params_generates/gen.sv:13-13
@@ -93,6 +119,21 @@ conn i0.p2 <- n3[15:8]
 conn i1.p0 <- n0[0:0]
 conn i1.p1 <- n3[15:8]
 conn i1.p2 <- n3[7:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/params_generates/gen.sv:14:24-14:27
+ref n1[7:0] Decl Decl <fx>/params_generates/gen.sv:15:24-15:25
+ref n2[7:0] Decl Decl <fx>/params_generates/gen.sv:16:24-16:25
+ref n3[23:0] Decl Decl <fx>/params_generates/gen.sv:18:17-18:18
+ref n3[23:16] Write Assign(0) <fx>/params_generates/gen.sv:19:10-19:14
+ref n1[7:0] Read Assign(0) <fx>/params_generates/gen.sv:19:17-19:18
+ref n0[0:0] PinIn pin(i0.clk) <fx>/params_generates/gen.sv:21:48-21:51
+ref n3[23:16] PinIn pin(i0.d) <fx>/params_generates/gen.sv:21:57-21:61
+ref n3[15:8] PinOut pin(i0.q) <fx>/params_generates/gen.sv:21:67-21:73
+ref n0[0:0] PinIn pin(i1.clk) <fx>/params_generates/gen.sv:21:48-21:51
+ref n3[15:8] PinIn pin(i1.d) <fx>/params_generates/gen.sv:21:57-21:61
+ref n3[7:0] PinOut pin(i1.q) <fx>/params_generates/gen.sv:21:67-21:73
+ref n2[7:0] Write Assign(1) <fx>/params_generates/gen.sv:23:10-23:11
+ref n3[7:0] Read Assign(1) <fx>/params_generates/gen.sv:23:14-23:21
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [7:0]
 drv n2 Assign #1 [7:0]
@@ -102,7 +143,7 @@ drv n3 InstanceOutput #1 [7:0]
 flow n1[7:0] -> n3[23:16] Assign #0
 flow n3[7:0] -> n2[7:0] Assign #1
 ##### pg_cell
-module pg_cell (schema v3)
+module pg_cell (schema v4)
 key H9
 iface H10
 source <fx>/params_generates/gen.sv:1-1
@@ -117,12 +158,19 @@ port 2 q Output ty=2 net=2
 net 0 clk Port ty=1 w=1
 net 1 d Port ty=2 w=8
 net 2 q Port ty=2 w=8
+refs complete
+ref n0[0:0] Decl Decl <fx>/params_generates/gen.sv:2:24-2:27
+ref n1[7:0] Decl Decl <fx>/params_generates/gen.sv:3:24-3:25
+ref n2[7:0] Decl Decl <fx>/params_generates/gen.sv:4:24-4:25
+ref n0[0:0] Sensitivity Process(0) <fx>/params_generates/gen.sv:9:25-9:28
+ref n2[7:0] Write Process(0) <fx>/params_generates/gen.sv:9:30-9:31
+ref n1[7:0] Read Process(0) <fx>/params_generates/gen.sv:9:35-9:36
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [7:0]
 drv n2 Process #0 [7:0]
 flow n1[7:0] -> n2[7:0] ProcessSeq #0
 ##### pg_cell
-module pg_cell (schema v3)
+module pg_cell (schema v4)
 key H11
 iface H10
 source <fx>/params_generates/gen.sv:1-1
@@ -137,12 +185,19 @@ port 2 q Output ty=2 net=2
 net 0 clk Port ty=1 w=1
 net 1 d Port ty=2 w=8
 net 2 q Port ty=2 w=8
+refs complete
+ref n0[0:0] Decl Decl <fx>/params_generates/gen.sv:2:24-2:27
+ref n1[7:0] Decl Decl <fx>/params_generates/gen.sv:3:24-3:25
+ref n2[7:0] Decl Decl <fx>/params_generates/gen.sv:4:24-4:25
+ref n0[0:0] Sensitivity Process(0) <fx>/params_generates/gen.sv:7:25-7:28
+ref n2[7:0] Write Process(0) <fx>/params_generates/gen.sv:7:30-7:31
+ref n1[7:0] Read Process(0) <fx>/params_generates/gen.sv:7:36-7:37
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [7:0]
 drv n2 Process #0 [7:0]
 flow n1[7:0] -> n2[7:0] ProcessSeq #0
 ##### pg_row
-module pg_row (schema v3)
+module pg_row (schema v4)
 key H8
 iface H7
 source <fx>/params_generates/gen.sv:13-13
@@ -171,6 +226,24 @@ conn i1.p2 <- n3[15:8]
 conn i2.p0 <- n0[0:0]
 conn i2.p1 <- n3[15:8]
 conn i2.p2 <- n3[7:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/params_generates/gen.sv:14:24-14:27
+ref n1[7:0] Decl Decl <fx>/params_generates/gen.sv:15:24-15:25
+ref n2[7:0] Decl Decl <fx>/params_generates/gen.sv:16:24-16:25
+ref n3[31:0] Decl Decl <fx>/params_generates/gen.sv:18:17-18:18
+ref n3[31:24] Write Assign(0) <fx>/params_generates/gen.sv:19:10-19:14
+ref n1[7:0] Read Assign(0) <fx>/params_generates/gen.sv:19:17-19:18
+ref n0[0:0] PinIn pin(i0.clk) <fx>/params_generates/gen.sv:21:48-21:51
+ref n3[31:24] PinIn pin(i0.d) <fx>/params_generates/gen.sv:21:57-21:61
+ref n3[23:16] PinOut pin(i0.q) <fx>/params_generates/gen.sv:21:67-21:73
+ref n0[0:0] PinIn pin(i1.clk) <fx>/params_generates/gen.sv:21:48-21:51
+ref n3[23:16] PinIn pin(i1.d) <fx>/params_generates/gen.sv:21:57-21:61
+ref n3[15:8] PinOut pin(i1.q) <fx>/params_generates/gen.sv:21:67-21:73
+ref n0[0:0] PinIn pin(i2.clk) <fx>/params_generates/gen.sv:21:48-21:51
+ref n3[15:8] PinIn pin(i2.d) <fx>/params_generates/gen.sv:21:57-21:61
+ref n3[7:0] PinOut pin(i2.q) <fx>/params_generates/gen.sv:21:67-21:73
+ref n2[7:0] Write Assign(1) <fx>/params_generates/gen.sv:23:10-23:11
+ref n3[7:0] Read Assign(1) <fx>/params_generates/gen.sv:23:14-23:21
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [7:0]
 drv n2 Assign #1 [7:0]
@@ -181,7 +254,7 @@ drv n3 InstanceOutput #2 [7:0]
 flow n1[7:0] -> n3[31:24] Assign #0
 flow n3[7:0] -> n2[7:0] Assign #1
 ##### pg_grid
-module pg_grid (schema v3)
+module pg_grid (schema v4)
 key H4
 iface H5
 source <fx>/params_generates/gen.sv:26-26
@@ -203,6 +276,18 @@ inst 0 u_row gen='row[0].first.u_row' [COLS=1,W=4] resolved key=H12 iface=H13
 conn i0.p0 <- n0[0:0]
 conn i0.p1 <- n3[7:4]
 conn i0.p2 <- n3[3:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/params_generates/gen.sv:27:31-27:34
+ref n1[3:0] Decl Decl <fx>/params_generates/gen.sv:28:31-28:32
+ref n2[3:0] Decl Decl <fx>/params_generates/gen.sv:29:31-29:32
+ref n3[7:0] Decl Decl <fx>/params_generates/gen.sv:31:17-31:18
+ref n3[7:4] Write Assign(0) <fx>/params_generates/gen.sv:32:10-32:14
+ref n1[3:0] Read Assign(0) <fx>/params_generates/gen.sv:32:17-32:18
+ref n0[0:0] PinIn pin(i0.clk) <fx>/params_generates/gen.sv:35:48-35:51
+ref n3[7:4] PinIn pin(i0.d) <fx>/params_generates/gen.sv:35:57-35:61
+ref n3[3:0] PinOut pin(i0.q) <fx>/params_generates/gen.sv:35:67-35:73
+ref n2[3:0] Write Assign(1) <fx>/params_generates/gen.sv:42:10-42:11
+ref n3[3:0] Read Assign(1) <fx>/params_generates/gen.sv:42:14-42:21
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [3:0]
 drv n2 Assign #1 [3:0]
@@ -211,7 +296,7 @@ drv n3 InstanceOutput #0 [3:0]
 flow n1[3:0] -> n3[7:4] Assign #0
 flow n3[3:0] -> n2[3:0] Assign #1
 ##### pg_row
-module pg_row (schema v3)
+module pg_row (schema v4)
 key H12
 iface H13
 source <fx>/params_generates/gen.sv:13-13
@@ -232,6 +317,18 @@ inst 0 u_cell gen='col[0].u_cell' [W=4,INV=1'b0] resolved key=H14 iface=H15
 conn i0.p0 <- n0[0:0]
 conn i0.p1 <- n3[7:4]
 conn i0.p2 <- n3[3:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/params_generates/gen.sv:14:24-14:27
+ref n1[3:0] Decl Decl <fx>/params_generates/gen.sv:15:24-15:25
+ref n2[3:0] Decl Decl <fx>/params_generates/gen.sv:16:24-16:25
+ref n3[7:0] Decl Decl <fx>/params_generates/gen.sv:18:17-18:18
+ref n3[7:4] Write Assign(0) <fx>/params_generates/gen.sv:19:10-19:14
+ref n1[3:0] Read Assign(0) <fx>/params_generates/gen.sv:19:17-19:18
+ref n0[0:0] PinIn pin(i0.clk) <fx>/params_generates/gen.sv:21:48-21:51
+ref n3[7:4] PinIn pin(i0.d) <fx>/params_generates/gen.sv:21:57-21:61
+ref n3[3:0] PinOut pin(i0.q) <fx>/params_generates/gen.sv:21:67-21:73
+ref n2[3:0] Write Assign(1) <fx>/params_generates/gen.sv:23:10-23:11
+ref n3[3:0] Read Assign(1) <fx>/params_generates/gen.sv:23:14-23:21
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [3:0]
 drv n2 Assign #1 [3:0]
@@ -240,7 +337,7 @@ drv n3 InstanceOutput #0 [3:0]
 flow n1[3:0] -> n3[7:4] Assign #0
 flow n3[3:0] -> n2[3:0] Assign #1
 ##### pg_cell
-module pg_cell (schema v3)
+module pg_cell (schema v4)
 key H14
 iface H15
 source <fx>/params_generates/gen.sv:1-1
@@ -255,6 +352,13 @@ port 2 q Output ty=2 net=2
 net 0 clk Port ty=1 w=1
 net 1 d Port ty=2 w=4
 net 2 q Port ty=2 w=4
+refs complete
+ref n0[0:0] Decl Decl <fx>/params_generates/gen.sv:2:24-2:27
+ref n1[3:0] Decl Decl <fx>/params_generates/gen.sv:3:24-3:25
+ref n2[3:0] Decl Decl <fx>/params_generates/gen.sv:4:24-4:25
+ref n0[0:0] Sensitivity Process(0) <fx>/params_generates/gen.sv:9:25-9:28
+ref n2[3:0] Write Process(0) <fx>/params_generates/gen.sv:9:30-9:31
+ref n1[3:0] Read Process(0) <fx>/params_generates/gen.sv:9:35-9:36
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [3:0]
 drv n2 Process #0 [3:0]

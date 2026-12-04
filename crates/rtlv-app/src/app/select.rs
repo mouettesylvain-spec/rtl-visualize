@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use egui::{Align2, Margin, Rect, RichText, Ui, vec2};
-use rtlv_db::{InstId, ModuleKey, PortId};
+use rtlv_db::{Design, InstId, ModuleKey, PortId};
 use rtlv_heur::{RuleCandidate, RuleForm, RuleSpec};
 use rtlv_render::Id;
 use rtlv_scene::{IdTarget, ModuleScene};
@@ -13,6 +13,7 @@ use rtlv_scene::{IdTarget, ModuleScene};
 use super::{App, Cmd, Out};
 use crate::editor::Layer;
 use crate::pipeline::Req;
+use crate::remap;
 use crate::state::NodePath;
 use crate::widgets::{card, chip, dim, elide, floating, primary_button, strong};
 
@@ -255,6 +256,60 @@ impl App {
     pub fn clear_signal_selection(&mut self) {
         self.picked = Selection::default();
         self.dialog = None;
+    }
+
+    /// Carry the signal selection over to another version of the design, by names.
+    pub(super) fn remap_selection(
+        &mut self,
+        from: (&Design, ModuleKey),
+        to: (&Design, ModuleKey),
+        same_root: bool,
+    ) {
+        let old = std::mem::take(&mut self.picked);
+        if old.is_empty() || !same_root {
+            return;
+        }
+        let Some(path) = remap::map_whole(from, to, &old.path) else {
+            return;
+        };
+        let (Some(was), Some(is)) = (
+            remap::module_at(from.0, from.1, &old.path),
+            remap::module_at(to.0, to.1, &path),
+        ) else {
+            return;
+        };
+        let inst = |i: Option<u32>| match i {
+            None => Some(None),
+            Some(i) => remap::same_instance(&was, &is, i).map(Some),
+        };
+        let mut new = Selection {
+            path: path.clone(),
+            ..Selection::default()
+        };
+        for ((i, name), _) in old.ports {
+            let Some(j) = inst(i) else { continue };
+            let mut at = path.clone();
+            at.extend(j);
+            let Some(db) = remap::module_at(to.0, to.1, &at) else {
+                continue;
+            };
+            let Some(port) = remap::port_named(&db, &name) else {
+                continue;
+            };
+            if let Some(m) = old.modules.get(&i) {
+                new.modules.insert(
+                    j,
+                    PickModule {
+                        label: m.label.clone(),
+                        def_name: db.def_name().to_owned(),
+                        key: db.key(),
+                    },
+                );
+                new.ports.insert((j, name), port);
+            }
+        }
+        new.target = old.target.and_then(inst);
+        self.picked = new;
     }
 
     /// Selected signals of the module a bundle would be made in.

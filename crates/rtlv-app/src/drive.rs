@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, ViewportCommand, pos2};
 
-use crate::app::App;
+use crate::app::{App, ConvTab, conventions_viewport};
 use crate::canvas::{CanvasCmd, CanvasEvent};
-use crate::editor::Layer;
+use crate::editor::{EditorAction, Layer};
 use crate::state::{Action, BuildState, ThemePref};
 
 /// A step that never finishes aborts the run after this long.
@@ -31,7 +31,22 @@ pub enum Step {
     /// Switch the trace highlight to include (or not) the downstream cone.
     Downstream(bool),
     Theme(ThemePref),
+    /// Open / close the conventions window.
     Editor,
+    /// Conventions window: its tab, the selected rule, the rule in the form, an unsaved change
+    /// of its minimum, the answer to a conflict (`true`: keep), copy / move a rule, undo.
+    ConvTab(ConvTab),
+    ConvSelect(Layer, String),
+    ConvEdit(Layer, String),
+    ConvMin(usize),
+    ConvResolve(bool),
+    ConvCopy(Layer, String, Layer),
+    ConvMove(Layer, String, Layer),
+    ConvUndo,
+    /// Draw the conventions window inside the main one (it can then be captured by `shot`).
+    Embed(bool),
+    /// Copy the first file over the second (no build is awaited; see `put`).
+    CopyFile(PathBuf, PathBuf),
     Search(String),
     ExpandAll,
     /// Drag the named box or boundary tag by `(dx, dy)` logical pixels.
@@ -58,8 +73,37 @@ pub enum Step {
     /// (`param NAME`).
     Unfold(String),
     Fit,
+    /// Save: copy the first file over the second, wait for the build it causes (live
+    /// sessions) and report how long that took.
+    Put(PathBuf, PathBuf),
+    ShowAnyway,
+    /// Switch "Follow edits".
+    Follow(bool),
+    /// The "Show" button of the new-items chip.
+    ShowNew,
+    /// Show the top with this name.
+    Top(String),
+    /// Add the first file that is not in the filelist.
+    AddFile,
+    Problems,
     Fullscreen(bool),
     Maximize(bool),
+    /// Click the wire, rail or stub of this net of the focus module.
+    Net(String),
+    /// The signal panel: the drivers-and-loads tab, the member shown, follow / open the n-th
+    /// code entry.
+    Rows(bool),
+    Member(usize),
+    Code(usize),
+    OpenCode(usize),
+    /// The Issues list: `None` closes it, else whether it covers the whole design.
+    Issues(Option<bool>),
+    /// Go to the first listed issue with this name.
+    Issue(String),
+    /// Switch the unconnected markers.
+    Markers,
+    /// Rest the pointer on the named item.
+    Hover(String),
     /// Raw input at logical positions.
     Pointer(f32, f32),
     Mouse(f32, f32),
@@ -78,6 +122,24 @@ fn numbers<const N: usize>(s: &str) -> Result<[f32; N], String> {
         .map(|x| x.trim().parse().map_err(|_| format!("bad number `{x}`")))
         .collect::<Result<_, _>>()?;
     v.try_into().map_err(|_| format!("`{s}` needs {N} numbers"))
+}
+
+fn rule_of(s: &str) -> Result<(Layer, String), String> {
+    let (l, n) = s.split_once(':').ok_or("LAYER:NAME")?;
+    Ok((any_layer(l)?, n.to_owned()))
+}
+
+fn any_layer(s: &str) -> Result<Layer, String> {
+    match s {
+        "preset" => Ok(Layer::Preset),
+        s => layer(s),
+    }
+}
+
+fn transfer(s: &str) -> Result<(Layer, String, Layer), String> {
+    let (rule, to) = s.rsplit_once(':').ok_or("LAYER:NAME:TO")?;
+    let (from, name) = rule_of(rule)?;
+    Ok((from, name, layer(to)?))
 }
 
 fn layer(s: &str) -> Result<Layer, String> {
@@ -116,6 +178,46 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
                 t => return Err(format!("unknown theme `{t}`")),
             }),
             "editor" => Step::Editor,
+            "convtab" => {
+                let v = need()?;
+                Step::ConvTab(
+                    ConvTab::ALL
+                        .into_iter()
+                        .find(|t| {
+                            t.label()
+                                .split(' ')
+                                .next()
+                                .unwrap_or("")
+                                .eq_ignore_ascii_case(&v)
+                        })
+                        .ok_or_else(|| format!("unknown tab `{v}`"))?,
+                )
+            }
+            "convselect" => {
+                let (l, n) = rule_of(&need()?)?;
+                Step::ConvSelect(l, n)
+            }
+            "convedit" => {
+                let (l, n) = rule_of(&need()?)?;
+                Step::ConvEdit(l, n)
+            }
+            "convmin" => Step::ConvMin(numbers::<1>(&need()?)?[0] as usize),
+            "convresolve" => Step::ConvResolve(need()? == "mine"),
+            "convcopy" => {
+                let (a, n, b) = transfer(&need()?)?;
+                Step::ConvCopy(a, n, b)
+            }
+            "convmove" => {
+                let (a, n, b) = transfer(&need()?)?;
+                Step::ConvMove(a, n, b)
+            }
+            "convundo" => Step::ConvUndo,
+            "embed" => Step::Embed(need()? == "on"),
+            "copyfile" => {
+                let v = need()?;
+                let (from, to) = v.split_once(',').ok_or("copyfile=FROM,TO")?;
+                Step::CopyFile(from.into(), to.into())
+            }
             "search" => Step::Search(need()?),
             "expand" => Step::ExpandAll,
             "move" => {
@@ -146,12 +248,37 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
             "merged" => Step::Merged(numbers::<1>(&need()?)?[0] as usize),
             "unfold" => Step::Unfold(need()?),
             "fit" => Step::Fit,
+            "put" => {
+                let v = need()?;
+                let (from, to) = v.split_once(',').ok_or("put=FROM,TO")?;
+                Step::Put(from.into(), to.into())
+            }
+            "showanyway" => Step::ShowAnyway,
+            "follow" => Step::Follow(need()? == "on"),
+            "chip" => Step::ShowNew,
+            "top" => Step::Top(need()?),
+            "addfile" => Step::AddFile,
+            "problems" => Step::Problems,
             "fullscreen" => Step::Fullscreen(true),
             "maximize" => Step::Maximize(true),
             "windowed" => {
                 out.push(Step::Fullscreen(false));
                 Step::Maximize(false)
             }
+            "net" => Step::Net(need()?),
+            "rows" => Step::Rows(need()? == "on"),
+            "member" => Step::Member(numbers::<1>(&need()?)?[0] as usize),
+            "code" => Step::Code(numbers::<1>(&need()?)?[0] as usize),
+            "opencode" => Step::OpenCode(numbers::<1>(&need()?)?[0] as usize),
+            "issues" => Step::Issues(match need()?.as_str() {
+                "module" => Some(false),
+                "design" => Some(true),
+                "off" => None,
+                v => return Err(format!("issues=module|design|off, not `{v}`")),
+            }),
+            "issue" => Step::Issue(need()?),
+            "markers" => Step::Markers,
+            "hover" => Step::Hover(need()?),
             "pointer" => {
                 let [x, y] = numbers(&need()?)?;
                 Step::Pointer(x, y)
@@ -212,6 +339,8 @@ pub struct Driven {
     calm: u32,
     idle_from: Option<u64>,
     shot_asked: bool,
+    /// Builds and swaps seen when the running `put` step saved.
+    saved: Option<(usize, usize)>,
 }
 
 impl Driven {
@@ -226,6 +355,7 @@ impl Driven {
             calm: 0,
             idle_from: None,
             shot_asked: false,
+            saved: None,
         }
     }
 
@@ -236,6 +366,7 @@ impl Driven {
         self.calm = 0;
         self.idle_from = None;
         self.shot_asked = false;
+        self.saved = None;
     }
 
     fn click_item(&mut self, name: &str, double: bool) {
@@ -308,12 +439,17 @@ impl Driven {
         }
         match step {
             Step::Settle => {
+                // a live session goes on after a failed first build: that is a settled view too
+                let mut waiting = false;
                 if let BuildState::Failed { message, .. } = &self.app.state.build {
-                    eprintln!("rtlv: script: build failed: {message}");
-                    std::process::exit(1);
+                    let Some(live) = self.app.live_info() else {
+                        eprintln!("rtlv: script: build failed: {message}");
+                        std::process::exit(1);
+                    };
+                    waiting = !live.building;
                 }
                 let moving = self.app.view_info().is_some_and(|v| v.animating);
-                self.calm = if self.app.is_ready() && !moving {
+                self.calm = if (self.app.is_ready() || waiting) && !moving {
                     self.calm + 1
                 } else {
                     0
@@ -348,6 +484,38 @@ impl Driven {
                 }
                 return; // must not ask for frames
             }
+            Step::Put(from, to) => match (self.saved, self.app.live_info()) {
+                (_, None) => {
+                    eprintln!("rtlv: script: `put` needs a live session");
+                    std::process::exit(1);
+                }
+                (None, Some(i)) => {
+                    if let Err(e) = std::fs::copy(&from, &to) {
+                        eprintln!("rtlv: script: cannot copy to {}: {e}", to.display());
+                        std::process::exit(1);
+                    }
+                    self.saved = Some((i.builds, i.swaps));
+                    self.started = Instant::now();
+                }
+                (Some((builds, swaps)), Some(i)) => {
+                    if i.builds > builds && !i.building && !i.pending {
+                        println!(
+                            "live: save of {} handled in {} ms: {}, errors/warnings {}, held {:?}, failure {:?}",
+                            to.display(),
+                            self.started.elapsed().as_millis(),
+                            if i.swaps > swaps {
+                                "view updated"
+                            } else {
+                                "view kept"
+                            },
+                            i.diagnostics.len(),
+                            i.held,
+                            i.failure
+                        );
+                        self.next();
+                    }
+                }
+            },
             Step::Report => {
                 let (screen, ppp, inner, full) = ctx.input(|i| {
                     (
@@ -368,11 +536,38 @@ impl Driven {
                     self.app.selected_signals(),
                     self.app.notice
                 );
+                let conv = ctx.input(|i| {
+                    i.raw
+                        .viewports
+                        .get(&conventions_viewport())
+                        .map(|v| (v.title.clone(), v.inner_rect, v.focused))
+                });
+                println!(
+                    "report: conventions open {} embedded {} window {conv:?} conflict {:?}",
+                    self.app.editor_open,
+                    ctx.embed_viewports(),
+                    self.app.form_conflict()
+                );
                 println!(
                     "report: focus {:?} selection {:?} info {:?}",
                     self.app.state.focus(),
                     self.app.state.selection(),
                     self.app.info_rect.map(|r| r.width())
+                );
+                if let Some(t) = self.app.tops() {
+                    println!(
+                        "report: tops {:?} orphans {:?} dropped {:?}",
+                        self.app.root_names(),
+                        t.orphans,
+                        t.dropped
+                    );
+                }
+                println!(
+                    "report: chip {:?} new marks {} socket {:?} editor server {:?}",
+                    self.app.chip(),
+                    self.app.new_marks().len(),
+                    self.app.notify_socket(),
+                    self.app.editor_server()
                 );
                 for (i, r) in self.app.suggestion_rows().iter().enumerate().take(12) {
                     println!("report: suggestion {i} {} {:?}", r.suggestion.name, r.names);
@@ -434,15 +629,99 @@ impl Driven {
                         let open = !self.app.editor_open;
                         self.app.set_editor_open(open);
                     }
+                    Step::ConvTab(t) => self.app.set_conventions_tab(t),
+                    Step::ConvSelect(l, n) => self.app.select_rule(l, &n),
+                    Step::ConvEdit(l, n) => self.app.edit_rule(l, &n),
+                    Step::ConvMin(n) => self.app.form.min_members = n,
+                    Step::ConvResolve(keep) => self.app.resolve_conflict(keep),
+                    Step::ConvCopy(from, name, to) => {
+                        let a = EditorAction::Copy {
+                            from,
+                            name,
+                            to,
+                            replace: false,
+                        };
+                        if let Err(e) = self.app.editor_action(a) {
+                            eprintln!("rtlv: script: {e}");
+                        }
+                    }
+                    Step::ConvMove(from, name, to) => {
+                        let a = EditorAction::Move {
+                            from,
+                            name,
+                            to,
+                            replace: false,
+                        };
+                        if let Err(e) = self.app.editor_action(a) {
+                            eprintln!("rtlv: script: {e}");
+                        }
+                    }
+                    Step::ConvUndo => self.app.undo_conventions(),
+                    Step::Embed(on) => ctx.set_embed_viewports(on),
+                    Step::CopyFile(from, to) => {
+                        if let Err(e) = std::fs::copy(&from, &to) {
+                            eprintln!("rtlv: script: cannot copy to {}: {e}", to.display());
+                            std::process::exit(1);
+                        }
+                    }
                     Step::Search(q) => {
                         self.app.dispatch(Action::OpenSearch);
                         self.app.dispatch(Action::SetSearchQuery(q));
                     }
                     Step::ExpandAll => self.app.expand_all_bundles(),
+                    Step::Follow(on) => {
+                        if self.app.state.session.follow != on {
+                            self.app.dispatch(Action::ToggleFollow);
+                        }
+                    }
+                    Step::ShowNew => self.app.show_new(),
+                    Step::Top(name) => {
+                        match self.app.root_names().iter().position(|n| *n == name) {
+                            Some(i) => self.app.dispatch(Action::SwitchRoot(i)),
+                            None => eprintln!("rtlv: script: no top `{name}`"),
+                        }
+                    }
                     Step::Fullscreen(b) => {
                         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(b));
                     }
                     Step::Maximize(b) => ctx.send_viewport_cmd(ViewportCommand::Maximized(b)),
+                    Step::Net(n) => match self.app.net_item(&n) {
+                        Some(id) => self.app.inject_canvas_event(CanvasEvent::Click(id)),
+                        None => eprintln!("rtlv: script: no net `{n}` in the view"),
+                    },
+                    Step::Rows(on) => self.app.dispatch(Action::SetTraceRows(on)),
+                    Step::Member(i) => self.app.pick_member(i),
+                    Step::Code(i) => self.app.activate_code_entry(i),
+                    Step::OpenCode(i) => match self.app.code().and_then(|c| c.entry(i)).cloned() {
+                        Some(e) => self.app.open_in_editor(&e.file, e.line, e.col),
+                        None => eprintln!("rtlv: script: no code entry #{i}"),
+                    },
+                    Step::Issues(scope) => {
+                        self.app.show_issues(scope.is_some());
+                        self.app.set_issue_scope(scope == Some(true));
+                    }
+                    Step::Issue(n) => {
+                        let lists = [
+                            self.app.module_issues().map(|m| &m.issues),
+                            self.app.design_issues().map(|d| &d.issues),
+                        ];
+                        let found = lists
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                            .find(|i| i.name == n)
+                            .cloned();
+                        match found {
+                            Some(i) => self.app.focus_issue(i),
+                            None => eprintln!("rtlv: script: no issue `{n}` listed"),
+                        }
+                    }
+                    Step::Markers => self.app.dispatch(Action::ToggleMarkers),
+                    Step::Hover(n) => {
+                        if let Some(r) = self.item(&n) {
+                            self.pointer(&[r.center() - egui::vec2(3.0, 0.0), r.center()], false);
+                        }
+                    }
                     Step::Pointer(x, y) => self.pointer(&[pos2(x, y)], false),
                     Step::Mouse(x, y) => self.pointer(&[pos2(x, y)], true),
                     Step::Drag(a, b, c, d) => self.drag(pos2(a, b), pos2(c, d), Modifiers::NONE),
@@ -507,6 +786,18 @@ impl Driven {
                     },
                     Step::Unfold(k) => self.app.toggle_long(&k),
                     Step::Fit => self.app.inject_canvas_command(CanvasCmd::Fit),
+                    Step::ShowAnyway => self.app.show_anyway(),
+                    Step::AddFile => {
+                        match self
+                            .app
+                            .live_info()
+                            .and_then(|i| i.unlisted.first().cloned())
+                        {
+                            Some(f) => self.app.add_file_for_session(f),
+                            None => eprintln!("rtlv: script: no unlisted file"),
+                        }
+                    }
+                    Step::Problems => self.app.toggle_problems(),
                     Step::Wheel(x, y, d) => {
                         self.pointer(&[pos2(x, y)], false);
                         let wheel = Event::MouseWheel {
@@ -572,6 +863,15 @@ mod tests {
             ]
         );
         assert_eq!(parse_script("").unwrap(), vec![Step::Settle]);
+        assert_eq!(
+            parse_script("put=a/x.sv,b/y.sv").unwrap()[1],
+            Step::Put("a/x.sv".into(), "b/y.sv".into())
+        );
+        assert!(parse_script("put=a").is_err());
+        assert!(matches!(
+            parse_script("showanyway").unwrap()[1],
+            Step::ShowAnyway
+        ));
         assert!(parse_script("bogus").is_err());
         assert!(parse_script("dive").is_err());
         assert!(parse_script("drag=1,2").is_err());

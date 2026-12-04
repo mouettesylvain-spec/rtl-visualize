@@ -19,6 +19,19 @@ pub(crate) struct Cue {
     pub net: Option<NetId>,
     /// Tied to a constant rather than driven by or feeding logic.
     pub constant: bool,
+    /// A remark (`2 of 8 open`), not a way through logic: drawn without the arrow.
+    pub note: bool,
+}
+
+impl Cue {
+    pub fn note(text: String, net: Option<NetId>) -> Cue {
+        Cue {
+            text,
+            net,
+            constant: false,
+            note: true,
+        }
+    }
 }
 
 /// Drawing identity of a net: `(representative net, bit offset inside it)`.
@@ -213,6 +226,7 @@ impl<'a> Logic<'a> {
             text,
             net: Some(first.net),
             constant: false,
+            note: false,
         })
     }
 
@@ -224,6 +238,7 @@ impl<'a> Logic<'a> {
                 text: if flagged { "expr" } else { "const" }.to_string(),
                 net: None,
                 constant: !flagged,
+                note: false,
             });
         }
         let busy = slices.iter().any(|s| {
@@ -261,6 +276,7 @@ impl<'a> Logic<'a> {
                 text: format!("{arrow}{text}"),
                 net: Some(net),
                 constant: false,
+                note: false,
             });
         }
         // driven by an assignment without any net operand
@@ -268,6 +284,7 @@ impl<'a> Logic<'a> {
             text: "const".to_string(),
             net: Some(net),
             constant: true,
+            note: false,
         })
     }
 }

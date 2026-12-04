@@ -237,3 +237,47 @@ fn t7a_recursive_and_interfaces() {
         assert!(n.iter().any(|x| x.starts_with("im_bus(AW=4,DW=8")), "{n:?}");
     }
 }
+
+/// Why an open pin written `.y()` cannot be located at the connection (T29): slang's
+/// AST JSON gives such a connection its port and nothing else, no expression and no
+/// source range. If this fails, slang has started to say where it is.
+#[test]
+fn slang_gives_no_location_for_an_open_pin() {
+    let Ok(runner) = SlangRunner::locate() else {
+        eprintln!("SKIP: slang not available");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("o.sv");
+    std::fs::write(
+        &file,
+        "module leaf (input logic a, output logic y);\n  assign y = a;\nendmodule\nmodule top (input logic a);\n  leaf u (\n    .a(a),\n    .y()\n  );\nendmodule\n",
+    )
+    .unwrap();
+    let ast = runner
+        .run_ast_json(&SlangConfig {
+            files: vec![file],
+            top: Some("top".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    fn find<'a>(m: &'a rtlv_frontend::Member, name: &str) -> Option<&'a rtlv_frontend::Member> {
+        if m.kind == "Instance" && m.name == name {
+            return Some(m);
+        }
+        m.body_node()
+            .into_iter()
+            .chain(&m.members)
+            .find_map(|c| find(c, name))
+    }
+    let u = find(&ast.design, "u").expect("instance u");
+    let [a, y] = &u.connections[..] else {
+        panic!("{:?}", u.connections);
+    };
+    assert!(
+        a.expr
+            .as_deref()
+            .is_some_and(|e| e.source_line_start == Some(6))
+    );
+    assert!(y.expr.is_none() && y.source_line.is_none() && y.source_line_start.is_none());
+}

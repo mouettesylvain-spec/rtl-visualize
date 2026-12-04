@@ -1,9 +1,17 @@
 use crate::ast::AstJson;
-use crate::diag::{Severity, parse_diagnostics};
+use crate::diag::{Diagnostic, Severity, parse_diagnostics};
 use crate::error::FrontendError;
+use crate::guard::{Breach, Limits};
+use crate::proc::{CancelToken, Output, RunError, run_killable, run_limited};
+use crate::toolchain::{crash, first_line};
+use crate::utf8;
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::ExitStatus;
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 pub const DEFAULT_SLANG_PATH: &str = "/mnt/d/visualizer/slang/build/bin/slang";
 
@@ -100,6 +108,8 @@ pub fn resolve_slang_from_env() -> Result<PathBuf, FrontendError> {
     )
 }
 
+/// One slang binary. [`SlangRunner::locate`] is stock slang; whole-design and live
+/// builds additionally use the `rtlv-slang` helper (ADR-0010).
 #[derive(Debug, Clone)]
 pub struct SlangRunner {
     pub path: PathBuf,
@@ -112,51 +122,158 @@ impl SlangRunner {
         Self::at(resolve_slang_from_env()?)
     }
 
+    /// `slang --version` is queried once per process for each binary (path, size, mtime);
+    /// `version` is its first line.
     pub fn at(path: PathBuf) -> Result<Self, FrontendError> {
-        let out = Command::new(&path)
-            .arg("--version")
-            .output()
-            .map_err(|source| FrontendError::Spawn {
-                path: path.clone(),
-                source,
-            })?;
-        let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        Ok(Self { path, version })
+        match query_version(&path, &CancelToken::new()) {
+            Ok((_, text)) => Ok(Self {
+                version: first_line(&text),
+                path,
+            }),
+            Err(RunError::Spawn(source)) => Err(FrontendError::Spawn { path, source }),
+            Err(RunError::Cancelled) => Err(FrontendError::Build("cancelled".into())),
+        }
     }
 
     /// Run slang with `--ast-json`; errors (non-zero exit) become `FrontendError::Slang`.
     pub fn run_ast_json(&self, config: &SlangConfig) -> Result<AstJson, FrontendError> {
+        self.run(config)?.into_ast()
+    }
+
+    /// Run slang and keep what it left behind.
+    pub(crate) fn run(&self, config: &SlangConfig) -> Result<SlangRun, FrontendError> {
+        self.run_within(config, Limits::from_env())
+    }
+
+    pub(crate) fn run_within(
+        &self,
+        config: &SlangConfig,
+        limits: Limits,
+    ) -> Result<SlangRun, FrontendError> {
         let dir = tempfile::Builder::new().prefix("rtlv-slang-").tempdir()?;
         let json_path = dir.path().join("ast.json");
-        let out = Command::new(&self.path)
-            .args(config.argv(&json_path))
-            .output()
-            .map_err(|source| FrontendError::Spawn {
+        let out = run_limited(
+            &self.path,
+            &config.argv(&json_path),
+            &CancelToken::new(),
+            limits,
+            false,
+        )
+        .map_err(|e| match e {
+            RunError::Spawn(source) => FrontendError::Spawn {
                 path: self.path.clone(),
                 source,
-            })?;
-        let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-        text.push('\n');
-        text.push_str(&String::from_utf8_lossy(&out.stderr));
-        let mut diagnostics = parse_diagnostics(&text);
-        if !out.status.success() {
-            if !diagnostics.iter().any(|d| d.severity == Severity::Error) {
-                diagnostics.push(crate::diag::Diagnostic {
-                    severity: Severity::Error,
-                    file: None,
-                    line: 0,
-                    col: 0,
-                    msg: format!("slang exited with {}: {}", out.status, text.trim()),
-                });
-            }
-            return Err(FrontendError::Slang { diagnostics });
-        }
-        let bytes = std::fs::read(&json_path)?;
-        let mut ast: AstJson = serde_json::from_slice(&bytes)?;
-        ast.diagnostics = diagnostics;
-        ast.slang_version = self.version.clone();
-        Ok(ast)
+            },
+            RunError::Cancelled => FrontendError::Build("cancelled".into()),
+        })?;
+        let diagnostics = run_diagnostics(&out);
+        let ast = out.status.success().then(|| {
+            let bytes = std::fs::read(&json_path)?;
+            let mut ast = parse_json(&bytes)?;
+            ast.slang_version = self.version.clone();
+            Ok(ast)
+        });
+        Ok(SlangRun {
+            status: out.status,
+            stopped: out.breach.is_some(),
+            diagnostics,
+            ast,
+        })
     }
+}
+
+fn parse_json(bytes: &[u8]) -> Result<AstJson, serde_json::Error> {
+    serde_json::from_slice(bytes).or_else(|e| match utf8::decode(bytes) {
+        Cow::Owned(text) => serde_json::from_str(&text),
+        Cow::Borrowed(_) => Err(e),
+    })
+}
+
+/// Outcome of one batch run.
+pub(crate) struct SlangRun {
+    status: ExitStatus,
+    /// Killed for exceeding a resource limit: no other binary would do better.
+    stopped: bool,
+    diagnostics: Vec<Diagnostic>,
+    /// The parsed output of a successful run.
+    ast: Option<Result<AstJson, FrontendError>>,
+}
+
+impl SlangRun {
+    /// Why this run, had it been the helper's, calls for stock slang.
+    pub(crate) fn fault(&self) -> Option<String> {
+        if self.stopped {
+            return None;
+        }
+        crash(self.status, &self.diagnostics).or_else(|| match &self.ast {
+            Some(Err(e)) => Some(format!("unusable output: {e}")),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn into_ast(self) -> Result<AstJson, FrontendError> {
+        match self.ast {
+            Some(r) => r.map(|mut ast| {
+                ast.diagnostics = self.diagnostics;
+                ast
+            }),
+            None => Err(FrontendError::Slang {
+                diagnostics: self.diagnostics,
+            }),
+        }
+    }
+}
+
+/// Diagnostics of one slang run; a failed run always has at least one error. A run
+/// stopped at a resource limit has that as its first.
+pub(crate) fn run_diagnostics(out: &Output) -> Vec<Diagnostic> {
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push('\n');
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    let mut diagnostics = parse_diagnostics(&text);
+    if let Some(b) = &out.breach {
+        diagnostics.insert(0, b.diagnostic(&text));
+    } else if !out.status.success() && !diagnostics.iter().any(|d| d.severity == Severity::Error) {
+        diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            file: None,
+            line: 0,
+            col: 0,
+            msg: format!("slang exited with {}: {}", out.status, text.trim()),
+        });
+    }
+    diagnostics
+}
+
+/// What to call a run that was stopped.
+pub(crate) fn stopped_message(b: &Breach) -> &'static str {
+    match b {
+        Breach::Time { .. } => "slang was stopped: time limit exceeded",
+        _ => "slang was stopped: memory limit exceeded",
+    }
+}
+
+type Binary = (PathBuf, u64, Option<SystemTime>);
+
+/// Cached `--version`: (succeeded, whole output). Only successful queries are remembered.
+pub(crate) fn query_version(path: &Path, cancel: &CancelToken) -> Result<(bool, String), RunError> {
+    static CACHE: Mutex<Option<HashMap<Binary, String>>> = Mutex::new(None);
+    let meta = std::fs::metadata(path).ok();
+    let id: Binary = (
+        path.to_path_buf(),
+        meta.as_ref().map_or(0, |m| m.len()),
+        meta.and_then(|m| m.modified().ok()),
+    );
+    let lock = || CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = lock().as_ref().and_then(|c| c.get(&id)) {
+        return Ok((true, v.clone()));
+    }
+    let out = run_killable(path, &["--version".into()], cancel)?;
+    let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if out.status.success() {
+        lock().get_or_insert_default().insert(id, version.clone());
+    }
+    Ok((out.status.success(), version))
 }
 
 #[cfg(test)]

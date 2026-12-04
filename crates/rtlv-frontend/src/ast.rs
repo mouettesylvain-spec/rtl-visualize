@@ -1,6 +1,7 @@
+use crate::canon::canonical_constant;
 use crate::diag::Diagnostic;
 use serde::Deserialize;
-use serde::de::{self, Deserializer, MapAccess, Visitor};
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::fmt;
 
 /// Minimal typed view of slang's `--ast-json` output. Unknown fields are ignored.
@@ -75,18 +76,26 @@ impl<'de> Deserialize<'de> for Val {
     }
 }
 
-/// A string-typed field that tolerates (ignores) non-string JSON.
-fn lenient_string<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    Ok(match Option::<Val>::deserialize(d)? {
-        Some(Val::Str(s)) => Some(s),
-        _ => None,
-    })
+/// Which JSON key an entry of [`Member::extra`] came from, as far as its use matters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Via {
+    #[default]
+    Other,
+    /// `iff`, `cond`, `stopExpr`, `condition`: read as a condition.
+    Condition,
+    /// `target` of an event trigger.
+    Target,
+    /// `lvalue` (release/deassign) and `arrayRef` (foreach): not understood.
+    Unclear,
 }
 
 /// One generic slang AST node: symbols (members), expressions and statements share this
 /// "fat" struct so parsing is a single streaming serde pass (no intermediate `Value`).
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
+///
+/// Parsing never rejects a field for its type, and no node is discarded: whatever is
+/// nested under an unknown key (or has an unexpected shape) ends up in [`Member::extra`],
+/// so that reference capture can see every symbol use.
+#[derive(Debug, Default)]
 pub struct Member {
     pub name: String,
     pub kind: String,
@@ -97,41 +106,50 @@ pub struct Member {
     pub addr: Option<u64>,
     pub members: Vec<Member>,
     pub value: Option<Val>,
-    #[serde(rename = "type", deserialize_with = "lenient_string")]
+    /// `type`
     pub ty: Option<String>,
-    #[serde(rename = "isPort")]
     pub is_port: bool,
-    #[serde(rename = "isLocal")]
     pub is_local: bool,
-    #[serde(rename = "isUninstantiated")]
     pub is_uninstantiated: bool,
-    #[serde(rename = "constructIndex")]
     pub construct_index: Option<u64>,
-    #[serde(rename = "definitionName")]
+    /// Nets slang declared implicitly.
+    pub is_implicit: bool,
+    /// What slang kept of an `Invalid` node.
+    pub child: Option<Val>,
+    /// Set by live builds: something below this member was `Invalid`.
+    pub damaged: bool,
     pub definition_name: Option<String>,
+    /// `InstanceBody`: `"<addr> <name>"` of its definition.
+    pub definition: Option<String>,
+    /// `Definition`: `Module`, `Interface`, `Program`.
+    pub definition_kind: Option<String>,
     // ---- ports / symbols
     pub direction: Option<String>,
-    #[serde(rename = "internalSymbol")]
     pub internal_symbol: Option<String>,
     pub symbol: Option<String>,
     pub constant: Option<Val>,
     pub initializer: Option<Box<Member>>,
     pub source_line_start: Option<u32>,
     pub source_file_start: Option<String>,
+    pub source_column_start: Option<u32>,
+    pub source_line_end: Option<u32>,
+    pub source_column_end: Option<u32>,
+    /// The source range ends in another file than it starts in.
+    pub end_elsewhere: bool,
     /// `TypeAlias` target type string.
     pub target: Option<String>,
     /// `EnumType` base type string.
-    #[serde(rename = "baseType")]
     pub base_type: Option<String>,
-    #[serde(rename = "interfaceDef")]
     pub interface_def: Option<String>,
     pub modport: Option<String>,
     // ---- instances
-    pub connections: Vec<Conn>,
-    /// `UninstantiatedDef` port connections.
-    pub ports: Vec<UPort>,
+    pub connections: Vec<Member>,
+    /// `UninstantiatedDef` port connections (`name`, `expr`) or primitive terminals.
+    pub ports: Vec<Member>,
+    /// Port of a connection.
+    pub port: Option<Box<Member>>,
+    pub iface_instance: Option<String>,
     // ---- procedural / continuous
-    #[serde(rename = "procedureKind")]
     pub procedure_kind: Option<String>,
     pub assignment: Option<Box<Member>>,
     // ---- expressions
@@ -141,15 +159,17 @@ pub struct Member {
     pub selector: Option<Box<Member>>,
     pub operands: Vec<Member>,
     pub member: Option<String>,
-    pub conditions: Vec<CondItem>,
+    pub conditions: Vec<Member>,
     pub concat: Option<Box<Member>>,
     pub count: Option<Box<Member>>,
     pub arguments: Vec<Member>,
-    #[serde(rename = "selectionKind")]
     pub selection_kind: Option<String>,
-    #[serde(rename = "memberSetters")]
-    pub member_setters: Vec<Setter>,
+    pub member_setters: Vec<Member>,
     pub op: Option<String>,
+    /// `"<addr> <name>"` of a primitive instance's gate or UDP.
+    pub primitive_type: Option<String>,
+    /// `$name` for system calls, `"<addr> <name>"` for user subroutines.
+    pub subroutine: Option<String>,
     // ---- statements
     pub expr: Option<Box<Member>>,
     pub stmt: Option<Box<Member>>,
@@ -157,13 +177,370 @@ pub struct Member {
     pub events: Vec<Member>,
     pub edge: Option<String>,
     pub list: Vec<Member>,
-    #[serde(rename = "ifTrue")]
     pub if_true: Option<Box<Member>>,
-    #[serde(rename = "ifFalse")]
     pub if_false: Option<Box<Member>>,
-    pub items: Vec<CaseItem>,
-    #[serde(rename = "defaultCase")]
+    pub items: Vec<Member>,
+    /// Expressions of a case item.
+    pub expressions: Vec<Member>,
     pub default_case: Option<Box<Member>>,
+    /// Nodes under every other key.
+    pub extra: Vec<Member>,
+    pub via: Via,
+}
+
+/// A destination for one JSON value. Shapes a slot does not hold are searched for nodes,
+/// which are kept in `extra`.
+trait Slot {
+    fn string(&mut self, _: &str) {}
+    fn uint(&mut self, _: u64) {}
+    fn int(&mut self, _: i64) {}
+    fn boolean(&mut self, _: bool) {}
+    fn other(&mut self) {}
+    fn map<'de, A: MapAccess<'de>>(
+        &mut self,
+        m: A,
+        extra: &mut Vec<Member>,
+    ) -> Result<(), A::Error> {
+        extra.push(node(m)?);
+        Ok(())
+    }
+    fn seq<'de, A: SeqAccess<'de>>(
+        &mut self,
+        mut s: A,
+        extra: &mut Vec<Member>,
+    ) -> Result<(), A::Error> {
+        while s.next_element_seed(Fill(&mut Stray, extra))?.is_some() {}
+        Ok(())
+    }
+}
+
+fn node<'de, A: MapAccess<'de>>(m: A) -> Result<Member, A::Error> {
+    Member::deserialize(de::value::MapAccessDeserializer::new(m))
+}
+
+struct Fill<'a, S>(&'a mut S, &'a mut Vec<Member>);
+
+impl<'de, S: Slot> DeserializeSeed<'de> for Fill<'_, S> {
+    type Value = ();
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de, S: Slot> Visitor<'de> for Fill<'_, S> {
+    type Value = ();
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("any JSON value")
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<(), E> {
+        self.0.string(v);
+        Ok(())
+    }
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<(), E> {
+        self.0.uint(v);
+        Ok(())
+    }
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<(), E> {
+        self.0.int(v);
+        Ok(())
+    }
+    fn visit_bool<E: de::Error>(self, v: bool) -> Result<(), E> {
+        self.0.boolean(v);
+        Ok(())
+    }
+    fn visit_f64<E: de::Error>(self, _: f64) -> Result<(), E> {
+        self.0.other();
+        Ok(())
+    }
+    fn visit_unit<E: de::Error>(self) -> Result<(), E> {
+        self.0.other();
+        Ok(())
+    }
+    fn visit_map<A: MapAccess<'de>>(self, m: A) -> Result<(), A::Error> {
+        self.0.map(m, self.1)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, s: A) -> Result<(), A::Error> {
+        self.0.seq(s, self.1)
+    }
+}
+
+/// A value nothing is expected from.
+struct Stray;
+impl Slot for Stray {}
+
+impl Slot for String {
+    fn string(&mut self, v: &str) {
+        v.clone_into(self);
+    }
+}
+
+impl Slot for Option<String> {
+    fn string(&mut self, v: &str) {
+        *self = Some(v.to_owned());
+    }
+}
+
+impl Slot for Option<u32> {
+    fn uint(&mut self, v: u64) {
+        *self = u32::try_from(v).ok();
+    }
+}
+
+impl Slot for Option<u64> {
+    fn uint(&mut self, v: u64) {
+        *self = Some(v);
+    }
+}
+
+impl Slot for bool {
+    fn boolean(&mut self, v: bool) {
+        *self = v;
+    }
+}
+
+impl Slot for Option<Box<Member>> {
+    fn map<'de, A: MapAccess<'de>>(&mut self, m: A, _: &mut Vec<Member>) -> Result<(), A::Error> {
+        *self = Some(Box::new(node(m)?));
+        Ok(())
+    }
+}
+
+impl Slot for Vec<Member> {
+    fn seq<'de, A: SeqAccess<'de>>(
+        &mut self,
+        mut s: A,
+        extra: &mut Vec<Member>,
+    ) -> Result<(), A::Error> {
+        while s
+            .next_element_seed(Fill(&mut Element(self), extra))?
+            .is_some()
+        {}
+        Ok(())
+    }
+}
+
+/// One element of a node list.
+struct Element<'a>(&'a mut Vec<Member>);
+impl Slot for Element<'_> {
+    fn map<'de, A: MapAccess<'de>>(&mut self, m: A, _: &mut Vec<Member>) -> Result<(), A::Error> {
+        self.0.push(node(m)?);
+        Ok(())
+    }
+}
+
+impl Slot for Option<Val> {
+    fn string(&mut self, v: &str) {
+        *self = Some(Val::Str(v.to_owned()));
+    }
+    fn uint(&mut self, v: u64) {
+        *self = Some(Val::Str(v.to_string()));
+    }
+    fn int(&mut self, v: i64) {
+        *self = Some(Val::Str(v.to_string()));
+    }
+    fn boolean(&mut self, _: bool) {
+        *self = Some(Val::Other);
+    }
+    fn other(&mut self) {
+        *self = Some(Val::Other);
+    }
+    fn map<'de, A: MapAccess<'de>>(&mut self, m: A, _: &mut Vec<Member>) -> Result<(), A::Error> {
+        *self = Some(Val::Node(Box::new(node(m)?)));
+        Ok(())
+    }
+    fn seq<'de, A: SeqAccess<'de>>(
+        &mut self,
+        mut s: A,
+        extra: &mut Vec<Member>,
+    ) -> Result<(), A::Error> {
+        while s.next_element_seed(Fill(&mut Stray, extra))?.is_some() {}
+        *self = Some(Val::Other);
+        Ok(())
+    }
+}
+
+impl Slot for Option<Body> {
+    fn string(&mut self, v: &str) {
+        *self = Some(Body::Ref(v.to_owned()));
+    }
+    fn map<'de, A: MapAccess<'de>>(&mut self, m: A, _: &mut Vec<Member>) -> Result<(), A::Error> {
+        *self = Some(Body::Full(Box::new(node(m)?)));
+        Ok(())
+    }
+}
+
+/// `source_file_end`, compared with the start file instead of stored.
+struct EndFile<'a>(Option<&'a str>, &'a mut bool);
+impl Slot for EndFile<'_> {
+    fn string(&mut self, v: &str) {
+        *self.1 = self.0.is_some_and(|s| s != v);
+    }
+}
+
+macro_rules! member_keys {
+    ($($json:literal => $variant:ident $(: $field:ident)?,)*) => {
+        enum Tag {
+            $($variant,)*
+            Unknown(Via),
+        }
+        impl Tag {
+            fn of(s: &str) -> Tag {
+                match s {
+                    $($json => Tag::$variant,)*
+                    "iff" | "cond" | "stopExpr" | "condition" => Tag::Unknown(Via::Condition),
+                    "lvalue" | "arrayRef" => Tag::Unknown(Via::Unclear),
+                    _ => Tag::Unknown(Via::Other),
+                }
+            }
+        }
+        fn fill<'de, A: MapAccess<'de>>(m: &mut Member, k: Tag, a: &mut A) -> Result<(), A::Error> {
+            let mut extra = std::mem::take(&mut m.extra);
+            match k {
+                $($(Tag::$variant => a.next_value_seed(Fill(&mut m.$field, &mut extra))?,)?)*
+                Tag::SourceFileEnd => a.next_value_seed(Fill(
+                    &mut EndFile(m.source_file_start.as_deref(), &mut m.end_elsewhere),
+                    &mut extra,
+                ))?,
+                Tag::Value => {
+                    a.next_value_seed(Fill(&mut m.value, &mut extra))?;
+                    canonical(&mut m.value);
+                }
+                Tag::Constant => {
+                    a.next_value_seed(Fill(&mut m.constant, &mut extra))?;
+                    canonical(&mut m.constant);
+                }
+                // a type name for `TypeAlias`, a node for event triggers
+                Tag::Target => {
+                    let before = extra.len();
+                    a.next_value_seed(Fill(&mut m.target, &mut extra))?;
+                    extra[before..].iter_mut().for_each(|e| e.via = Via::Target);
+                }
+                Tag::Unknown(via) => {
+                    let before = extra.len();
+                    a.next_value_seed(Fill(&mut Stray, &mut extra))?;
+                    extra[before..].iter_mut().for_each(|e| e.via = via);
+                }
+            }
+            m.extra = extra;
+            Ok(())
+        }
+    };
+}
+
+member_keys! {
+    "name" => Name: name,
+    "kind" => Kind: kind,
+    "source_file" => SourceFile: source_file,
+    "source_line" => SourceLine: source_line,
+    "source_column" => SourceColumn: source_column,
+    "body" => BodyKey: body,
+    "addr" => Addr: addr,
+    "members" => Members: members,
+    "value" => Value,
+    "type" => Type: ty,
+    "isPort" => IsPort: is_port,
+    "isLocal" => IsLocal: is_local,
+    "isUninstantiated" => IsUninstantiated: is_uninstantiated,
+    "constructIndex" => ConstructIndex: construct_index,
+    "isImplicit" => IsImplicit: is_implicit,
+    "child" => Child: child,
+    "definitionName" => DefinitionName: definition_name,
+    "definition" => Definition: definition,
+    "definitionKind" => DefinitionKind: definition_kind,
+    "direction" => Direction: direction,
+    "internalSymbol" => InternalSymbol: internal_symbol,
+    "symbol" => Symbol: symbol,
+    "constant" => Constant,
+    "initializer" => Initializer: initializer,
+    "source_line_start" => SourceLineStart: source_line_start,
+    "source_file_start" => SourceFileStart: source_file_start,
+    "source_column_start" => SourceColumnStart: source_column_start,
+    "source_line_end" => SourceLineEnd: source_line_end,
+    "source_column_end" => SourceColumnEnd: source_column_end,
+    "source_file_end" => SourceFileEnd,
+    "target" => Target,
+    "baseType" => BaseType: base_type,
+    "interfaceDef" => InterfaceDef: interface_def,
+    "modport" => Modport: modport,
+    "connections" => Connections: connections,
+    "ports" => Ports: ports,
+    "port" => Port: port,
+    "ifaceInstance" => IfaceInstance: iface_instance,
+    "procedureKind" => ProcedureKind: procedure_kind,
+    "assignment" => Assignment: assignment,
+    "left" => Left: left,
+    "right" => Right: right,
+    "operand" => Operand: operand,
+    "selector" => Selector: selector,
+    "operands" => Operands: operands,
+    "member" => MemberKey: member,
+    "conditions" => Conditions: conditions,
+    "concat" => Concat: concat,
+    "count" => Count: count,
+    "arguments" => Arguments: arguments,
+    "selectionKind" => SelectionKind: selection_kind,
+    "memberSetters" => MemberSetters: member_setters,
+    "op" => Op: op,
+    "subroutine" => Subroutine: subroutine,
+    "primitiveType" => PrimitiveType: primitive_type,
+    "expr" => Expr: expr,
+    "stmt" => Stmt: stmt,
+    "timing" => Timing: timing,
+    "events" => Events: events,
+    "edge" => Edge: edge,
+    "list" => List: list,
+    "ifTrue" => IfTrue: if_true,
+    "ifFalse" => IfFalse: if_false,
+    "items" => Items: items,
+    "expressions" => Expressions: expressions,
+    "defaultCase" => DefaultCase: default_case,
+}
+
+/// A field slang prints from a constant: wide literals take the canonical form of
+/// ADR-0010, which the helper already writes.
+fn canonical(v: &mut Option<Val>) {
+    if let Some(Val::Str(s)) = v {
+        *s = canonical_constant(std::mem::take(s));
+    }
+}
+
+struct KeySeed;
+
+impl<'de> DeserializeSeed<'de> for KeySeed {
+    type Value = Tag;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Tag, D::Error> {
+        d.deserialize_identifier(self)
+    }
+}
+
+impl Visitor<'_> for KeySeed {
+    type Value = Tag;
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("an object key")
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Tag, E> {
+        Ok(Tag::of(v))
+    }
+}
+
+impl<'de> Deserialize<'de> for Member {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Member;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an AST node object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Member, A::Error> {
+                let mut m = Member::default();
+                while let Some(k) = a.next_key_seed(KeySeed)? {
+                    fill(&mut m, k, &mut a)?;
+                }
+                Ok(m)
+            }
+        }
+        d.deserialize_map(V)
+    }
 }
 
 impl Member {
@@ -218,45 +595,6 @@ pub fn parse_sv_int(s: &str) -> Option<i64> {
         return i64::from_str_radix(&digits, radix).ok();
     }
     s.parse().ok()
-}
-
-/// Port connection of an instance.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Conn {
-    pub port: Option<Member>,
-    pub expr: Option<Member>,
-    #[serde(rename = "ifaceInstance")]
-    pub iface_instance: Option<String>,
-    pub modport: Option<String>,
-}
-
-/// Port connection of an `UninstantiatedDef`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct UPort {
-    pub name: String,
-    pub expr: Option<Member>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct CondItem {
-    pub expr: Option<Member>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct CaseItem {
-    pub expressions: Vec<Member>,
-    pub stmt: Option<Member>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub struct Setter {
-    pub member: Option<String>,
-    pub expr: Option<Member>,
 }
 
 /// An instance body: either inline, or (when slang deduplicates identical bodies)

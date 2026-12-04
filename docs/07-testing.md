@@ -18,3 +18,11 @@
 - Frontend benches/tests need slang (`RTLV_SLANG`) and python3; they skip with a message otherwise. Debug builds report but do not enforce budgets.
 - `scripts/bench_smoke.sh` = budgets bench + criterion `--test`. `scripts/check.sh [--bench]` = fmt, clippy -D warnings, test, and with `--bench` the smoke run.
 - Cross-crate integration tests: `crates/rtlv-bench/tests/cross_crate.rs` (slang -> frontend -> Design/trace -> heur with `all_presets()` -> layout on the fixture corpus). Coverage review of finished tasks: `docs/handoffs/T7b-review.md`.
+
+## Live editing (T28)
+- `crates/rtlv-bench/tests/live_scenarios.rs`: adversarial saves end to end through the app (real slang, watcher and build threads, fake canvas, every frame checked). It is why `rtlv-bench` also dev-depends on `rtlv-app` and `rtlv-scene` (and egui). `scripts/live_scenarios.sh [--mnt DIR] [--ignored]` runs it with the helper and with stock slang; the `/mnt` (polled) case runs only with `--mnt`.
+- Open defects are kept as `#[ignore = "T28 bug: ..."]` tests that assert the wanted behaviour; remove the attribute with the fix.
+- Release targets need a display and are measured, not gated: `scripts/live_measure.py saves|supersede` (save-to-view, viewer memory, cache generations, superseded slang). CVA6 runs copy the checkout into a scratch directory.
+- `examples/issue_report.rs` dumps the Issues list (`--refs`: with references) of a built design for checks against the sources.
+- Environment-gated tests (`RTLV_CVA6_INDEX`, `RTLV_IBEX_INDEX`, `RTLV_IBEX_SRC`) pass without running when unset.
+- Tests that spawn processes must not assume that a socket or pipe closed in a parallel test is gone at once: a child between fork and exec still holds it.

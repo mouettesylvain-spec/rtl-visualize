@@ -1,7 +1,7 @@
 //! Grid-packing fallback for very large graphs or exceeded time budgets.
 //! Edges are simple Z-shaped orthogonal routes and may cross nodes.
 
-use crate::{Geometry, LayoutOptions, Model, self_loop_route, simplify};
+use crate::{Geometry, LayoutOptions, Model, NodeOrder, OrderHint, self_loop_route, simplify};
 
 pub(crate) fn layout(m: &Model, o: &LayoutOptions) -> Geometry {
     let n = m.nodes.len();
@@ -9,9 +9,25 @@ pub(crate) fn layout(m: &Model, o: &LayoutOptions) -> Geometry {
     let gap = o.node_gap.max(2.0 * o.min_layer_gap);
     let cell_w = m.nodes.iter().map(|x| x.w).fold(0.0, f32::max);
     let rows = n.div_ceil(cols);
+    // cell order: nodes the hint knows in their previous reading order, then the rest
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| match (m.prev[a], m.prev[b]) {
+        (Some(x), Some(y)) => x
+            .shelf
+            .cmp(&y.shelf)
+            .then(x.y.total_cmp(&y.y))
+            .then(a.cmp(&b)),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.cmp(&b),
+    });
+    let mut cell = vec![0usize; n];
+    for (c, &i) in order.iter().enumerate() {
+        cell[i] = c;
+    }
     let mut row_h = vec![0.0f32; rows];
     for (i, nd) in m.nodes.iter().enumerate() {
-        row_h[i / cols] = row_h[i / cols].max(nd.h);
+        row_h[cell[i] / cols] = row_h[cell[i] / cols].max(nd.h);
     }
     let mut row_y = vec![0.0f32; rows];
     let mut acc = gap;
@@ -19,8 +35,9 @@ pub(crate) fn layout(m: &Model, o: &LayoutOptions) -> Geometry {
         row_y[r] = acc;
         acc += row_h[r] + gap;
     }
-    let pos: Vec<_> = (0..n)
-        .map(|i| (gap + (i % cols) as f32 * (cell_w + gap), row_y[i / cols]))
+    let pos: Vec<_> = cell
+        .iter()
+        .map(|&c| (gap + (c % cols) as f32 * (cell_w + gap), row_y[c / cols]))
         .collect();
     let routes = m
         .edges
@@ -44,5 +61,20 @@ pub(crate) fn layout(m: &Model, o: &LayoutOptions) -> Geometry {
             ])
         })
         .collect();
-    Geometry { pos, routes }
+    // the reading position of a cell: `shelf` is (row, column)
+    let mut next = OrderHint::default();
+    for (i, nd) in m.nodes.iter().enumerate() {
+        let c = cell[i];
+        next.nodes.entry(nd.id).or_insert(NodeOrder {
+            component: 0,
+            layer: (c % cols) as u32,
+            y: pos[i].1 + nd.h * 0.5,
+            shelf: Some(((c / cols) as u32, (c % cols) as u32)),
+        });
+    }
+    Geometry {
+        pos,
+        routes,
+        order: next,
+    }
 }

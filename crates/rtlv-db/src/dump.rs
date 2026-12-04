@@ -114,6 +114,32 @@ impl ModuleDb {
                 s(f.text)
             );
         }
+        for t in &self.const_ties {
+            let _ = writeln!(o, "tie i{}.{} '{}'", t.inst.0, s(t.port), s(t.text));
+        }
+        if self.references_complete {
+            let _ = writeln!(o, "refs complete");
+        }
+        for r in &self.references {
+            let owner = match r.owner {
+                RefOwner::Pin { inst, port } => format!("pin(i{}.{})", inst.0, s(port)),
+                other => format!("{other:?}"),
+            };
+            let p = r.span;
+            let _ = writeln!(
+                o,
+                "ref n{}[{}:{}] {:?} {owner} {}:{}:{}-{}:{}",
+                r.net.0,
+                r.msb,
+                r.lsb,
+                r.role,
+                s(p.file),
+                p.line,
+                p.col,
+                p.end_line,
+                p.end_col
+            );
+        }
         for d in &self.drivers {
             let _ = writeln!(
                 o,

@@ -151,6 +151,7 @@ pub struct ModuleIndex {
     net_conns: Csr<NetConn>,
     net_uconns: Csr<NetConn>,
     net_ports: Csr<PortId>,
+    net_refs: Csr<u32>,
     inst_conns: Csr<u32>,
     port_summary: Vec<PortSummary>,
 }
@@ -202,6 +203,13 @@ impl ModuleIndex {
             net_conns: Csr::build(db.nets.len(), net_items.into_iter()),
             net_uconns: Csr::build(db.nets.len(), uitems.into_iter()),
             net_ports: Csr::build(db.nets.len(), port_items),
+            net_refs: Csr::build(
+                db.nets.len(),
+                db.references
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| (r.net.idx(), i as u32)),
+            ),
             inst_conns: Csr::build(db.instances.len(), inst_items.into_iter()),
             port_summary: db
                 .ports
@@ -226,6 +234,10 @@ impl ModuleIndex {
     /// Ports bound to `net`.
     pub fn net_ports(&self, net: NetId) -> &[PortId] {
         self.net_ports.get(net.idx())
+    }
+    /// Indices into `ModuleDb::references` of the uses of `net`, in insertion order.
+    pub fn net_references(&self, net: NetId) -> &[u32] {
+        self.net_refs.get(net.idx())
     }
     /// Indices into `ModuleDb::connections` of the connections of `inst`.
     pub fn inst_connections(&self, inst: InstId) -> &[u32] {

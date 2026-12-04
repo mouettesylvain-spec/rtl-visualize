@@ -7,6 +7,8 @@ use rtlv_heur::GlobalOptions;
 use rtlv_layout::LayoutOptions;
 use rtlv_render::Id;
 
+use crate::marks::Mark;
+
 /// Unbundled connections between two boxes (or a box and one boundary side) drawn one by one;
 /// more than this merge into one "N signals" wire (ADR-0008).
 pub const DENSE_MAX: usize = 6;
@@ -36,6 +38,9 @@ pub struct SceneOptions {
     pub expanded: BTreeSet<ExpandKey>,
     /// Max parameter chips per child box.
     pub max_chips: usize,
+    /// Mark unconnected pins, tags and rails and show unused nets as stubs (ADR-0011). Off,
+    /// the scene is the plain one; modules of unknown connectivity are plain either way.
+    pub markers: bool,
 }
 
 impl Default for SceneOptions {
@@ -54,6 +59,7 @@ impl Default for SceneOptions {
             },
             expanded: BTreeSet::new(),
             max_chips: 3,
+            markers: true,
         }
     }
 }
@@ -101,6 +107,14 @@ pub struct IdMap {
     pub(crate) by_inst: BTreeMap<InstId, Id>,
     /// Id -> layout group of a single-signal wire (merged wires carry it in their target).
     pub(crate) wire_group: BTreeMap<Id, usize>,
+    /// (layout node, item) -> id of its pin, socket or tag.
+    pub(crate) item_ids: BTreeMap<(u32, u32), Id>,
+    /// Id of a logic stub standing for a net -> id of the pin it hangs on.
+    pub(crate) stub_pin: BTreeMap<Id, Id>,
+    /// Id -> its unconnected marker.
+    pub(crate) marks: BTreeMap<Id, Mark>,
+    /// Id of a net stub (unused net) -> its index in the layout's shelf.
+    pub(crate) shelf: BTreeMap<Id, usize>,
     /// Ids that move with a draggable item -> that item's stable key.
     pub(crate) drag: BTreeMap<Id, String>,
 }

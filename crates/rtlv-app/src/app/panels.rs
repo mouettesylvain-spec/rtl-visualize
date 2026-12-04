@@ -7,10 +7,11 @@ use egui::{
     StrokeKind, TextFormat, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 use rtlv_render::Theme;
-use rtlv_scene::{InfoKind, summarize_param};
+use rtlv_scene::{InfoKind, Severity, summarize_param};
 
-use super::{App, Cmd, Out};
+use super::{App, Cmd, Out, live::LiveAction};
 use crate::canvas::{CanvasCmd, CanvasEvent};
+use crate::launch::EditorKind;
 use crate::state::{Action, BuildState, NodePath, ThemePref, filter_matches};
 use crate::theme::{color, semibold};
 use crate::widgets::{
@@ -131,13 +132,39 @@ impl App {
             if ui.checkbox(&mut raw, "Raw (no bundling)").clicked() {
                 out.actions.push(Action::ToggleRaw);
             }
+            let mut m = self.state.session.markers;
+            if ui
+                .checkbox(&mut m, "Unconnected markers")
+                .on_hover_text(
+                    "Mark open, undriven and unread items, draw unused signals and list them \
+                     under Issues",
+                )
+                .clicked()
+            {
+                out.actions.push(Action::ToggleMarkers);
+            }
             let mut g = self.state.session.show_globals;
-            if ui.checkbox(&mut g, "Show global nets").clicked() {
+            if ui.checkbox(&mut g, "Clock/reset as rails").clicked() {
                 out.actions.push(Action::ToggleGlobals);
             }
             let mut h = self.state.session.show_hud;
             if ui.checkbox(&mut h, "HUD").clicked() {
                 out.actions.push(Action::ToggleHud);
+            }
+            if let Some(l) = self.live_info() {
+                ui.separator();
+                caption(ui, t, "Sources");
+                let mut on = l.watching;
+                if ui.checkbox(&mut on, "Update on save").clicked() {
+                    out.cmds.push(Cmd::Live(LiveAction::ToggleWatch));
+                }
+                let mut follow = self.state.session.follow;
+                let r = ui.checkbox(&mut follow, "Follow edits").on_hover_text(
+                    "After a save, go to the edited module and frame what was added",
+                );
+                if r.clicked() {
+                    out.actions.push(Action::ToggleFollow);
+                }
             }
             ui.separator();
             let item = |ui: &mut Ui, text: &str, key: &str| {
@@ -159,9 +186,21 @@ impl App {
             if item(ui, "Collapse all bundles", "") {
                 out.actions.push(Action::CollapseAllBundles);
             }
-            if item(ui, "Convention editor", "") {
-                out.toggle_editor = true;
+            if item(ui, "Conventions window", "") {
+                out.open_conventions = true;
             }
+            ui.separator();
+            caption(ui, t, "Open in editor");
+            ui.horizontal(|ui| {
+                for k in EditorKind::ALL {
+                    let r = ui
+                        .selectable_label(self.editor_choice() == k, k.label())
+                        .on_hover_text("Settings: rtlv/editor.toml in your config directory");
+                    if r.clicked() {
+                        out.cmds.push(Cmd::ChooseEditor(k));
+                    }
+                }
+            });
             ui.separator();
             if item(ui, "Undo layout change", "Ctrl Z") {
                 out.cmds.push(Cmd::UndoLayout);
@@ -271,6 +310,9 @@ impl App {
                         let rt = strong(ui, "Build failed", 18.0);
                         ui.label(rt);
                         ui.label(RichText::new(message).color(ui.visuals().error_fg_color));
+                        if let Some(w) = self.live_waiting() {
+                            ui.label(RichText::new(w).color(dim(&t)));
+                        }
                         ui.add_space(6.0);
                         egui::ScrollArea::vertical().show(ui, |ui| {
                             for d in diags {
@@ -306,14 +348,44 @@ impl App {
             }
             BuildState::Ready(_) => {
                 let events = self.canvas.show(ui);
+                self.mark_tooltip(ui);
                 self.canvas_controls(ui, area, out);
                 self.layout_controls(ui, area, out);
+                self.new_chip(ui, area, out);
                 if self.dialog.is_none() {
                     self.selection_bar(ui, area, out);
                 }
                 events
             }
         }
+    }
+
+    /// What is wrong with the marked item under the pointer.
+    fn mark_tooltip(&self, ui: &Ui) {
+        let Some(text) = self.canvas.hovered().and_then(|id| self.mark_text(id)) else {
+            return;
+        };
+        egui::show_tooltip_at_pointer(
+            ui.ctx(),
+            ui.layer_id(),
+            egui::Id::new("mark_tooltip"),
+            |ui| {
+                ui.label(&text);
+            },
+        );
+    }
+
+    /// The tooltip of the marker on item `id` of the view, if it has one.
+    pub fn mark_text(&self, id: rtlv_render::Id) -> Option<String> {
+        let (_, sc) = self.current_scene()?;
+        let mark = sc.mark(id)?;
+        let (kind, why) = match mark.severity {
+            Severity::Warning => ("Warning", "a value is taken that nothing provides"),
+            Severity::Info => ("Note", "a value is provided that nothing takes"),
+        };
+        let name = sc.info(id).map(|i| i.name);
+        let name = name.map_or_else(String::new, |n| format!("{}: ", elide(&n, 60)));
+        Some(format!("{kind}: {name}{}\n{why}", mark.summary))
     }
 
     /// Floating zoom / navigation cluster (bottom right) and gesture hint (bottom left).
@@ -380,6 +452,9 @@ impl App {
                 }
             });
         });
+        if self.canvas.view_info().is_some_and(|v| v.enter_hint) {
+            self.enter_hint(ui, area);
+        }
         if area.width() > 640.0 {
             let cropped = self.canvas.view_info().is_some_and(|v| v.cropped);
             let hint = if cropped {
@@ -409,6 +484,28 @@ impl App {
         }
     }
 
+    /// Pill above the controls while a box fills the view but is not entered yet.
+    fn enter_hint(&self, ui: &mut Ui, area: Rect) {
+        const TEXT: &str = "Keep scrolling to enter  ·  or double-click";
+        let t = &self.theme;
+        let g =
+            ui.painter()
+                .layout_no_wrap(TEXT.to_owned(), FontId::proportional(13.0), color(t.text));
+        let size = g.size() + vec2(28.0, 16.0);
+        let r = Rect::from_center_size(pos2(area.center().x, area.bottom() - 78.0), size);
+        ui.painter().rect(
+            r,
+            CornerRadius::same(12),
+            color(t.surface),
+            Stroke::new(1.2, color(t.select)),
+            StrokeKind::Inside,
+        );
+        ui.painter()
+            .galley(r.min + vec2(14.0, 8.0), g, color(t.text));
+        ui.interact(r, ui.id().with("enter_hint"), Sense::hover())
+            .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, TEXT));
+    }
+
     // ------------------------------------------------------------ tree
 
     pub(super) fn tree_panel(&self, ui: &mut Ui, out: &mut Out) {
@@ -436,8 +533,87 @@ impl App {
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                self.tree_node(ui, &NodePath::new(), 0, out);
+                self.tree(ui, out);
             });
+    }
+
+    /// The hierarchy of the top on screen; in a live session also the other tops, and the
+    /// modules the configured top does not instantiate.
+    fn tree(&self, ui: &mut Ui, out: &mut Out) {
+        let Some(tops) = self.tops() else {
+            self.tree_node(ui, &NodePath::new(), 0, out);
+            return;
+        };
+        let t = &self.theme;
+        let active = self.state.session.root;
+        let top = |ui: &mut Ui, i: usize, name: &str, out: &mut Out| {
+            if i == active {
+                self.tree_node(ui, &NodePath::new(), 0, out);
+            } else if filter_matches(name, &self.state.filter) {
+                self.top_row(ui, i, name, out);
+            }
+        };
+        let names = self.root_names();
+        for (i, name) in names.iter().enumerate() {
+            // an extra top that is instantiated by now is part of the tree above
+            if !tops.extras.contains(name) || (i == active && !tops.orphans.contains(name)) {
+                top(ui, i, name, out);
+            }
+        }
+        if tops.orphans.is_empty() && tops.dropped.is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        caption(ui, t, "Not instantiated");
+        for (i, name) in names.iter().enumerate() {
+            if tops.orphans.contains(name) {
+                top(ui, i, name, out);
+            }
+        }
+        for (name, why) in &tops.dropped {
+            if !filter_matches(name, &self.state.filter) {
+                continue;
+            }
+            ui.add_space(3.0);
+            // slang's shortest verdict says nothing about the cause
+            let cause = if why.ends_with("is not a valid top-level module") {
+                "It may need a parameter without a default or have an interface port. slang: "
+            } else {
+                ""
+            };
+            let text = format!(
+                "{name}: cannot be viewed by itself. {cause}{}",
+                elide(why, 160)
+            );
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(dim(t))).wrap())
+                .on_hover_text(why);
+        }
+    }
+
+    /// A top that is not on screen.
+    fn top_row(&self, ui: &mut Ui, i: usize, name: &str, out: &mut Out) {
+        let t = &self.theme;
+        let (rect, resp) = row(ui, t, ROW_H, false, format!("top {name}"));
+        let x = rect.left() + 6.0;
+        let m = Rect::from_center_size(pos2(x + 25.0, rect.center().y), vec2(8.0, 8.0));
+        ui.painter().rect_stroke(
+            m,
+            CornerRadius::same(2),
+            Stroke::new(1.4, color(t.accent[0])),
+            StrokeKind::Inside,
+        );
+        clipped_text(
+            ui,
+            pos2(x + 36.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            name,
+            FontId::proportional(13.5),
+            color(t.text),
+            rect.right() - x - 42.0,
+        );
+        if resp.clicked() {
+            out.actions.push(Action::SwitchRoot(i));
+        }
     }
 
     /// Does the (loaded part of the) subtree below `p` contain a row matching the filter?
@@ -679,10 +855,41 @@ impl App {
         }
     }
 
-    pub(super) fn info_panel(&self, ui: &mut Ui, out: &mut Out) {
+    /// The right panel: the info about the selection or, with markers on, the Issues list.
+    pub(super) fn right_panel(&self, ui: &mut Ui, out: &mut Out) {
         let t = &self.theme;
         ui.set_min_width(ui.available_width());
-        caption(ui, t, "Info");
+        let open = self.issues_shown();
+        if self.state.session.markers {
+            let n = self.module_issues().map_or(0, |m| m.issues.len());
+            let label = if n > 0 {
+                format!("Issues ({n})")
+            } else {
+                "Issues".to_owned()
+            };
+            ui.horizontal(|ui| {
+                if ui.selectable_label(!open, "Info").clicked() {
+                    out.cmds.push(Cmd::ShowIssues(false));
+                }
+                let r = ui
+                    .selectable_label(open, label)
+                    .on_hover_text("Unconnected items of this module and of the design");
+                if r.clicked() {
+                    out.cmds.push(Cmd::ShowIssues(true));
+                }
+            });
+        } else {
+            caption(ui, t, "Info");
+        }
+        if open {
+            self.issues_panel(ui, out);
+        } else {
+            self.info_panel(ui, out);
+        }
+    }
+
+    fn info_panel(&self, ui: &mut Ui, out: &mut Out) {
+        let t = &self.theme;
         let path = self
             .state
             .selection()
@@ -730,13 +937,22 @@ impl App {
                     section(ui, t, "Source", |ui| {
                         // "Copy location" below copies it
                         self.long_path(ui, out, "source path", "", &loc, false);
-                        let b = ui.add(egui::Button::new("Copy location").small());
-                        b.widget_info(|| {
-                            WidgetInfo::labeled(WidgetType::Button, true, "Copy source location")
+                        ui.horizontal_wrapped(|ui| {
+                            let button = |ui: &mut Ui, text: &str, name: &str| {
+                                let b = ui.add(egui::Button::new(text).small());
+                                b.widget_info(|| {
+                                    WidgetInfo::labeled(WidgetType::Button, true, name)
+                                });
+                                b.clicked()
+                            };
+                            if button(ui, "Open in editor", "Open source in editor") {
+                                let file = info.source_file.clone();
+                                out.cmds.push(Cmd::OpenSource(file, info.line, 0));
+                            }
+                            if button(ui, "Copy location", "Copy source location") {
+                                out.actions.push(Action::Copy(loc.clone()));
+                            }
                         });
-                        if b.clicked() {
-                            out.actions.push(Action::Copy(loc.clone()));
-                        }
                     });
                 }
                 if !info.params.is_empty() {
@@ -820,7 +1036,7 @@ impl App {
                     let title = format!("Ports ({})", info.ports.len());
                     section(ui, t, &title, |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        for g in &info.ports {
+                        for (n, g) in info.ports.iter().enumerate() {
                             let warned = flags
                                 .iter()
                                 .any(|f| f.port == g.name || g.members.contains(&f.port));
@@ -853,7 +1069,8 @@ impl App {
                                 chars -= 2;
                             };
                             egui::CollapsingHeader::new(job)
-                                .id_salt(&g.name)
+                                // bundles of different kinds may share a name
+                                .id_salt((&g.kind, &g.name, n))
                                 .show(ui, |ui| {
                                     for m in &g.members {
                                         ui.add(

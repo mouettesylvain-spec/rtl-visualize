@@ -4,15 +4,22 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
-use rtlv_db::{ChildRef, Design, InstId, ModuleDb, ModuleKey, NetId, ParamKind, PortDir, PortId};
+use rtlv_db::{
+    ChildRef, Connectivity, Design, InstId, ModuleDb, ModuleKey, NetId, NetIssueKind, ParamKind,
+    PortDir, PortId,
+};
 use rtlv_heur::{
     BundleRole, ConventionSet, InstanceEdge, PortItem, ViewOptions, build_view,
     collapse_typed_ports, find_global_nets, merge_parallel_edges_excluding, rails,
 };
-use rtlv_layout::{EdgeSpec, LayoutInput, NodeKind, NodeSpec, Placed, PortSpec, layout};
+use rtlv_layout::{
+    EdgeSpec, LayoutInput, NodeKind, NodeSpec, OrderHint, Placed, PortSpec, layout_hinted,
+};
 use rtlv_render::text::{Face, measure};
 
+use crate::hint::LayoutHint;
 use crate::logic::{Cue, Logic, alias_classes};
+use crate::marks::{self, Analysis, ConnCache, Shelf};
 use crate::metrics::*;
 use crate::model::{DENSE_MAX, ExpandKey, SceneError, SceneOptions};
 use crate::params::summarize_param;
@@ -22,6 +29,7 @@ pub(crate) struct Ctx {
     pub design: Arc<Design>,
     pub conv: Arc<ConventionSet>,
     pub opts: SceneOptions,
+    pub conn: Arc<ConnCache>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +78,8 @@ pub(crate) struct ItemDef {
     pub cue: Option<Cue>,
     /// Every connection runs through a merged connector: not drawn on its own.
     pub absorbed: bool,
+    /// Something it stands for is unconnected.
+    pub mark: Option<marks::Mark>,
 }
 
 impl ItemDef {
@@ -165,6 +175,7 @@ pub(crate) struct RailDef {
     pub caption: String,
     /// Offset and width of the legend pill from the legend's left edge.
     pub pill: (f32, f32),
+    pub mark: Option<marks::Mark>,
 }
 
 /// Cached, instance-path independent result for one module key.
@@ -176,6 +187,8 @@ pub struct ModuleLayout {
     /// Instance-level merged edges (`rtlv_heur::merge_parallel_edges`).
     pub merged: Vec<InstanceEdge>,
     pub placed: Arc<Placed>,
+    /// Layers and order of `placed`, in layout ids (see [`LayoutHint`]).
+    pub(crate) order: OrderHint,
     /// Frame (focus module box) rect `[x, y, w, h]`.
     pub frame: [f32; 4],
     /// Offset added to every `placed` coordinate.
@@ -190,6 +203,8 @@ pub struct ModuleLayout {
     pub(crate) flat: (LayoutInput, Placed),
     /// Boundary sides whose many unwired ports are (or were) shown as one tag.
     pub(crate) loose: Vec<Loose>,
+    /// Stubs of unused nets, drawn below the layout.
+    pub(crate) shelf: Shelf,
 }
 
 /// More than [`DENSE_MAX`] ports of one boundary side that no wire reaches.
@@ -239,6 +254,7 @@ pub(crate) fn single_item(db: &ModuleDb, p: PortId, group: Option<&str>) -> Item
         tap: false,
         cue: None,
         absorbed: false,
+        mark: None,
     }
 }
 
@@ -304,6 +320,7 @@ pub(crate) fn items_for(ctx: &Ctx, db: &ModuleDb, key: &ModuleKey) -> Vec<ItemDe
                         tap: false,
                         cue: None,
                         absorbed: false,
+                        mark: None,
                         width,
                         rank: match b.role {
                             BundleRole::Master => 0,
@@ -428,7 +445,11 @@ fn overlap(a: &Pin, b: &Pin) -> bool {
     a.lo <= b.hi && b.lo <= a.hi
 }
 
-pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout, SceneError> {
+pub(crate) fn compute_layout(
+    ctx: &Ctx,
+    key: &ModuleKey,
+    hint: Option<&LayoutHint>,
+) -> Result<ModuleLayout, SceneError> {
     let design = &ctx.design;
     let db = design.module(key)?;
     let mut cache: HashMap<ModuleKey, Arc<ChildInfo>> = HashMap::new();
@@ -537,6 +558,7 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
                         tap: false,
                         cue: None,
                         absorbed: false,
+                        mark: None,
                         body: ItemBody::Ghost(pn),
                         width,
                         rank: match u.dir_hint {
@@ -571,6 +593,16 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
         }
     }
 
+    // ---- connectivity -----------------------------------------------------------------------
+    let child_db = |i: InstId| child_of.get(i.idx())?.as_ref().map(|c| c.db.clone());
+    let analysis = match ctx.opts.markers {
+        true => match ctx.conn.get(design, key)?.as_ref() {
+            Connectivity::Known(r) => Some(Analysis::new(r.clone(), &db, child_db)),
+            Connectivity::Unknown => None,
+        },
+        false => None,
+    };
+
     // ---- nets, globals, rails -----------------------------------------------------------
     let globals = find_global_nets(&db, &ctx.opts.global);
     let global_set: BTreeSet<NetId> = globals.iter().copied().collect();
@@ -590,6 +622,7 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
                 name,
                 insts: r.insts,
                 pill: (0.0, 0.0),
+                mark: None,
             }
         })
         .collect();
@@ -879,7 +912,14 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
         }
     }
     for ((n, i), (rail, other)) in seen {
-        if !other {
+        // a port with open bits keeps its row: a rail dot could not show them
+        let node = &nodes[n as usize];
+        let open = analysis.as_ref().is_some_and(|a| {
+            marks::members(&node.items[i as usize])
+                .iter()
+                .any(|&p| a.port(node.inst, p).is_some_and(|s| s.open > 0))
+        });
+        if !other && !open {
             nodes[n as usize].items[i as usize].rail = rail;
         }
     }
@@ -922,6 +962,14 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
                         }
                     }
                     Some(i) => {
+                        // nothing at all is connected: not a constant
+                        if analysis
+                            .as_ref()
+                            .and_then(|a| a.port(inst, p))
+                            .is_some_and(|s| s.open == s.width)
+                        {
+                            return None;
+                        }
                         let child = &child_of[i.idx()].as_ref()?.db;
                         let port = &child.ports[p.idx()];
                         let c = &db.connections[*conn_of.get(&(i, p))?];
@@ -932,7 +980,7 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
                     }
                 })
                 .collect();
-            it.cue = match cues.as_slice() {
+            let plain = match cues.as_slice() {
                 [] => None,
                 [one] => Some(one.clone()),
                 [first, rest @ ..] if rest.iter().all(|c| c.net == first.net) => {
@@ -942,13 +990,30 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
                     text: format!("logic \u{d7}{}", cues.len()),
                     net: first.net,
                     constant: false,
+                    note: false,
                 }),
+            };
+            it.cue = match &analysis {
+                Some(a) => marks::item_cue(a, &db, inst, it, &cues, plain),
+                None => plain,
             };
         }
     }
 
     // ---- many boundary ports without any wire become one tag ------------------------------
-    let loose = merge_unwired(ctx, key, &db, &mut nodes, &wired);
+    let loose = merge_unwired(ctx, key, &db, &mut nodes, &wired, analysis.as_ref());
+
+    // ---- markers and the stubs of unused nets -----------------------------------------------
+    let mut rail_defs = rail_defs;
+    let mut shelf = Shelf::default();
+    if let Some(a) = &analysis {
+        marks::apply(a, &mut nodes);
+        for r in &mut rail_defs {
+            r.mark = rail_mark(a, &db, r.net);
+        }
+        let rail_nets: BTreeSet<NetId> = rail_defs.iter().map(|r| r.net).collect();
+        shelf = marks::shelf(a, &db, key, &ctx.opts, &rail_nets, child_db);
+    }
 
     // ---- pin sides, rows and node sizes ----------------------------------------------------
     let crowded = groups.len() > CROWDED_WIRES;
@@ -1116,7 +1181,9 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
             o
         },
     };
-    let placed = Arc::new(layout(&flat_input));
+    let hint = hint.map(|h| h.resolve(&nodes));
+    let (placed, order) = layout_hinted(&flat_input, hint.as_ref());
+    let placed = Arc::new(placed);
 
     // ---- frame --------------------------------------------------------------------------
     let mut b = placed.bounds;
@@ -1133,8 +1200,10 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
     } else {
         (b.w, b.h)
     };
-    let logic_used = nodes.iter().any(|n| n.stub_l > 0.0 || n.stub_r > 0.0);
-    let mut rail_defs = rail_defs;
+    let logic_used = nodes
+        .iter()
+        .flat_map(|n| &n.items)
+        .any(|i| i.cue.as_ref().is_some_and(|c| !c.note));
     let mut legend_w = 0.0f32;
     for r in &mut rail_defs {
         let w = measure(Face::Semibold, RAIL_SIZE, &r.caption) + RAIL_D + 28.0;
@@ -1168,11 +1237,13 @@ pub(crate) fn compute_layout(ctx: &Ctx, key: &ModuleKey) -> Result<ModuleLayout,
         key: *key,
         flat,
         loose,
+        shelf,
         nodes,
         groups,
         rails: rail_defs,
         merged,
         placed,
+        order,
         frame,
         origin,
         legend_w,
@@ -1306,6 +1377,7 @@ fn merge_dense(
                 tap: false,
                 cue: None,
                 absorbed: false,
+                mark: None,
             });
         }
         merged.push(Group {
@@ -1346,6 +1418,7 @@ fn merge_unwired(
     db: &ModuleDb,
     nodes: &mut [NodeDef],
     wired: &BTreeSet<(u32, u32)>,
+    analysis: Option<&Analysis>,
 ) -> Vec<Loose> {
     let mut out = Vec::new();
     for (side, node) in nodes.iter_mut().enumerate().take(2) {
@@ -1378,10 +1451,17 @@ fn merge_unwired(
             .iter()
             .filter(|(i, _)| node.items[*i as usize].cue.is_some())
             .count();
+        let what = match analysis {
+            Some(a) => {
+                let hit = ports.iter().filter(|&&p| a.port(None, p).is_some()).count();
+                marks::loose_name(side, ports.len(), hit, logic)
+            }
+            None => loose_name(side, ports.len(), logic > 0),
+        };
         out.push(Loose {
             key: dkey.clone(),
             ports: ports.clone(),
-            label: loose_name(side, ports.len(), logic > 0),
+            label: what.clone(),
             expanded,
         });
         if expanded {
@@ -1390,7 +1470,6 @@ fn merge_unwired(
         for (i, _) in &list {
             node.items[*i as usize].absorbed = true;
         }
-        let what = loose_name(side, ports.len(), logic > 0);
         let width = ports
             .iter()
             .map(|p| db.nets[db.ports[p.idx()].net.idx()].width)
@@ -1413,11 +1492,33 @@ fn merge_unwired(
                 text: format!("logic \u{d7}{logic}"),
                 net: None,
                 constant: false,
+                note: false,
             }),
             absorbed: false,
+            mark: None,
         });
     }
     out
+}
+
+/// What a global net with an issue says on its legend pill.
+fn rail_mark(a: &Analysis, db: &ModuleDb, net: NetId) -> Option<marks::Mark> {
+    let mut hit = a.report.nets.iter().filter(|i| i.net == net).peekable();
+    let first = **hit.peek()?;
+    let (severity, word) = match first.kind {
+        NetIssueKind::Undriven => (marks::Severity::Warning, "undriven"),
+        NetIssueKind::Unread => (marks::Severity::Info, "unread"),
+        NetIssueKind::Unused => (marks::Severity::Info, "unused"),
+    };
+    let width = db.nets[net.idx()].width;
+    let affected: u32 = hit.map(|i| i.msb - i.lsb + 1).sum();
+    Some(marks::Mark {
+        severity,
+        partial: affected < width,
+        affected,
+        total: width,
+        summary: word.to_string(),
+    })
 }
 
 pub(crate) fn loose_name(side: usize, n: usize, logic: bool) -> String {

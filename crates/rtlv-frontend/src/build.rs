@@ -2,17 +2,21 @@
 
 use crate::ast::{AstJson, Body, Member};
 use crate::canon::TypeTable;
+use crate::diag::{Diagnostic, Severity};
 use crate::discover::{Discovery, ModuleSpec, discover_with, spec_params};
 use crate::error::FrontendError;
+use crate::facts::{self, Facts};
+use crate::refs;
+use crate::source::Source;
 use crate::types::{Shape, Ty, TypeParser};
 use rtlv_db::{
     ChildRef, ConnFlagKind, DriverKind, FlowKind, InstId, InterfaceHash, Loc, ModuleDb,
     ModuleDbBuilder, ModuleKey, NetId, NetKind, NetSlice, ParamKind, PortDir, PortId, StrId,
     StructField, TypeDef, TypeId, hash_source,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// What a [`ReportItem`] is about. Everything the DB cannot represent exactly is listed
 /// here; nothing is dropped silently.
@@ -56,11 +60,13 @@ pub(crate) struct Built {
     pub(crate) db: ModuleDb,
     pub(crate) ports: HashMap<String, PortId>,
     pub(crate) report: ModuleReport,
+    /// Assignments of a damaged source for which no dependency could be recovered.
+    pub(crate) dropped: Vec<Diagnostic>,
 }
 
 pub(crate) type SpecKey = (String, Vec<(String, String)>);
 
-fn spec_key(body: &Member, types: &TypeTable) -> SpecKey {
+pub(crate) fn spec_key(body: &Member, types: &TypeTable) -> SpecKey {
     (body.name.clone(), spec_params(body, types))
 }
 
@@ -81,12 +87,24 @@ pub(crate) struct Shared<'a> {
     pub(crate) inst_of: Vec<Option<&'a Member>>,
     /// Body address -> spec index (covers deduplicated back-references).
     pub(crate) body_addr: HashMap<u64, usize>,
-    canon: TypeTable<'a>,
+    pub(crate) canon: TypeTable<'a>,
+    pub(crate) facts: Facts,
+    /// Where a failed slang run reported errors (live builds).
+    errors: Errors,
+    sources: Mutex<HashMap<String, Option<Arc<Source>>>>,
+    /// The AST comes from a failed slang run: keep unresolvable instances visible.
+    pub(crate) tolerant: bool,
     src_hash: Mutex<HashMap<String, ([u8; 32], bool)>>,
 }
 
 impl<'a> Shared<'a> {
     pub(crate) fn new(ast: &'a AstJson) -> Self {
+        Self::preferring(ast, &[])
+    }
+
+    /// `preferred` tops are searched first for the body that defines a specialization,
+    /// so that additional tops do not change the modules below the preferred ones.
+    pub(crate) fn preferring(ast: &'a AstJson, preferred: &[String]) -> Self {
         let canon = TypeTable::new(ast);
         let disc = discover_with(ast, &canon);
         let spec_index: HashMap<SpecKey, usize> = disc
@@ -102,10 +120,53 @@ impl<'a> Shared<'a> {
             spec_index,
             body_addr: HashMap::new(),
             canon,
+            facts: Facts::default(),
+            errors: Errors::default(),
+            sources: Mutex::new(HashMap::new()),
+            tolerant: false,
             src_hash: Mutex::new(HashMap::new()),
         };
+        for m in &ast.design.members {
+            if preferred.contains(&m.name) {
+                sh.index(m);
+            }
+        }
         sh.index(&ast.design);
+        sh.facts = facts::gather(&sh, ast);
         sh
+    }
+
+    /// Record the errors of the failed run that produced the AST: modules they may have
+    /// cost source text must not claim complete reference capture.
+    pub(crate) fn set_errors(&mut self, diagnostics: &[Diagnostic]) {
+        let modules: HashSet<&str> = self
+            .disc
+            .modules
+            .iter()
+            .map(|m| m.source_file.as_str())
+            .collect();
+        for d in diagnostics {
+            if d.severity != Severity::Error {
+                continue;
+            }
+            match &d.file {
+                Some(f) if modules.contains(f.as_str()) => {
+                    self.errors.files.insert(f.clone());
+                }
+                // in a header, a package or nowhere: may concern any module
+                _ => self.errors.anywhere = true,
+            }
+        }
+    }
+
+    /// Content of a source file, cached.
+    pub(crate) fn source(&self, file: &str) -> Option<Arc<Source>> {
+        let lock = || self.sources.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(s) = lock().get(file) {
+            return s.clone();
+        }
+        let s = std::fs::read(file).ok().map(|b| Arc::new(Source::new(b)));
+        lock().entry(file.to_owned()).or_insert(s).clone()
     }
 
     fn index(&mut self, m: &'a Member) {
@@ -166,9 +227,9 @@ impl<'a> Shared<'a> {
         if let Some(h) = self.src_hash.lock().unwrap().get(file) {
             return *h;
         }
-        let r = match std::fs::read(file) {
-            Ok(bytes) => (hash_source(&bytes), true),
-            Err(_) => (hash_source(file.as_bytes()), false),
+        let r = match self.source(file) {
+            Some(s) => (hash_source(&s.bytes), true),
+            None => (hash_source(file.as_bytes()), false),
         };
         self.src_hash.lock().unwrap().insert(file.to_owned(), r);
         r
@@ -211,6 +272,14 @@ impl<'a> Shared<'a> {
             driven: HashSet::new(),
             read: HashSet::new(),
             ghosts: Vec::new(),
+            dropped: Vec::new(),
+            ords: HashMap::new(),
+            insts: HashMap::new(),
+            net_names: Vec::new(),
+            widths: Vec::new(),
+            iface_signals: HashMap::new(),
+            incomplete: BTreeSet::new(),
+            ref_files: HashSet::new(),
         };
         m.b.set_source(&spec.source_file, spec.line, spec.line);
         let ver = m.f.ast.slang_version.clone();
@@ -231,6 +300,31 @@ impl<'a> Shared<'a> {
             m.item(item, &prefix);
         }
         m.finish_ghosts();
+        let mut why = refs::capture(&mut m, body, idx);
+        if self.tolerant {
+            if body.damaged {
+                why.insert("invalid source dropped by slang".into());
+            }
+            if self.errors.anywhere
+                || std::iter::once(&spec.source_file)
+                    .chain(&m.ref_files)
+                    .any(|f| self.errors.files.contains(f))
+            {
+                why.insert("slang reported errors".into());
+            }
+        }
+        // the signals of an interface are used by whoever connects to it
+        if !self.facts.interfaces.contains(&spec.def_name) {
+            if why.is_empty() {
+                m.b.set_references_complete();
+            } else {
+                let why: Vec<String> = why.into_iter().collect();
+                m.warn(
+                    0,
+                    format!("reference capture incomplete: {}", why.join("; ")),
+                );
+            }
+        }
         let mut warnings = std::mem::take(&mut m.types.warnings);
         warnings.sort();
         for w in warnings {
@@ -240,6 +334,7 @@ impl<'a> Shared<'a> {
             b,
             port_ids,
             report,
+            dropped,
             ..
         } = m;
         let db = b.build();
@@ -247,6 +342,7 @@ impl<'a> Shared<'a> {
             db,
             ports: port_ids,
             report,
+            dropped,
         })
     }
 }
@@ -335,13 +431,31 @@ impl<'a> Frontend<'a> {
     }
 }
 
+/// Errors of a failed slang run.
+#[derive(Default)]
+struct Errors {
+    files: HashSet<String>,
+    anywhere: bool,
+}
+
 /// A resolved (part of a) net.
 #[derive(Clone)]
-struct Sel {
-    net: NetId,
-    off: u32,
-    width: u32,
-    ty: Rc<Ty>,
+pub(crate) struct Sel {
+    pub(crate) net: NetId,
+    pub(crate) off: u32,
+    pub(crate) width: u32,
+    pub(crate) ty: Rc<Ty>,
+}
+
+impl Sel {
+    pub(crate) fn whole(net: NetId, width: u32) -> Sel {
+        Sel {
+            net,
+            off: 0,
+            width,
+            ty: Ty::scalar(width, false),
+        }
+    }
 }
 
 enum Piece {
@@ -355,20 +469,20 @@ struct PendingPort {
     loc: Loc,
 }
 
-struct Mod<'x, 'a> {
-    f: &'x Shared<'a>,
+pub(crate) struct Mod<'x, 'a> {
+    pub(crate) f: &'x Shared<'a>,
     kids: &'x HashMap<usize, ChildInfo>,
     types: TypeParser<'a>,
-    b: ModuleDbBuilder,
-    syms: HashMap<u64, Sel>,
+    pub(crate) b: ModuleDbBuilder,
+    pub(crate) syms: HashMap<u64, Sel>,
     type_ids: HashMap<Rc<Ty>, TypeId>,
     port_ids: HashMap<String, PortId>,
     pending_ports: HashMap<u64, PendingPort>,
     /// (port name, placeholder net)
-    iface_ports: Vec<(String, NetId)>,
+    pub(crate) iface_ports: Vec<(String, NetId)>,
     report: ModuleReport,
     ordinal: u32,
-    file: String,
+    pub(crate) file: String,
     /// Non-constant selector expressions seen by `lv` (data dependencies of the select).
     dyn_sel: Vec<&'a Member>,
     /// Nets (by index) with a driver other than a ghost-instance connection.
@@ -377,6 +491,21 @@ struct Mod<'x, 'a> {
     read: HashSet<u32>,
     /// Connections of unresolved instances, classified after all items are processed.
     ghosts: Vec<Ghost>,
+    dropped: Vec<Diagnostic>,
+    // ---- for reference capture
+    /// Assign/process item -> its ordinal.
+    pub(crate) ords: HashMap<*const Member, u32>,
+    /// Instance item -> (instance, whether its child is resolved).
+    pub(crate) insts: HashMap<*const Member, (InstId, bool)>,
+    /// Name and width per net.
+    pub(crate) net_names: Vec<String>,
+    pub(crate) widths: Vec<u32>,
+    /// Net of an interface signal -> the interface port it is named after.
+    pub(crate) iface_signals: HashMap<u32, String>,
+    /// Why reference capture cannot be complete.
+    pub(crate) incomplete: BTreeSet<String>,
+    /// Files reference spans point into.
+    pub(crate) ref_files: HashSet<String>,
 }
 
 struct Ghost {
@@ -385,7 +514,7 @@ struct Ghost {
     slices: Vec<NetSlice>,
 }
 
-fn sym_addr(s: &str) -> Option<u64> {
+pub(crate) fn sym_addr(s: &str) -> Option<u64> {
     s.split_whitespace().next()?.parse().ok()
 }
 
@@ -561,6 +690,8 @@ impl<'x, 'a> Mod<'x, 'a> {
                                 m.source_line.unwrap_or(0),
                                 format!("port `{}` has no internal symbol", m.name),
                             );
+                            self.incomplete
+                                .insert(format!("port `{}` has no internal symbol", m.name));
                             let net = self.new_net(&m.name, &ty, NetKind::Port, loc);
                             self.add_port(&m.name, dir, &ty, net, loc);
                         }
@@ -645,6 +776,8 @@ impl<'x, 'a> Mod<'x, 'a> {
 
     fn new_net(&mut self, name: &str, ty: &Rc<Ty>, kind: NetKind, loc: Loc) -> NetId {
         let tid = self.type_id(ty);
+        self.net_names.push(name.to_owned());
+        self.widths.push(ty.width);
         self.b.add_net(name, tid, ty.width, kind, loc)
     }
 
@@ -668,14 +801,39 @@ impl<'x, 'a> Mod<'x, 'a> {
             Item::Inst(m) => self.instance(m, prefix),
             Item::Uninst(m) => self.uninstantiated(m, prefix),
             Item::Assign(m) => {
+                let mut recorded = false;
                 if let Some(a) = m.assignment.as_deref() {
                     let ord = self.next_ord();
+                    self.ords.insert(std::ptr::from_ref(m), ord);
                     let mut seen = Seen::default();
-                    self.assignment(a, DriverKind::Assign, FlowKind::Assign, ord, &[], &mut seen);
+                    recorded = self.assignment(
+                        a,
+                        DriverKind::Assign,
+                        FlowKind::Assign,
+                        ord,
+                        &[],
+                        &mut seen,
+                    );
+                }
+                if m.damaged && !recorded {
+                    self.drop_assign("continuous assignment", m.source_line, m.source_column);
                 }
             }
             Item::Proc(m) => self.process(m),
         }
+    }
+
+    fn drop_assign(&mut self, what: &str, line: Option<u32>, col: Option<u32>) {
+        self.dropped.push(Diagnostic {
+            severity: Severity::Warning,
+            file: Some(self.file.clone()),
+            line: line.unwrap_or(0),
+            col: col.unwrap_or(0),
+            msg: format!(
+                "{what} in module `{}` dropped: no dependency could be recovered",
+                self.report.module
+            ),
+        });
     }
 
     fn next_ord(&mut self) -> u32 {
@@ -700,6 +858,7 @@ impl<'x, 'a> Mod<'x, 'a> {
             &gen_path,
             loc,
         );
+        self.insts.insert(std::ptr::from_ref(m), (inst, false));
         let nconn = m.ports.iter().filter(|p| p.expr.is_some()).count();
         self.report(
             ReportKind::UnresolvedInstance,
@@ -715,7 +874,7 @@ impl<'x, 'a> Mod<'x, 'a> {
             if expr.kind == "EmptyArgument" || p.name.is_empty() {
                 continue;
             }
-            let slices = self.conn_slices(inst, &m.name, &p.name, expr, loc);
+            let slices = self.conn_slices(inst, &m.name, &p.name, expr, loc).0;
             self.ghosts.push(Ghost {
                 inst,
                 port: p.name.clone(),
@@ -726,6 +885,7 @@ impl<'x, 'a> Mod<'x, 'a> {
 
     /// Reduce a port-connection expression to slices; complex and dynamic cases become
     /// connection flags (and derived report items).
+    /// The flag says whether constant bits are part of the connection.
     fn conn_slices(
         &mut self,
         inst: InstId,
@@ -733,7 +893,7 @@ impl<'x, 'a> Mod<'x, 'a> {
         port: &str,
         expr: &'a Member,
         loc: Loc,
-    ) -> Vec<NetSlice> {
+    ) -> (Vec<NetSlice>, bool) {
         let before = self.report.items.len();
         let mut pieces = Vec::new();
         let res = self.lv(expr, &mut pieces);
@@ -754,8 +914,11 @@ impl<'x, 'a> Mod<'x, 'a> {
                 self.report.items.push(i);
             }
         }
+        let padded = pieces
+            .iter()
+            .any(|p| matches!(p, Piece::Const(w) if *w > 0));
         match res.and_then(|()| Self::to_slices(pieces)) {
-            Ok(s) => s,
+            Ok(s) => (s, padded),
             Err(why) => {
                 self.flag(
                     inst,
@@ -766,9 +929,22 @@ impl<'x, 'a> Mod<'x, 'a> {
                     why,
                     expr.source_line_start.unwrap_or(0),
                 );
-                Vec::new()
+                // a constant slang folded, such as `P + 1`
+                (Vec::new(), expr.constant.is_some())
             }
         }
+    }
+
+    /// Record that (part of) input `port` of `inst` is driven by the constant in `expr`.
+    fn const_tie(&mut self, inst: InstId, port: &str, expr: &Member) {
+        let (mut text, mut loc) = (String::new(), Loc::NONE);
+        if let Some((file, range)) = refs::source_range(self.f, expr) {
+            if let Some(t) = self.f.source(&file).as_ref().and_then(|s| s.text(&range)) {
+                text = crate::utf8::decode(t).into_owned();
+            }
+            loc = self.b.loc(&file, range.line, range.col);
+        }
+        self.b.add_const_tie(inst, port, &text, loc);
     }
 
     /// Record a connection flag in the DB and the derived [`ModuleReport`] view.
@@ -825,15 +1001,20 @@ impl<'x, 'a> Mod<'x, 'a> {
     fn instance(&mut self, im: &'a Member, prefix: &str) {
         let line = im.source_line.unwrap_or(0);
         let Some(child) = self.child_of(im) else {
-            self.warn(
-                line,
-                format!("instance `{}` has no resolvable body; skipped", im.name),
-            );
+            if self.f.tolerant {
+                self.unbuilt_instance(im, prefix, None);
+            } else {
+                self.warn(
+                    line,
+                    format!("instance `{}` has no resolvable body; skipped", im.name),
+                );
+            }
             return;
         };
+        // a child is only missing in tolerant builds: recursion or a failed module
         let (key, ihash, ports) = {
             let Some(b) = self.kids.get(&child) else {
-                self.warn(line, format!("child of `{}` not built; skipped", im.name));
+                self.unbuilt_instance(im, prefix, Some(child));
                 return;
             };
             (b.key, b.interface_hash, b.ports.clone())
@@ -868,8 +1049,9 @@ impl<'x, 'a> Mod<'x, 'a> {
             &gen_path,
             loc,
         );
+        self.insts.insert(std::ptr::from_ref(im), (inst, true));
         for c in &im.connections {
-            let Some(port) = c.port.as_ref() else {
+            let Some(port) = c.port.as_deref() else {
                 continue;
             };
             let Some(&pid) = ports.get(&port.name) else {
@@ -877,6 +1059,8 @@ impl<'x, 'a> Mod<'x, 'a> {
                     line,
                     format!("instance `{}`: unknown port `{}`", im.name, port.name),
                 );
+                self.incomplete
+                    .insert(format!("instance `{}` has an unknown port", im.name));
                 continue;
             };
             if port.kind == "InterfacePort" {
@@ -902,15 +1086,18 @@ impl<'x, 'a> Mod<'x, 'a> {
                 );
                 continue;
             }
-            let Some(expr) = c.expr.as_ref() else {
+            let Some(expr) = c.expr.as_deref() else {
                 continue;
             };
             if expr.kind == "EmptyArgument" {
                 continue;
             }
             let is_out = port.direction.as_deref() == Some("Out");
-            let slices = self.conn_slices(inst, &im.name, &port.name, expr, loc);
+            let (slices, constant) = self.conn_slices(inst, &im.name, &port.name, expr, loc);
             self.b.connect(inst, pid, &slices);
+            if constant && port.direction.as_deref() == Some("In") {
+                self.const_tie(inst, &port.name, expr);
+            }
             if !is_out {
                 self.read.extend(slices.iter().map(|s| s.net.0));
             }
@@ -926,6 +1113,52 @@ impl<'x, 'a> Mod<'x, 'a> {
                     );
                 }
             }
+        }
+    }
+
+    /// An instance whose child module cannot be built: recorded as unresolved.
+    fn unbuilt_instance(&mut self, im: &'a Member, prefix: &str, child: Option<usize>) {
+        let def = match (child, &im.body) {
+            (Some(c), _) => self.f.disc.modules[c].def_name.clone(),
+            (None, Some(Body::Full(b))) => b.name.clone(),
+            (None, Some(Body::Ref(s))) => s.split_once(' ').map_or("?", |x| x.1).to_owned(),
+            (None, None) => "?".to_owned(),
+        };
+        let def_id = self.b.intern(&def);
+        let gen_path = if prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{prefix}{}", im.name)
+        };
+        let loc = self.loc(im);
+        let inst = self.b.add_instance(
+            &im.name,
+            ChildRef::Unresolved { def_name: def_id },
+            &[],
+            &gen_path,
+            loc,
+        );
+        self.insts.insert(std::ptr::from_ref(im), (inst, false));
+        self.report(
+            ReportKind::UnresolvedInstance,
+            Some(&im.name),
+            None,
+            format!("module `{def}` could not be built here"),
+            im.source_line.unwrap_or(0),
+        );
+        for c in &im.connections {
+            let (Some(port), Some(expr)) = (c.port.as_deref(), c.expr.as_deref()) else {
+                continue;
+            };
+            if expr.kind == "EmptyArgument" || port.name.is_empty() {
+                continue;
+            }
+            let slices = self.conn_slices(inst, &im.name, &port.name, expr, loc).0;
+            self.ghosts.push(Ghost {
+                inst,
+                port: port.name.clone(),
+                slices,
+            });
         }
     }
 
@@ -982,7 +1215,10 @@ impl<'x, 'a> Mod<'x, 'a> {
                         Piece::Const(w) => *w,
                     })
                     .sum();
-                let want = e.ty.as_deref().map(|t| self.types.parse(t).width);
+                let want =
+                    e.ty.as_deref()
+                        .filter(|t| *t != "<error>")
+                        .map(|t| self.types.parse(t).width);
                 match want {
                     Some(w) if w > have => out.push(Piece::Const(w - have)),
                     Some(w) if w < have => {
@@ -1116,7 +1352,7 @@ impl<'x, 'a> Mod<'x, 'a> {
         );
     }
 
-    fn range_select(&mut self, e: &'a Member, sel: Sel) -> Result<Sel, String> {
+    pub(crate) fn range_select(&mut self, e: &'a Member, sel: Sel) -> Result<Sel, String> {
         let (Some(left), Some(right)) = (
             e.left.as_deref().and_then(Member::const_int),
             e.right.as_deref().and_then(Member::const_int),
@@ -1187,10 +1423,12 @@ impl<'x, 'a> Mod<'x, 'a> {
                 "hierarchical reference `{name}` (not through a single interface port)"
             ));
         };
+        let port = port.clone();
         let net_name = format!("{port}.{name}");
         let ty = self.parse_ty(e);
         let loc = Loc::NONE;
         let net = self.new_net(&net_name, &ty, NetKind::Wire, loc);
+        self.iface_signals.insert(net.0, port);
         let sel = Sel {
             net,
             off: 0,
@@ -1248,8 +1486,8 @@ impl<'x, 'a> Mod<'x, 'a> {
                     .chain(e.concat.as_deref())
                     .chain(e.operands.iter())
                     .chain(e.arguments.iter())
-                    .chain(e.conditions.iter().filter_map(|c| c.expr.as_ref()))
-                    .chain(e.member_setters.iter().filter_map(|s| s.expr.as_ref()));
+                    .chain(e.conditions.iter().filter_map(|c| c.expr.as_deref()))
+                    .chain(e.member_setters.iter().filter_map(|s| s.expr.as_deref()));
                 for k in kids {
                     self.rd(k, out);
                 }
@@ -1272,6 +1510,7 @@ impl<'x, 'a> Mod<'x, 'a> {
             _ => return, // initial / final: no structural flow
         };
         let ord = self.next_ord();
+        self.ords.insert(std::ptr::from_ref(m), ord);
         let mut seen = Seen::default();
         let mut ctrl = Vec::new();
         if let Some(b) = m.body_node() {
@@ -1303,7 +1542,7 @@ impl<'x, 'a> Mod<'x, 'a> {
             "Conditional" => {
                 let n = ctrl.len();
                 for c in &s.conditions {
-                    if let Some(e) = c.expr.as_ref() {
+                    if let Some(e) = c.expr.as_deref() {
                         self.rd(e, ctrl);
                     }
                 }
@@ -1325,7 +1564,7 @@ impl<'x, 'a> Mod<'x, 'a> {
                     for e in &it.expressions {
                         self.rd(e, ctrl);
                     }
-                    if let Some(x) = it.stmt.as_ref() {
+                    if let Some(x) = it.stmt.as_deref() {
                         self.stmt(x, kind, ord, ctrl, seen);
                     }
                     ctrl.truncate(m);
@@ -1358,9 +1597,9 @@ impl<'x, 'a> Mod<'x, 'a> {
         ord: u32,
         ctrl: &[NetSlice],
         seen: &mut Seen,
-    ) {
+    ) -> bool {
         let (Some(l), Some(r)) = (a.left.as_deref(), a.right.as_deref()) else {
-            return;
+            return false;
         };
         let line = a.source_line_start.unwrap_or(0);
         let mut pieces = Vec::new();
@@ -1373,7 +1612,10 @@ impl<'x, 'a> Mod<'x, 'a> {
                 line,
             );
             self.dyn_sel.clear();
-            return;
+            if l.kind == "Invalid" && dkind == DriverKind::Process {
+                self.drop_assign("procedural assignment", a.source_line_start, None);
+            }
+            return false;
         }
         let mut srcs: Vec<NetSlice> = Vec::new();
         let dyns = std::mem::take(&mut self.dyn_sel);
@@ -1403,7 +1645,7 @@ impl<'x, 'a> Mod<'x, 'a> {
         srcs.dedup();
         self.read.extend(srcs.iter().map(|s| s.net.0));
         if srcs.is_empty() || dsts.is_empty() {
-            return;
+            return false;
         }
         for d in &dsts {
             let dk = (d.net.0, d.msb, d.lsb);
@@ -1416,6 +1658,7 @@ impl<'x, 'a> Mod<'x, 'a> {
                 self.b.add_flow(&fresh, std::slice::from_ref(d), fkind, ord);
             }
         }
+        true
     }
 }
 

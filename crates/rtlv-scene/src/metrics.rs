@@ -80,6 +80,16 @@ pub const CROWDED_STUB_TEXT: f32 = 76.0;
 pub const CROWDED_TRACK: f32 = 7.0;
 pub const CROWDED_LAYER_GAP: f32 = 36.0;
 pub const CROWDED_LABEL_ROOM: f32 = 12.0;
+// ---- unconnected markers and the stubs of unused nets
+/// Side of the square a marker is drawn in, on a pin dot / on a bundle socket.
+pub const MARK_D: f32 = 11.0;
+pub const MARK_SOCKET_D: f32 = 14.0;
+/// Room above the first row of net stubs, their row pitch and the space between two.
+pub const SHELF_GAP: f32 = 14.0;
+pub const SHELF_ROW: f32 = 22.0;
+pub const SHELF_SPACE: f32 = 18.0;
+/// From the left end of a net stub (its marker) to its tag.
+pub const SHELF_LEAD: f32 = 22.0;
 // ---- focus frame
 pub const FRAME_PAD: f32 = 34.0;
 pub const TITLE_H: f32 = 60.0;
@@ -128,7 +138,7 @@ pub fn param_chip_w(text: &str) -> f32 {
 }
 
 pub fn stub_text(c: &Cue) -> String {
-    if c.constant {
+    if c.constant || c.note {
         c.text.clone()
     } else {
         format!("\u{192} {}", c.text)

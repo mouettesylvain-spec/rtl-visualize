@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### top
-module top (schema v3)
+module top (schema v4)
 key H0
 iface H1
 source <fx>/hier.sv:12-12
@@ -19,11 +19,18 @@ inst 0 u_mid gen='' [N=3,W=16] resolved key=H2 iface=H3
 conn i0.p0 <- n0[0:0]
 conn i0.p1 <- n1[15:0]
 conn i0.p2 <- n2[15:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/hier.sv:12:25-12:28
+ref n1[15:0] Decl Decl <fx>/hier.sv:12:49-12:50
+ref n2[15:0] Decl Decl <fx>/hier.sv:12:72-12:73
+ref n0[0:0] PinIn pin(i0.clk) <fx>/hier.sv:13:36-13:39
+ref n1[15:0] PinIn pin(i0.din) <fx>/hier.sv:13:47-13:48
+ref n2[15:0] PinOut pin(i0.dout) <fx>/hier.sv:13:57-13:58
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [15:0]
 drv n2 InstanceOutput #0 [15:0]
 ##### mid
-module mid (schema v3)
+module mid (schema v4)
 key H2
 iface H3
 source <fx>/hier.sv:4-4
@@ -52,6 +59,24 @@ conn i1.p2 <- n3[31:16]
 conn i2.p0 <- n0[0:0]
 conn i2.p1 <- n3[31:16]
 conn i2.p2 <- n3[15:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/hier.sv:4:69-4:72
+ref n1[15:0] Decl Decl <fx>/hier.sv:4:94-4:97
+ref n2[15:0] Decl Decl <fx>/hier.sv:4:120-4:124
+ref n3[63:0] Decl Decl <fx>/hier.sv:5:17-5:18
+ref n3[63:48] Write Assign(0) <fx>/hier.sv:6:10-6:14
+ref n1[15:0] Read Assign(0) <fx>/hier.sv:6:17-6:20
+ref n0[0:0] PinIn pin(i0.clk) <fx>/hier.sv:8:27-8:30
+ref n3[63:48] PinIn pin(i0.d) <fx>/hier.sv:8:36-8:40
+ref n3[47:32] PinOut pin(i0.q) <fx>/hier.sv:8:46-8:52
+ref n0[0:0] PinIn pin(i1.clk) <fx>/hier.sv:8:27-8:30
+ref n3[47:32] PinIn pin(i1.d) <fx>/hier.sv:8:36-8:40
+ref n3[31:16] PinOut pin(i1.q) <fx>/hier.sv:8:46-8:52
+ref n0[0:0] PinIn pin(i2.clk) <fx>/hier.sv:8:27-8:30
+ref n3[31:16] PinIn pin(i2.d) <fx>/hier.sv:8:36-8:40
+ref n3[15:0] PinOut pin(i2.q) <fx>/hier.sv:8:46-8:52
+ref n2[15:0] Write Assign(1) <fx>/hier.sv:10:10-10:14
+ref n3[15:0] Read Assign(1) <fx>/hier.sv:10:17-10:21
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [15:0]
 drv n2 Assign #1 [15:0]
@@ -62,7 +87,7 @@ drv n3 InstanceOutput #2 [15:0]
 flow n1[15:0] -> n3[63:48] Assign #0
 flow n3[15:0] -> n2[15:0] Assign #1
 ##### leaf
-module leaf (schema v3)
+module leaf (schema v4)
 key H4
 iface H5
 source <fx>/hier.sv:1-1
@@ -76,6 +101,13 @@ port 2 q Output ty=2 net=2
 net 0 clk Port ty=1 w=1
 net 1 d Port ty=2 w=16
 net 2 q Port ty=2 w=16
+refs complete
+ref n0[0:0] Decl Decl <fx>/hier.sv:1:49-1:52
+ref n1[15:0] Decl Decl <fx>/hier.sv:1:74-1:75
+ref n2[15:0] Decl Decl <fx>/hier.sv:1:98-1:99
+ref n0[0:0] Sensitivity Process(0) <fx>/hier.sv:2:23-2:26
+ref n2[15:0] Write Process(0) <fx>/hier.sv:2:28-2:29
+ref n1[15:0] Read Process(0) <fx>/hier.sv:2:33-2:34
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [15:0]
 drv n2 Process #0 [15:0]

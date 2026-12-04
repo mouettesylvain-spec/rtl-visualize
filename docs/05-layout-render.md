@@ -30,3 +30,9 @@ Glue logic: pins connected only through logic show a dashed `ƒ net` / `const` /
 ## Manual arrangement and density (ADR-0008)
 Layout accepts fixed node positions and reroutes wires around them; the rest stays auto. Dense merge: >6 unbundled connections between a block pair (or block and boundary side) = one "N signals" wire, expandable.
 Long parameter values/types are summarized on cards. Tests: moved nodes keep position and wires stay attached and orthogonal; merge threshold 6/7; reroute time budget.
+
+## Live updates (ADR-0009)
+A new scene of the same module morphs; a surviving item can be held fixed on screen; added items can be framed and marked "new". Layout may take previous layer/order as a hint; same input and hint give the same output.
+
+## Unconnected markers (ADR-0011)
+Triangle = warning (open/undriven), diamond = info (unread/unused), hollow = part of the item. Nets nothing else shows are stubs in rows below the layout (nothing else moves), merged above 6. One scene option toggles markers and stubs.

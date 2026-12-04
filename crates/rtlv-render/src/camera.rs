@@ -6,8 +6,10 @@
 //! viewport centre. Call [`Camera::update`] every frame with the elapsed time and keep requesting
 //! repaints while [`Camera::is_animating`].
 
-use crate::scene::{Id, Scene};
+use crate::scene::{Id, ItemKind, RectInst, Scene};
 use glam::Vec2;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Duration of dive / up / fit animations, seconds (>= 200 ms).
 pub const ANIM_SECS: f32 = 0.38;
@@ -21,6 +23,11 @@ pub const GO_UP_FRAC: f32 = 0.42;
 pub const FIT_FILL: f32 = 0.92;
 /// Fitting never magnifies beyond this many logical pixels per world unit.
 pub const FIT_MAX_ZOOM: f32 = 1.6;
+/// Margin [`Camera::frame_rect`] leaves around the framed rect: the view spans `1 + FRAME_PAD`
+/// times the rect along its tighter axis.
+pub const FRAME_PAD: f32 = 0.25;
+/// [`Camera::frame_rect`] never magnifies beyond this many logical pixels per world unit.
+pub const FRAME_MAX_ZOOM: f32 = 1.5;
 /// Smooth zoom approach rate (1/s).
 const ZOOM_RATE: f32 = 20.0;
 /// Inertial pan velocity decay (1/s) and the speed (px/s) at which it stops.
@@ -91,6 +98,90 @@ pub struct SceneLink {
     pub t: f32,
 }
 
+/// An item held still through the swap to scene `generation`: the camera already sits at its
+/// final place, `delta` away from where it was; the renderer takes that shift back in step with
+/// the morph. `seq` lets the renderer use each hold once.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Hold {
+    pub generation: u64,
+    pub delta: Vec2,
+    pub seq: u64,
+}
+
+static HOLDS: AtomicU64 = AtomicU64::new(1);
+
+/// The rect that stands for an item when it is held still: its largest one. `(style, kind,
+/// ordinal)` names the same rect in another scene, the way the swap morph pairs them.
+type Slot = (u32, u32, u32);
+
+/// Anchor of every item with a stable key: absolute (f64) rects by slot, in scene order.
+fn keyed_rects(s: &Scene) -> HashMap<u64, Vec<(Slot, [f64; 4])>> {
+    let mut seen: HashMap<(u64, u32, u32), u32> = HashMap::new();
+    let mut out: HashMap<u64, Vec<(Slot, [f64; 4])>> = HashMap::new();
+    let abs = |r: [f32; 4]| {
+        [
+            s.origin[0] + r[0] as f64,
+            s.origin[1] + r[1] as f64,
+            r[2] as f64,
+            r[3] as f64,
+        ]
+    };
+    for r in &s.rects {
+        let RectInst {
+            id, style, kind, ..
+        } = *r;
+        let key = s.items.get(id as usize).map_or(0, |i| i.key);
+        if id == 0 || key == 0 {
+            continue;
+        }
+        let n = seen.entry((key, style, kind as u32)).or_default();
+        out.entry(key)
+            .or_default()
+            .push(((style, kind as u32, *n), abs(r.rect)));
+        *n += 1;
+    }
+    // modules without any rect of their own
+    for m in &s.modules {
+        let key = s.items[m.id.0 as usize].key;
+        if key != 0 {
+            out.entry(key)
+                .or_insert_with(|| vec![((u32::MAX, 0, 0), abs(m.rect))]);
+        }
+    }
+    out
+}
+
+fn largest(v: &[(Slot, [f64; 4])]) -> (Slot, [f64; 4]) {
+    let mut best = v[0];
+    for e in &v[1..] {
+        if e.1[2] * e.1[3] > best.1[2] * best.1[3] {
+            best = *e;
+        }
+    }
+    best
+}
+
+fn mid(r: [f64; 4]) -> [f64; 2] {
+    [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5]
+}
+
+/// How far the centre of item `key` moved from `old` to `new` (world units).
+fn displacement(old: &Scene, new: &Scene, key: u64) -> Option<Vec2> {
+    let (o, n) = (keyed_rects(old), keyed_rects(new));
+    let (slot, a) = largest(o.get(&key)?);
+    let nv = n.get(&key)?;
+    let b = nv
+        .iter()
+        .find(|e| e.0 == slot)
+        .map_or_else(|| largest(nv).1, |e| e.1);
+    let (a, b) = (mid(a), mid(b));
+    Some(Vec2::new((b[0] - a[0]) as f32, (b[1] - a[1]) as f32))
+}
+
+fn root_key(s: &Scene) -> u64 {
+    s.items[s.modules[s.root()].id.0 as usize].key
+}
+
 /// What [`Camera::transition`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transition {
@@ -125,6 +216,9 @@ pub struct Camera {
     velocity: Vec2,
     dragging: bool,
     link: Option<SceneLink>,
+    /// The view was last moved by [`Camera::frame_rect`], not by the user.
+    programmatic: bool,
+    hold: Option<Hold>,
 }
 
 fn centre(r: [f32; 4]) -> Vec2 {
@@ -154,6 +248,8 @@ impl Camera {
             velocity: Vec2::ZERO,
             dragging: false,
             link: None,
+            programmatic: false,
+            hold: None,
         };
         cam.reset(scene);
         cam
@@ -164,6 +260,8 @@ impl Camera {
         let root = scene.root();
         let r = scene.modules[root].rect;
         self.stop();
+        self.programmatic = false;
+        self.hold = None;
         self.link = None;
         self.layer_anim = None;
         self.origin = scene.origin;
@@ -259,8 +357,20 @@ impl Camera {
     /// `Scene::origin` differs, so that `target` stays small.
     pub fn rebase(&mut self, origin: [f64; 2]) {
         let d = [self.origin[0] - origin[0], self.origin[1] - origin[1]];
-        self.target += Vec2::new(d[0] as f32, d[1] as f32);
+        self.translate(Vec2::new(d[0] as f32, d[1] as f32));
         self.origin = origin;
+    }
+
+    /// Shifts the view and any running motion by `d` world units.
+    fn translate(&mut self, d: Vec2) {
+        self.target += d;
+        if let Some(m) = &mut self.move_anim {
+            m.from_target += d;
+            m.to_target += d;
+        }
+        if let Some(g) = &mut self.zoom_goal {
+            g.world += d;
+        }
     }
 
     /// Absolute world position of the target (f64).
@@ -292,6 +402,7 @@ impl Camera {
     /// Immediately zooms by `factor` keeping the world point under `cursor` fixed.
     pub fn zoom_at(&mut self, cursor: Vec2, factor: f32) {
         self.stop();
+        self.programmatic = false;
         let before = self.unproject(cursor);
         self.zoom = (self.zoom * factor).clamp(self.min_zoom, self.max_zoom);
         self.target += before - self.unproject(cursor);
@@ -299,6 +410,7 @@ impl Camera {
 
     /// Eased version of [`Camera::zoom_at`] for wheel / pinch input: successive calls accumulate.
     pub fn zoom_smooth(&mut self, cursor: Vec2, factor: f32) {
+        self.programmatic = false;
         self.move_anim = None;
         self.velocity = Vec2::ZERO;
         let base = self.zoom_goal.map_or(self.zoom.ln(), |g| g.ln);
@@ -313,17 +425,20 @@ impl Camera {
     /// Immediate drag-pan: the world point under `from` ends up under `to`.
     pub fn pan_px(&mut self, from: Vec2, to: Vec2) {
         self.stop();
+        self.programmatic = false;
         self.target -= (to - from) / self.zoom;
     }
 
     /// Starts a drag; stops any running motion ("catching" the canvas).
     pub fn drag_start(&mut self) {
         self.stop();
+        self.programmatic = false;
         self.dragging = true;
     }
 
     /// Drags by `delta` pixels over `dt` seconds, remembering the velocity for inertia.
     pub fn drag(&mut self, delta: Vec2, dt: f32) {
+        self.programmatic = false;
         self.dragging = true;
         self.move_anim = None;
         self.zoom_goal = None;
@@ -344,12 +459,14 @@ impl Camera {
     /// Throws the canvas with `velocity` pixels per second.
     pub fn fling(&mut self, velocity: Vec2) {
         self.stop();
+        self.programmatic = false;
         self.velocity = velocity;
     }
 
     fn start_move(&mut self, rect: [f32; 4]) {
         let to_zoom = self.fit_zoom(rect).clamp(self.min_zoom, self.max_zoom);
         self.stop();
+        self.programmatic = false;
         self.move_anim = Some(MoveAnim {
             from_target: self.target,
             to_target: centre(rect),
@@ -362,6 +479,81 @@ impl Camera {
     /// Animated fit of an arbitrary world rectangle.
     pub fn fit_rect(&mut self, rect: [f32; 4]) {
         self.start_move(rect);
+    }
+
+    /// Zoom [`Camera::frame_rect`] ends at: `rect` with its margin, no further out than the fit
+    /// of the focus module and no closer than [`FRAME_MAX_ZOOM`].
+    pub fn frame_zoom(&self, scene: &Scene, rect: [f32; 4]) -> f32 {
+        let k = 1.0 + FRAME_PAD;
+        let zx = self.viewport.x / (rect[2].abs() * k).max(1e-6);
+        let zy = self.viewport.y / (rect[3].abs() * k).max(1e-6);
+        let hi = FRAME_MAX_ZOOM * self.ppp;
+        let lo = self.fit_zoom(scene.modules[self.focus()].rect).min(hi);
+        zx.min(zy).clamp(lo, hi).clamp(self.min_zoom, self.max_zoom)
+    }
+
+    /// Animated, program-initiated framing of a scene-local world rect (for example the items an
+    /// update added). Any user input interrupts it. Until the next user input or explicit
+    /// navigation, [`Camera::is_programmatic`] is true and [`Camera::auto_focus`] does nothing,
+    /// so it never triggers a dive. Returns false, doing nothing, while the user is dragging.
+    pub fn frame_rect(&mut self, scene: &Scene, rect: [f32; 4]) -> bool {
+        if self.dragging {
+            return false;
+        }
+        self.rebase(scene.origin);
+        let to_zoom = self.frame_zoom(scene, rect);
+        self.stop();
+        self.link = None;
+        self.programmatic = true;
+        self.move_anim = Some(MoveAnim {
+            from_target: self.target,
+            to_target: centre(rect),
+            from_zoom: self.zoom,
+            to_zoom,
+            t: 0.0,
+        });
+        true
+    }
+
+    /// True while the view is where (or on its way to where) [`Camera::frame_rect`] put it, with
+    /// no user input since. Zoom-driven navigation must not act on such a view.
+    pub fn is_programmatic(&self) -> bool {
+        self.programmatic
+    }
+
+    /// Key of the item of `old` that survives in `new` and is nearest the centre of this view of
+    /// `old`: the natural anchor for [`Camera::transition_holding`]. Boxes, ports and bundle
+    /// connectors with a stable key count (not wires, not the focus module itself). Among items
+    /// under the centre the smallest wins.
+    pub fn nearest_survivor(&self, old: &Scene, new: &Scene) -> Option<u64> {
+        let (o, n) = (keyed_rects(old), keyed_rects(new));
+        let c = self.world_target();
+        let skip = [root_key(old), root_key(new)];
+        let mut best: Option<((f64, f64), u64)> = None;
+        for item in &old.items {
+            let key = item.key;
+            if key == 0
+                || skip.contains(&key)
+                || matches!(item.kind, ItemKind::Edge | ItemKind::BundleEdge)
+                || !n.contains_key(&key)
+            {
+                continue;
+            }
+            let Some(v) = o.get(&key) else { continue };
+            let r = largest(v).1;
+            let dx = (r[0] - c[0]).max(c[0] - r[0] - r[2]).max(0.0);
+            let dy = (r[1] - c[1]).max(c[1] - r[1] - r[3]).max(0.0);
+            let score = (dx * dx + dy * dy, r[2] * r[3]);
+            if best.is_none_or(|(s, k)| (score, key) < (s, k)) {
+                best = Some((score, key));
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// The pending hold of the last [`Camera::transition_holding`].
+    pub(crate) fn hold(&self) -> Option<Hold> {
+        self.hold
     }
 
     fn set_focus(&mut self, scene: &Scene, path: Vec<usize>) {
@@ -438,7 +630,7 @@ impl Camera {
     /// a box and rising back are animated as one continuous zoom, a re-layout of the same module
     /// keeps the view. The renderer draws both scenes while [`Camera::scene_link`] is set.
     pub fn transition(&mut self, old: &Scene, new: &Scene) -> Transition {
-        let root_key = |s: &Scene| s.items[s.modules[s.root()].id.0 as usize].key;
+        self.hold = None;
         let (ok, nk) = (root_key(old), root_key(new));
         let find = |s: &Scene, key: u64| {
             (key != 0)
@@ -509,11 +701,35 @@ impl Camera {
         }
     }
 
+    /// [`Camera::transition`] that, when `new` is a new version of the same root, keeps the item
+    /// with key `hold` at the same screen position, through the renderer's swap morph too. Call
+    /// before `new` is first rendered. Running motion continues relative to the item. Without a
+    /// key, or if the item is not in both scenes, or for other transitions, it is `transition`.
+    pub fn transition_holding(
+        &mut self,
+        old: &Scene,
+        new: &Scene,
+        hold: Option<u64>,
+    ) -> Transition {
+        let how = self.transition(old, new);
+        if how == Transition::Reshape
+            && let Some(delta) = hold.and_then(|k| displacement(old, new, k))
+        {
+            self.translate(delta);
+            self.hold = Some(Hold {
+                generation: new.generation,
+                delta,
+                seq: HOLDS.fetch_add(1, Ordering::Relaxed),
+            });
+        }
+        how
+    }
+
     /// Zoom-driven focus changes: dive into the child under `cursor` once it fills enough of the
     /// viewport, go up when the focus module has become small. Only the layer animates; the camera
     /// position is untouched, so nothing jumps. Returns true if the focus changed.
     pub fn auto_focus(&mut self, scene: &Scene, cursor: Vec2) -> bool {
-        if self.layer_anim.is_some() {
+        if self.programmatic || self.layer_anim.is_some() {
             return false;
         }
         let f = self.focus();
@@ -865,5 +1081,143 @@ mod tests {
         let b = Camera::with_pixels_per_point(&s, [2560.0, 1440.0], 2.0);
         assert!((b.zoom / a.zoom - 2.0).abs() < 1e-4);
         assert!((b.max_zoom / a.max_zoom - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn frame_rect_pads_clamps_and_settles() {
+        let (s, mut c) = setup();
+        let root = s.modules[s.root()].rect;
+        let fit = c.fit_zoom(root);
+        // a rect between the two clamps: 25 % margin along the tighter axis
+        let want = (1.0 / fit).max(1.0) * 0.5;
+        let w = c.viewport.x / ((fit * FRAME_MAX_ZOOM).sqrt() * (1.0 + FRAME_PAD));
+        let r = [root[0] + 100.0, root[1] + 50.0, w, w * 0.1 * want.min(1.0)];
+        assert!(fit < FRAME_MAX_ZOOM, "{fit}");
+        assert!(c.frame_rect(&s, r));
+        assert!(c.is_animating() && c.is_programmatic());
+        let t = settle(&mut c);
+        assert!(t >= 0.2);
+        assert!((c.target - centre(r)).length() < 1e-2);
+        assert!((c.zoom * w * (1.0 + FRAME_PAD) - c.viewport.x).abs() < 0.5);
+        // tiny: capped at 1.5 logical px per unit (scaled by ppp)
+        c.frame_rect(&s, [10.0, 10.0, 1.0, 1.0]);
+        settle(&mut c);
+        assert!((c.zoom - FRAME_MAX_ZOOM).abs() < 1e-4);
+        c.set_pixels_per_point(2.0);
+        assert!((c.frame_zoom(&s, [10.0, 10.0, 1.0, 1.0]) - 2.0 * FRAME_MAX_ZOOM).abs() < 1e-4);
+        c.set_pixels_per_point(1.0);
+        // huge: no further out than the fit of the focus module
+        c.frame_rect(&s, [root[0], root[1], root[2] * 9.0, root[3] * 9.0]);
+        settle(&mut c);
+        assert!((c.zoom - fit).abs() / fit < 1e-4);
+    }
+
+    #[test]
+    fn framing_is_interruptible_and_never_dives() {
+        let (s, mut c) = setup();
+        let child = s.modules[s.root()].children[0];
+        let r = s.modules[child].rect;
+        let cursor = c.viewport / 2.0;
+        // frame a sliver of a child: the child then fills far more than the dive threshold
+        let small = [r[0] + r[2] * 0.5 - 1.0, r[1] + r[3] * 0.5 - 1.0, 2.0, 2.0];
+        c.max_zoom = 1e4;
+        assert!(c.frame_rect(&s, small));
+        c.target = centre(r);
+        c.zoom = 0.9 * c.viewport.x / r[2];
+        assert!(!c.auto_focus(&s, cursor), "programmatic view never dives");
+        // user input takes over at once
+        c.frame_rect(&s, small);
+        c.update(0.05);
+        let at = (c.target, c.zoom);
+        c.drag_start();
+        assert!(!c.is_animating() && !c.is_programmatic());
+        assert_eq!((c.target, c.zoom), at, "stops where it is");
+        assert!(!c.frame_rect(&s, small), "refused during a drag");
+        c.drag_end();
+        c.frame_rect(&s, small);
+        c.zoom_smooth(cursor, 1.1);
+        assert!(!c.is_programmatic());
+        settle(&mut c);
+        c.target = centre(r);
+        c.zoom = 0.9 * c.viewport.x / r[2];
+        assert!(c.auto_focus(&s, cursor), "user zoom dives again");
+    }
+
+    /// One root (key 1) with keyed boxes carrying a card rect each.
+    fn version(origin: [f64; 2], boxes: &[(u64, [f32; 4])]) -> Scene {
+        let mut s = Scene::new();
+        s.origin = origin;
+        let top = s.add_module("", None, 0, [0.0, 0.0, 2000.0, 1200.0]);
+        let root = s.add_module("r", Some(top), 1, [0.0, 0.0, 2000.0, 1200.0]);
+        s.set_key(s.modules[root].id, 1);
+        for &(key, r) in boxes {
+            let m = s.add_module("c", Some(root), 2, r);
+            let id = s.modules[m].id;
+            s.set_key(id, key);
+            s.push_rect(RectInst {
+                rect: r,
+                layer: 2.0,
+                id: id.0,
+                owner: root as u32,
+                ..Default::default()
+            });
+        }
+        s.finish();
+        s
+    }
+
+    #[test]
+    fn holding_keeps_the_item_on_screen_across_origins_and_motion() {
+        let a = version([0.0, 0.0], &[(2, [100.0, 100.0, 200.0, 100.0])]);
+        // other origin, item moved and resized
+        let b = version([50.0, -20.0], &[(2, [600.0, 400.0, 300.0, 100.0])]);
+        let mut c = Camera::new(&a, [1000.0, 600.0]);
+        c.zoom_at(Vec2::new(200.0, 100.0), 1.7);
+        let before = c.project(Vec2::new(200.0, 150.0));
+        let zoom = c.zoom;
+        assert_eq!(c.transition_holding(&a, &b, Some(2)), Transition::Reshape);
+        assert!((c.project(Vec2::new(750.0, 450.0)) - before).length() < 0.05);
+        assert_eq!(c.zoom, zoom);
+        assert!(c.hold().is_some_and(|h| h.generation == b.generation));
+        // unknown key: a plain re-layout, the world view stays
+        let view = c.world_target();
+        c.transition_holding(&b, &a, Some(99));
+        assert!(c.hold().is_none());
+        assert!((c.world_target()[0] - view[0]).abs() < 1e-3);
+        // a smooth zoom in flight stays anchored relative to the held item
+        let mut c = Camera::new(&a, [1000.0, 600.0]);
+        let item = Vec2::new(200.0, 150.0);
+        c.zoom_smooth(c.project(item), 2.0);
+        let px = c.project(item);
+        c.transition_holding(&a, &b, Some(2));
+        settle(&mut c);
+        assert!((c.project(Vec2::new(750.0, 450.0)) - px).length() < 0.2);
+    }
+
+    #[test]
+    fn nearest_survivor_prefers_what_is_under_the_centre() {
+        let a = version(
+            [0.0, 0.0],
+            &[
+                (2, [100.0, 100.0, 200.0, 100.0]),
+                (3, [900.0, 550.0, 200.0, 100.0]),
+                (4, [1500.0, 900.0, 200.0, 100.0]),
+            ],
+        );
+        let b = version(
+            [0.0, 0.0],
+            &[
+                (2, [100.0, 100.0, 200.0, 100.0]),
+                (4, [1500.0, 900.0, 200.0, 100.0]),
+            ],
+        );
+        let mut c = Camera::new(&a, [1000.0, 600.0]);
+        assert_eq!(c.nearest_survivor(&a, &a), Some(3), "under the centre");
+        // 3 is gone in b; 2 vs 4 depends on where the view is
+        c.target = Vec2::new(400.0, 300.0);
+        assert_eq!(c.nearest_survivor(&a, &b), Some(2));
+        c.target = Vec2::new(1500.0, 800.0);
+        assert_eq!(c.nearest_survivor(&a, &b), Some(4));
+        assert_eq!(c.nearest_survivor(&a, &version([0.0, 0.0], &[])), None);
     }
 }

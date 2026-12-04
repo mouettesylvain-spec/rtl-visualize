@@ -54,6 +54,17 @@ pub mod style {
     pub const SWATCH: u32 = 8;
     /// Rubber-band selection rectangle (screen overlay).
     pub const RUBBER: u32 = 9;
+    /// Dashed outline of the "new" marker (screen overlay, see [`crate::marker`]).
+    pub const NEW_OUTLINE: u32 = 10;
+    /// Tag behind the "NEW" text (screen overlay).
+    pub const NEW_TAG: u32 = 11;
+    /// Warning marker of an unconnected item: a triangle in the warning colour inside the
+    /// square `rect`. `param` 0: filled (all of the item), 1: hollow (part of it). With
+    /// `kind::BOX` it stays at every zoom and never gets smaller than a few pixels.
+    pub const WARN_MARK: u32 = 12;
+    /// Quiet marker of something unused: a diamond in the dim text colour, `param` as for
+    /// [`WARN_MARK`].
+    pub const DIM_MARK: u32 = 13;
     /// Added to a style: `rect` is given in physical screen pixels (renderer overlays).
     pub const SCREEN: u32 = 100;
 }
@@ -496,6 +507,31 @@ impl Scene {
         out.into_iter().collect()
     }
 
+    /// World bounding rect `[x, y, w, h]` of the instances of `ids` (rects and wires; a module
+    /// without a rect of its own counts with its node rect). `None` if nothing of them is here.
+    /// Handy for [`crate::Camera::frame_rect`].
+    pub fn bounds_of(&self, ids: &std::collections::HashSet<Id>) -> Option<[f32; 4]> {
+        let mut b: Option<[f32; 4]> = None;
+        let mut add = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            let c = b.get_or_insert([x0, y0, x1, y1]);
+            *c = [c[0].min(x0), c[1].min(y0), c[2].max(x1), c[3].max(y1)];
+        };
+        let has = |id: u32| id != 0 && ids.contains(&Id(id));
+        for r in self.rects.iter().filter(|r| has(r.id)) {
+            let [x, y, w, h] = r.rect;
+            add(x, y, x + w, y + h);
+        }
+        for e in self.edges.iter().filter(|e| has(e.id)) {
+            let [a, c, d, f] = e.p;
+            add(a.min(d), c.min(f), a.max(d), c.max(f));
+        }
+        for m in self.modules.iter().filter(|m| has(m.id.0)) {
+            let [x, y, w, h] = m.rect;
+            add(x, y, x + w, y + h);
+        }
+        b.map(|c| [c[0], c[1], c[2] - c[0], c[3] - c[1]])
+    }
+
     /// Chain of module indices from the root down to `m` (inclusive).
     pub fn path_to(&self, m: usize) -> Vec<usize> {
         let mut v = vec![m];
@@ -743,6 +779,22 @@ mod tests {
         // dragged up-left, only the wire
         assert_eq!(s.ids_in_rect([290.0, 220.0, -20.0, -40.0]), vec![wire]);
         assert!(s.ids_in_rect([500.0, 500.0, 5.0, 5.0]).is_empty());
+    }
+
+    #[test]
+    fn bounds_of_covers_rects_wires_and_bare_modules() {
+        let mut s = tiny();
+        let wire = s.new_item(ItemKind::Edge, "w", 1);
+        s.push_edge(EdgeInst {
+            p: [204.0, 50.0, 150.0, 90.0],
+            id: wire.0,
+            owner: 1,
+            ..Default::default()
+        });
+        let a = s.modules[2].id;
+        let ids = [wire, a].into_iter().collect();
+        assert_eq!(s.bounds_of(&ids), Some([10.0, 10.0, 194.0, 80.0]));
+        assert_eq!(s.bounds_of(&Default::default()), None);
     }
 
     #[test]

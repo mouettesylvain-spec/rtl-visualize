@@ -29,3 +29,21 @@ Parallel after T1: T2a ∥ T3a ∥ T7(fixtures).
 | T11 | heur: grouping suggestions + rule inference (ADR-0008) | heuristics-engineer | T3b | 04 | DONE (worker-verified; see handoffs) |
 | T12 | scene/layout/render: movable blocks, dense merge, readability, multi-select | render-engineer | T9a | 05,06 | DONE (worker-verified; see handoffs) |
 | T13 | app: drag, multi-select bundling, suggestions panel, long params, project file | ui-engineer | T11,T12 | 04,05,06 | DONE (check.sh 408 green; real-window injected input; see handoffs/T13.md) |
+| T14 | app: panel flash, dive rule, convention data-loss bugs, open-in-editor | ui-engineer | baseline | 06 | DONE (check.sh 467 green; see handoffs) |
+| T15 | frontend: live build API (cancel, partial, generations, extra tops) | frontend-engineer | ADR-0009 | 02,03 | DONE (check.sh 467 green; see handoffs) |
+| T16 | app: watcher, build controller, hot swap, remap, error banner | ui-engineer | T14,T15 | 06 | DONE (check.sh --helper 545 green; see handoffs) |
+| T17a | C++ slang helper (spike gate, then parity) | frontend-engineer | ADR-0010 | 03 | DONE (worker-verified: CVA6 slang step 0.4-0.8 s vs 42-45 s; see handoffs/T17a.md) |
+| T17b | frontend: helper discovery, fallback, canonical wide values | frontend-engineer | T15,T17a | 03 | DONE (check.sh --helper 545 green; see handoffs) |
+| T18 | scene: change set old vs new module | layout-engineer | T15 | 05 | DONE (check.sh --helper 545 green; see handoffs) |
+| T19 | render: framing, anchoring, "new" marker | render-engineer | ADR-0009 | 05 | DONE (check.sh --helper 545 green; see handoffs) |
+| T20 | follow edits, orphan modules, notify socket, VS Code + Neovim plugins | ui-engineer | T16,T18,T19 | 06 | DONE (check.sh --helper 663 green; see handoffs) |
+| T21 | layout: order hint for stability across edits | layout-engineer | T18 | 05 | DONE (worker-verified; app wiring in T24; see handoffs/T21.md) |
+| T22 | db: schema v4 references, connectivity, trace fix (ADR-0011 to write) | db-engineer | ADR-0011 | 02 | DONE (db 57 tests; see handoffs/T22.md) |
+| T23 | frontend: capture references | frontend-engineer | T22,T17b | 03 | DONE (check.sh --helper 663 green; see handoffs) |
+| T24 | scene+render: unconnected markers and stubs | layout/render | T22,T23,T21 | 05 | DONE (check.sh --helper 663 green; see handoffs/T24.md) |
+| T25 | app: reference panel, Issues list | ui-engineer | T23,T24,T20 | 06 | DONE (see handoffs/T25.md) |
+| T26 | heur: format-preserving convention edits | heuristics-engineer | ADR-0012 | 04 | DONE (worker-verified; see handoffs/T26.md) |
+| T27 | app: conventions window | ui-engineer | T26 | 06 | DONE (check.sh --helper 663 green; see handoffs) |
+| T28 | QA review and benchmarks per milestone | qa-engineer | milestones | 07 | DONE (701 green; 2 high findings -> T29, others -> T30; see handoffs/T28.md) |
+| T29 | frontend: runaway elaboration guard, non-UTF-8 sources | frontend-engineer | T28 | 03 | DONE (check.sh --helper green; see handoffs) |
+| T30 | app/cli: reload memory, test race, notices, temp cleanup | ui-engineer | T28 | 06 | DONE (check.sh --helper green; see handoffs) |

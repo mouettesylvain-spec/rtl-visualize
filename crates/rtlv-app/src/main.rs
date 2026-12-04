@@ -28,6 +28,8 @@ fn main() -> eframe::Result {
             std::process::exit(2);
         }
     };
+    // before any thread that could make a temporary file
+    let scratch = rtlv_app::scratch::start();
     let session_path = opts.session.clone().or_else(default_session_path);
     let (mut session, warn) = match &session_path {
         Some(p) => Session::load(p),
@@ -52,7 +54,7 @@ fn main() -> eframe::Result {
         viewport: native.viewport.clone().with_decorations(!own_frame),
         ..native
     };
-    eframe::run_native(
+    let ran = eframe::run_native(
         "rtlv",
         native,
         Box::new(move |cc| {
@@ -82,7 +84,10 @@ fn main() -> eframe::Result {
             let mut app = App::new(canvas, session, session_path);
             app.set_project_override(opts.project.clone());
             app.enable_convention_files();
+            app.set_editor_config(rtlv_app::launch::default_config_path());
             app.custom_frame = own_frame;
+            app.set_watch(!opts.no_watch);
+            app.set_notify_dir(rtlv_cli::ipc::default_dir());
             if let Some(src) = source {
                 app.start(&cc.egui_ctx, src);
             }
@@ -91,5 +96,7 @@ fn main() -> eframe::Result {
                 None => Box::new(app),
             })
         }),
-    )
+    );
+    drop(scratch);
+    ran
 }

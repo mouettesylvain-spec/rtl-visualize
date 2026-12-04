@@ -4,7 +4,10 @@ use crate::ast::AstJson;
 use crate::build::{Frontend, ModuleReport};
 use crate::discover::ModuleSpec;
 use crate::error::FrontendError;
-use crate::runner::{SlangConfig, SlangRunner};
+use crate::live::SlangInfo;
+use crate::proc::CancelToken;
+use crate::runner::SlangConfig;
+use crate::toolchain::Toolchain;
 use rtlv_db::{DesignIndex, ModuleDb, ModuleKey, module_file};
 use std::path::{Path, PathBuf};
 
@@ -41,6 +44,9 @@ pub struct DesignBuild {
     pub modules: Vec<BuiltModule>,
     /// (root instance name, key)
     pub roots: Vec<(String, ModuleKey)>,
+    /// The slang binary that ran, with a notice if the helper was found but not used or
+    /// failed. `None` for builds from an already parsed AST.
+    pub slang: Option<SlangInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -52,9 +58,10 @@ pub struct BuiltModule {
 
 /// Run slang on `config`, build every unique module and write `index.json` + `<key>.rtlvdb`.
 pub fn build_design(config: &SlangConfig, out_dir: &Path) -> Result<DesignBuild, FrontendError> {
-    let runner = SlangRunner::locate()?;
-    let ast = runner.run_ast_json(config)?;
-    build_design_from_ast(&ast, out_dir)
+    let (ast, slang) = Toolchain::from_env(&CancelToken::new())?.run_ast_json(config)?;
+    let mut built = build_design_from_ast(&ast, out_dir)?;
+    built.slang = Some(slang);
+    Ok(built)
 }
 
 /// [`build_design`] over an already parsed AST.
@@ -88,5 +95,6 @@ pub fn build_design_from_ast(ast: &AstJson, out_dir: &Path) -> Result<DesignBuil
         index_path,
         modules,
         roots,
+        slang: None,
     })
 }

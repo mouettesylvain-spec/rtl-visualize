@@ -15,7 +15,10 @@ use crate::ast::AstJson;
 use crate::build::{ChildInfo, Shared};
 use crate::error::FrontendError;
 use crate::inputs::{Inputs, Plan, Request};
-use crate::runner::{SlangConfig, SlangRunner};
+use crate::live::SlangInfo;
+use crate::proc::CancelToken;
+use crate::runner::SlangConfig;
+use crate::toolchain::Toolchain;
 use rayon::prelude::*;
 use rtlv_db::{DesignIndex, ModuleKey, SCHEMA_VERSION, module_file};
 use serde::{Deserialize, Serialize};
@@ -63,6 +66,9 @@ pub struct BuildStats {
     pub gc_removed: usize,
     /// Time of the module stage; a slang run is not included.
     pub total: Duration,
+    /// The slang binary that produced the result, with a notice if the helper was found
+    /// but not used or failed. `None` for builds from an already parsed AST.
+    pub slang: Option<SlangInfo>,
 }
 
 /// What [`build_design_incremental_reported`] did about slang.
@@ -80,15 +86,23 @@ pub enum SlangUse {
 
 /// Fingerprint of this crate's sources: a manifest written by a different frontend
 /// must not skip slang, since its module files may be outdated.
-fn frontend_tag() -> String {
+pub(crate) fn frontend_tag() -> String {
     let mut h = blake3::Hasher::new();
     for src in [
         include_str!("ast.rs"),
         include_str!("build.rs"),
         include_str!("canon.rs"),
         include_str!("discover.rs"),
+        include_str!("facts.rs"),
+        include_str!("refs.rs"),
+        include_str!("source.rs"),
         include_str!("incremental.rs"),
         include_str!("inputs.rs"),
+        include_str!("live.rs"),
+        include_str!("proc.rs"),
+        include_str!("sanitize.rs"),
+        include_str!("toolchain.rs"),
+        include_str!("watch.rs"),
         include_str!("runner.rs"),
         include_str!("types.rs"),
     ] {
@@ -106,6 +120,9 @@ struct Manifest {
     modules: Vec<CachedModule>,
     /// (root instance name, key hex)
     roots: Vec<(String, String)>,
+    /// What ran, when it was not the binary the manifest is keyed by.
+    #[serde(default)]
+    fallback: Option<SlangInfo>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -141,9 +158,9 @@ pub fn build_design_incremental_reported(
     gc: bool,
 ) -> Result<(BuildStats, SlangUse), FrontendError> {
     let t0 = Instant::now();
-    let runner = SlangRunner::locate()?;
+    let tools = Toolchain::from_env(&CancelToken::new())?;
     std::fs::create_dir_all(cache_dir)?;
-    let request = Request::new(&runner, config);
+    let request = Request::new(&tools.primary, config);
     let manifest = read_manifest(cache_dir);
     let reason = match (&request, &manifest) {
         (Err(e), _) => e.clone(),
@@ -154,7 +171,8 @@ pub fn build_design_incremental_reported(
             .and_then(|()| check_modules(cache_dir, m))
         {
             Ok(timings) => {
-                let stats = from_manifest(cache_dir, m, timings, gc, t0)?;
+                let mut stats = from_manifest(cache_dir, m, timings, gc, t0)?;
+                stats.slang = Some(m.fallback.clone().unwrap_or_else(|| tools.info()));
                 return Ok((stats, SlangUse::Skipped));
             }
             Err(e) => e,
@@ -174,20 +192,26 @@ pub fn build_design_incremental_reported(
             .ok_or_else(|| FrontendError::Build("non UTF-8 temporary directory".into()))?;
         cfg.extra_args.push(p.into());
     }
-    let ast = runner.run_ast_json(&cfg)?;
+    let (ast, slang) = tools.run_ast_json(&cfg)?;
     let opts = IncrOptions {
         gc,
         ..Default::default()
     };
-    let (stats, hashes) = build_from_ast(&ast, cache_dir, &opts)?;
+    let (mut stats, hashes) = build_from_ast(&ast, cache_dir, &opts)?;
+    let fallback = (slang.path != tools.primary.path).then(|| slang.clone());
+    stats.slang = Some(slang);
 
     let inputs = plan.and_then(|p| {
         let list = std::fs::read_to_string(&mall).map_err(|e| format!("dependency list: {e}"))?;
-        p.finish(&list)
+        let inputs = p.finish(&list)?;
+        match &fallback {
+            Some(f) => inputs.also_ran(&f.path),
+            None => Ok(inputs),
+        }
     });
     let not_cached = match inputs {
         Ok(inputs) => {
-            write_manifest(cache_dir, inputs, &stats, &hashes)?;
+            write_manifest(cache_dir, inputs, &stats, &hashes, fallback)?;
             None
         }
         Err(e) => Some(e),
@@ -200,8 +224,10 @@ fn write_manifest(
     inputs: Inputs,
     stats: &BuildStats,
     hashes: &[String],
+    fallback: Option<SlangInfo>,
 ) -> Result<(), FrontendError> {
     let m = Manifest {
+        fallback,
         tag: frontend_tag(),
         schema_version: SCHEMA_VERSION,
         inputs,
@@ -225,7 +251,7 @@ fn write_manifest(
     write_atomic(&dir.join(MANIFEST), serde_json::to_string(&m)?.as_bytes())
 }
 
-fn content_hash(bytes: &[u8]) -> String {
+pub(crate) fn content_hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
@@ -282,6 +308,7 @@ fn from_manifest(
         index_path,
         gc_removed,
         total: t0.elapsed(),
+        slang: None,
     })
 }
 
@@ -320,7 +347,7 @@ fn collect_garbage(dir: &Path, live: &[ModuleTiming]) -> Result<usize, FrontendE
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-fn unique_tmp(path: &Path) -> PathBuf {
+pub(crate) fn unique_tmp(path: &Path) -> PathBuf {
     let mut t = path.as_os_str().to_owned();
     t.push(format!(
         ".{}.{}.tmp",
@@ -330,7 +357,7 @@ fn unique_tmp(path: &Path) -> PathBuf {
     PathBuf::from(t)
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FrontendError> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), FrontendError> {
     let tmp = unique_tmp(path);
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
@@ -491,6 +518,7 @@ fn run(
         index_path,
         gc_removed,
         total: t0.elapsed(),
+        slang: None,
     };
     Ok((stats, hashes))
 }

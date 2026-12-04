@@ -1,5 +1,6 @@
 //! Layered layout of one connected component.
 
+use crate::hint::{self, Adj, Order, SLACK_DIV, SLACK_MIN};
 use crate::{LayoutOptions, Model, NodeKind, Point, self_loop_route, simplify};
 use std::collections::{HashMap, VecDeque};
 use std::time::Instant;
@@ -11,10 +12,11 @@ pub(crate) struct CompOut {
     pub routes: Vec<Vec<Point>>,
     pub w: f32,
     pub h: f32,
+    /// Column of every node (parallel to `pos`).
+    pub layer: Vec<usize>,
+    /// Long wires in the columns they pass: `(local source, offset bits, columns right, y)`.
+    pub wires: Vec<(usize, u32, u32, f32)>,
 }
-
-/// Adjacency entry: (neighbour item, neighbour port offset, own port offset, weight).
-type Adj = (usize, f32, f32, f32);
 
 fn expired(d: Option<Instant>) -> bool {
     d.is_some_and(|d| Instant::now() > d)
@@ -48,9 +50,15 @@ pub(crate) fn layout_component(
             out_adj[le[k].0].push((le[k].1, k));
         }
     }
-    let mut reversed = vec![false; le.len()];
+    let prev: Vec<_> = nodes.iter().map(|&g| m.prev[g]).collect();
+    let hinted = prev.iter().any(Option::is_some);
+    let kept = hinted
+        .then(|| hint::cycle_removal(n, &le, usable, &prev))
+        .flatten();
+    let plain = kept.is_none();
+    let mut reversed = kept.unwrap_or_else(|| vec![false; le.len()]);
     let mut state = vec![0u8; n];
-    for root in 0..n {
+    for root in (0..n).filter(|_| plain) {
         if state[root] != 0 {
             continue;
         }
@@ -99,6 +107,10 @@ pub(crate) fn layout_component(
             }
         }
     }
+    if hinted {
+        let kinds: Vec<NodeKind> = (0..n).map(kind).collect();
+        layer = hint::layering(&dag_out, &kinds, &prev);
+    }
     let last = (0..n)
         .filter(|&i| kind(i) != NodeKind::BoundaryOut)
         .map(|i| layer[i])
@@ -121,6 +133,8 @@ pub(crate) fn layout_component(
     // segments between adjacent layers
     let mut segs: Vec<(usize, usize, f32, f32, f32)> = Vec::new();
     let mut chains: Vec<Vec<usize>> = vec![vec![]; le.len()];
+    // per dummy item: (source node, source offset bits, columns right of the source)
+    let mut dummies: Vec<(usize, u32, u32)> = Vec::new();
     // edges leaving the same port share their dummy chain (one trunk, branching late)
     let mut shared: HashMap<(usize, u32, usize), usize> = HashMap::new();
     for k in 0..le.len() {
@@ -139,6 +153,7 @@ pub(crate) fn layout_component(
                     let d = ilayer.len();
                     ilayer.push(l);
                     ih.push(0.0);
+                    dummies.push((u, e.off_u.to_bits(), (l - layer[u]) as u32));
                     shared.insert(key, d);
                     segs.push((prev, d, prev_off, 0.0, e.weight));
                     d
@@ -163,46 +178,86 @@ pub(crate) fn layout_component(
     for i in 0..ni {
         layers[ilayer[i]].push(i);
     }
-    let mut pos = vec![0usize; ni];
-    for l in &layers {
-        for (p, &i) in l.iter().enumerate() {
-            pos[i] = p;
+    let reorder = |l: usize, adj: &[Vec<Adj>], o: &mut Order| {
+        let mut keyed: Vec<(f32, usize, usize)> = o.layers[l]
+            .iter()
+            .map(|&i| {
+                let a = &adj[i];
+                let key = if a.is_empty() {
+                    o.pos[i] as f32
+                } else {
+                    a.iter().map(|x| o.pos[x.0] as f32).sum::<f32>() / a.len() as f32
+                };
+                (key, o.pos[i], i)
+            })
+            .collect();
+        keyed.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        for (p, &(_, _, i)) in keyed.iter().enumerate() {
+            o.layers[l][p] = i;
+            o.pos[i] = p;
         }
-    }
-    let reorder =
-        |l: usize, adj: &[Vec<Adj>], layers: &mut Vec<Vec<usize>>, pos: &mut Vec<usize>| {
-            let mut keyed: Vec<(f32, usize, usize)> = layers[l]
-                .iter()
-                .map(|&i| {
-                    let a = &adj[i];
-                    let key = if a.is_empty() {
-                        pos[i] as f32
-                    } else {
-                        a.iter().map(|x| pos[x.0] as f32).sum::<f32>() / a.len() as f32
-                    };
-                    (key, pos[i], i)
-                })
-                .collect();
-            keyed.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-            for (p, &(_, _, i)) in keyed.iter().enumerate() {
-                layers[l][p] = i;
-                pos[i] = p;
+    };
+    let sweep = |mut order: Order| -> Option<Order> {
+        for it in 0..o.crossing_iterations {
+            if it % 2 == 0 {
+                for l in 1..nl {
+                    reorder(l, &up, &mut order);
+                }
+            } else {
+                for l in (0..nl.saturating_sub(1)).rev() {
+                    reorder(l, &down, &mut order);
+                }
             }
-        };
-    for it in 0..o.crossing_iterations {
-        if it % 2 == 0 {
-            for l in 1..nl {
-                reorder(l, &up, &mut layers, &mut pos);
+            if expired(deadline) {
+                return None;
             }
+        }
+        Some(order)
+    };
+    let free = sweep(Order::new(layers.clone(), ni))?;
+    let layers = if !hinted {
+        free.layers
+    } else {
+        // sort keys: previous heights; new items next to their neighbours
+        let mut key = hint::node_keys(&prev, &le);
+        key.resize(ni, f32::MAX);
+        let mut anchored = vec![false; ni];
+        for i in 0..n {
+            anchored[i] = prev[i].is_some();
+        }
+        for k in 0..le.len() {
+            let (u, v) = le[k];
+            for &d in &chains[k] {
+                let (src, off, right) = dummies[d - n];
+                match m.prev_wires.get(&(nodes[src], off, right)) {
+                    Some(&y) => (key[d], anchored[d]) = (y, true),
+                    None if !anchored[d] => {
+                        let t = right as f32 / (layer[v] - layer[u]) as f32;
+                        key[d] = key[u] * (1.0 - t) + key[v] * t;
+                    }
+                    None => {}
+                }
+            }
+        }
+        for l in layers.iter_mut() {
+            l.sort_by(|&a, &b| key[a].total_cmp(&key[b]).then(a.cmp(&b)));
+        }
+        let mut stable = Order::new(layers, ni);
+        stable.insert_new(&anchored, &up, &down);
+        // keep that order unless it costs too many crossings
+        let best = free.crossings(&up);
+        let allowed = best + SLACK_MIN.max(best / SLACK_DIV);
+        if stable.transpose(allowed, &up, &down) <= allowed {
+            stable.layers
         } else {
-            for l in (0..nl.saturating_sub(1)).rev() {
-                reorder(l, &down, &mut layers, &mut pos);
+            let swept = sweep(stable)?;
+            if swept.crossings(&up) <= allowed {
+                swept.layers
+            } else {
+                free.layers
             }
         }
-        if expired(deadline) {
-            return None;
-        }
-    }
+    };
 
     // ---- y coordinates
     let sep = |a: usize, b: usize| {
@@ -520,7 +575,14 @@ pub(crate) fn layout_component(
             *p = (p.0 - x0, p.1 - y0);
         }
     }
+    let wires = dummies
+        .iter()
+        .enumerate()
+        .map(|(d, &(src, off, right))| (src, off, right, y[n + d] - y0))
+        .collect();
     Some(CompOut {
+        layer,
+        wires,
         pos: npos,
         routes,
         w: x1 - x0,

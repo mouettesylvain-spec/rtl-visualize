@@ -3,14 +3,14 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use rtlv_db::{
-    ChildRef, ConnFlagKind, Design, DriverKind, EndpointKind, HierPath, InstId, ModuleDb,
-    ModuleKey, NetId, PortId, TraceEndpoint,
+    ChildRef, ConnFlagKind, Design, DriverKind, DriverSource, EndpointKind, HierPath, InstId,
+    ModuleDb, ModuleIndex, ModuleKey, NetId, PortId, RefOwner, RefRole, SrcSpan, TraceEndpoint,
 };
 use rtlv_frontend::{FrontendError, Severity, SlangConfig, build_design_incremental};
 use rtlv_heur::{
@@ -19,13 +19,19 @@ use rtlv_heur::{
 };
 use rtlv_render::Id;
 use rtlv_scene::{
-    Arrangement, ExpandKey, Hit, HitKind, IdTarget, ModuleScene, NodeInfo, SceneBuilder,
-    SceneOptions,
+    Arrangement, DesignIssues, ExpandKey, Hit, HitKind, IdTarget, LayoutHints, ModuleChanges,
+    ModuleIssues, ModuleScene, NamePath, NodeInfo, RefSeed, SceneBuilder, SceneChanges,
+    SceneOptions, diff_module,
 };
 
+use crate::code::{self, CodeData, SourceCache, SourceContext};
+use crate::remap;
 use crate::state::{DiagLine, NodePath, SearchEntry};
 
 // ---------------------------------------------------------------- build
+
+/// Expand key of the tag standing for many unused nets (markers, ADR-0011).
+pub const UNUSED_STUBS: &str = "dense:<unconnected>";
 
 /// Where the design comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,6 +235,8 @@ pub struct TraceRow {
     pub bits: String,
     pub file: String,
     pub line: u32,
+    /// Column of the location (0 = unknown).
+    pub col: u32,
     /// Node to jump to: instance path from the root.
     pub node: NodePath,
     /// `true` = select the node (instance pin); `false` = dive into it (driver in a module).
@@ -267,6 +275,13 @@ pub struct TraceResult {
     pub nets: Arc<BTreeSet<(NodePath, u32)>>,
     /// Signal names carried by a merged "N signals" wire.
     pub members: Vec<String>,
+    /// The signals the clicked item stands for, each with its name: the code panel shows one
+    /// of them at a time.
+    pub signals: Vec<(String, RefSeed)>,
+    /// Index in `signals` of the one `code` is about.
+    pub member: usize,
+    /// The uses of that signal (filled in by the worker).
+    pub code: Option<Arc<CodeData>>,
 }
 
 pub enum Req {
@@ -287,8 +302,34 @@ pub enum Req {
     /// Bundles of the module at `path` under the builder's current conventions.
     Bundles(NodePath),
     Trace(NodePath, Arc<ModuleScene>, Id),
+    /// Trace a net of the scene's module; answered as `Resp::Trace` with the given item id.
+    TraceNet(NodePath, Arc<ModuleScene>, NetId, Id),
+    /// Find the signal `seed` names in the scene of the module at the path, and trace it
+    /// (another version of the design). The string names the member shown in the code panel.
+    Retrace(NodePath, remap::Seed, Option<String>),
+    /// The code of member `.0` of the traced item (again, or for the first time).
+    Code(usize, RefSeed),
+    /// Where the sources are and how to tell that they changed.
+    Sources(SourceContext),
+    /// Switch the unconnected markers and stubs.
+    Markers(bool),
+    /// Layout hints carried over from an earlier worker.
+    Hints(LayoutHints),
+    /// Lay out this module definition from scratch again.
+    ForgetHint(String),
+    /// Unconnected items of the module at `path`.
+    Issues(NodePath),
+    /// Unconnected items of the whole design.
+    DesignIssues,
     /// Highlight set of an already traced signal in another scene.
     Highlight(Arc<ModuleScene>, Arc<BTreeSet<(NodePath, u32)>>),
+    /// What changed in the module at `path` below root `root` since the version `old`, and
+    /// where that shows in its scene.
+    Changes {
+        root: usize,
+        path: NodePath,
+        old: Arc<Design>,
+    },
     /// Replace the user arrangement (moved blocks).
     Arrangement(Arrangement),
     /// Grouping suggestions for the unbundled ports of the module at `path`.
@@ -323,9 +364,80 @@ pub enum Resp {
     Preview(NodePath, [u8; 32], PreviewData),
     Bundles(NodePath, PreviewData),
     Trace(NodePath, Id, Box<TraceResult>),
+    /// `None`: the signal does not exist any more.
+    Retraced(Option<Box<Retraced>>),
     Highlight(Arc<ModuleScene>, HashSet<Id>),
+    /// `None`: it cannot be told.
+    Changes(usize, NodePath, Option<Box<Update>>),
     Suggest(NodePath, SuggestData),
     Inferred(u64, Result<Vec<RuleCandidate>, String>),
+    Code(usize, RefSeed, Arc<CodeData>),
+    Issues(NodePath, Result<Arc<ModuleIssues>, String>),
+    DesignIssues(Result<Arc<DesignIssues>, String>),
+}
+
+/// Layout orders the worker knows, readable by the UI.
+#[derive(Debug, Default)]
+pub struct Hinting {
+    /// Per definition, the order of the scene last shown.
+    pub all: LayoutHints,
+    /// Definitions laid out under a hint (they can be reset to the plain layout).
+    pub set: BTreeSet<String>,
+}
+
+/// How one module differs from its previous version.
+pub struct Update {
+    pub changes: ModuleChanges,
+    /// In the ids of its scene (under the options of the worker).
+    pub marks: SceneChanges,
+    /// Generate-aware dotted path of the module.
+    pub label: String,
+}
+
+fn update(builder: &SceneBuilder, old: &Design, root: usize, path: &NodePath) -> Option<Update> {
+    let design = builder.design();
+    let hier = hier_of(design, root, path)?;
+    let sc = builder.build_scene(&hier).ok()?;
+    let name = NamePath::of(design, &sc.hier).ok()?;
+    let changes = diff_module(old, design, &name, &builder.options()).ok()?;
+    Some(Update {
+        marks: sc.mark_changes(&changes)?,
+        label: hier_label(design, &hier),
+        changes,
+    })
+}
+
+/// A trace carried over to a new design.
+pub struct Retraced {
+    pub path: NodePath,
+    /// Scene of `path` and the traced item in it.
+    pub origin: Arc<ModuleScene>,
+    pub id: Id,
+    /// The net, for a trace that came from a search.
+    pub net: Option<NetId>,
+    pub result: TraceResult,
+}
+
+fn retrace(
+    builder: &SceneBuilder,
+    root: usize,
+    path: NodePath,
+    seed: &remap::Seed,
+) -> Option<Retraced> {
+    let design = builder.design();
+    let sc = Arc::new(builder.build_scene(&hier_of(design, root, &path)?).ok()?);
+    let (id, net) = remap::locate(design, &sc, seed)?;
+    let result = match net {
+        Some(n) => trace_net(design, &sc, n),
+        None => trace_item(design, &sc, id),
+    };
+    Some(Retraced {
+        path,
+        id,
+        net,
+        result: result.ok()?,
+        origin: sc,
+    })
 }
 
 /// Handle to the scene worker thread.
@@ -335,6 +447,7 @@ pub struct Service {
     pending: usize,
     handle: Option<JoinHandle<()>>,
     design: Arc<Design>,
+    hinting: Arc<Mutex<Hinting>>,
 }
 
 fn hier_of(design: &Design, root: usize, path: &NodePath) -> Option<HierPath> {
@@ -379,6 +492,7 @@ fn hit_entry(h: &Hit) -> SearchEntry {
         kind: kind.to_owned(),
         path: h.hier.insts.iter().map(|i| i.0).collect(),
         select: matches!(h.kind, HitKind::Instance | HitKind::Module) && !h.hier.insts.is_empty(),
+        net: h.net.filter(|_| h.kind == HitKind::Net).map(|n| n.0),
     }
 }
 
@@ -598,7 +712,30 @@ pub fn hier_label(design: &Design, h: &HierPath) -> String {
     s
 }
 
-fn endpoint_row(design: &Design, ep: &TraceEndpoint, role: RowRole) -> TraceRow {
+/// The statement of `src` that drives its net: the first write recorded for that assign or
+/// process, if references were captured.
+fn driving_statement(db: &ModuleDb, ix: &ModuleIndex, src: &DriverSource) -> Option<SrcSpan> {
+    let owner = match src.kind {
+        DriverKind::Assign => RefOwner::Assign(src.target),
+        DriverKind::Process => RefOwner::Process(src.target),
+        DriverKind::Port | DriverKind::InstanceOutput => return None,
+    };
+    ix.net_references(src.net)
+        .iter()
+        .filter_map(|&i| db.references.get(i as usize))
+        .filter(|r| r.owner == owner && matches!(r.role, RefRole::Write | RefRole::Opaque))
+        .filter(|r| r.lsb.min(r.msb) <= src.msb && src.lsb <= r.lsb.max(r.msb))
+        .min_by_key(|r| (r.role != RefRole::Write, r.span.line, r.span.col))
+        .map(|r| r.span)
+}
+
+/// The row of an endpoint; for an assign / process driver `source` says which net of it.
+fn endpoint_row(
+    design: &Design,
+    ep: &TraceEndpoint,
+    role: RowRole,
+    source: Option<&DriverSource>,
+) -> TraceRow {
     let node: NodePath = ep.hier.insts.iter().map(|i| i.0).collect();
     let base = hier_label(design, &ep.hier);
     let bits = if ep.msb == ep.lsb {
@@ -618,6 +755,7 @@ fn endpoint_row(design: &Design, ep: &TraceEndpoint, role: RowRole) -> TraceRow 
         bits,
         file: String::new(),
         line: 0,
+        col: 0,
         node,
         select: false,
         direct: false,
@@ -625,7 +763,7 @@ fn endpoint_row(design: &Design, ep: &TraceEndpoint, role: RowRole) -> TraceRow 
     };
     let Some(db) = db else { return row };
     match &ep.kind {
-        EndpointKind::Driver { kind, target } => {
+        EndpointKind::Driver { kind, .. } => {
             let what = match kind {
                 DriverKind::Assign => "assign",
                 DriverKind::Process => "process",
@@ -633,14 +771,29 @@ fn endpoint_row(design: &Design, ep: &TraceEndpoint, role: RowRole) -> TraceRow 
                 DriverKind::InstanceOutput => "instance output",
             };
             row.label = format!("{base} ({what})");
-            if let Some(d) = db.drivers.iter().find(|d| {
-                d.kind == *kind && d.target == *target && d.msb == ep.msb && d.lsb == ep.lsb
-            }) {
-                let net = &db.nets[d.net.idx()];
+            let net = source.and_then(|s| Some((s, db.nets.get(s.net.idx())?)));
+            if let Some((src, net)) = net {
                 row.label = format!("{base}.{} ({what})", db.string(net.name));
-                row.target = RowTarget::Net(d.net);
-                row.file = db.string(net.loc.file).to_owned();
-                row.line = net.loc.line;
+                row.target = RowTarget::Net(src.net);
+                row.bits = if src.msb == src.lsb {
+                    format!("[{}]", src.lsb)
+                } else {
+                    format!("[{}:{}]", src.msb, src.lsb)
+                };
+                let statement = design
+                    .module_index(&db.key())
+                    .ok()
+                    .and_then(|ix| driving_statement(&db, &ix, src));
+                let (file, line, col) = match statement {
+                    Some(s) => (s.file, s.line, s.col),
+                    None => (net.loc.file, net.loc.line, net.loc.col),
+                };
+                row.file = db.string(file).to_owned();
+                if row.file.is_empty() {
+                    row.file = db.string(db.meta.source_file).to_owned();
+                }
+                row.line = line;
+                row.col = col;
             }
         }
         EndpointKind::RootPort(p) => {
@@ -649,6 +802,7 @@ fn endpoint_row(design: &Design, ep: &TraceEndpoint, role: RowRole) -> TraceRow 
                 row.label = format!("{base}.{}", db.string(port.name));
                 row.file = db.string(port.loc.file).to_owned();
                 row.line = port.loc.line;
+                row.col = port.loc.col;
             }
         }
         EndpointKind::InstancePin { inst, port } => {
@@ -671,6 +825,7 @@ fn endpoint_row(design: &Design, ep: &TraceEndpoint, role: RowRole) -> TraceRow 
             if let Some(i) = db.instances.get(inst.idx()) {
                 row.file = db.string(i.loc.file).to_owned();
                 row.line = i.loc.line;
+                row.col = i.loc.col;
             }
         }
         EndpointKind::Unresolved { inst, port_name } => {
@@ -685,6 +840,7 @@ fn endpoint_row(design: &Design, ep: &TraceEndpoint, role: RowRole) -> TraceRow 
             if let Some(i) = db.instances.get(inst.idx()) {
                 row.file = db.string(i.loc.file).to_owned();
                 row.line = i.loc.line;
+                row.col = i.loc.col;
             }
         }
     }
@@ -736,6 +892,17 @@ pub fn trace_item(design: &Design, sc: &ModuleScene, id: Id) -> Result<TraceResu
             seeds.extend(m.nets.iter().map(|n| (sc.hier.clone(), *n)));
             seed = format!("{} in {}", m.label, hier_label(design, &sc.hier));
             what = "merged wire";
+            if m.key.bundle == UNUSED_STUBS {
+                seed = format!("unused signals in {}", hier_label(design, &sc.hier));
+                what = "unused signals";
+            }
+        }
+        Some(IdTarget::GhostPort { inst, name }) => {
+            let nets = sc.reference_seeds(id);
+            seeds.extend(nets.into_iter().map(|s| (s.hier, s.net)));
+            let h = child_hier(Some(*inst));
+            seed = format!("{}.{name}  (unresolved)", hier_label(design, &h));
+            what = "unresolved pin";
         }
         Some(IdTarget::Port { inst, port }) => {
             let h = child_hier(*inst);
@@ -778,6 +945,56 @@ pub fn trace_item(design: &Design, sc: &ModuleScene, id: Id) -> Result<TraceResu
         }
         _ => {}
     }
+    let mut result = trace_seeds(design, sc, id, seeds, seed, what, members)?;
+    result.signals = named_signals(design, sc.reference_seeds(id));
+    Ok(result)
+}
+
+/// Each seed with the name the member picker shows: the net's, with the instance in front
+/// (`u_alu.cin`) where the seeds are not all of one instance.
+fn named_signals(design: &Design, seeds: Vec<RefSeed>) -> Vec<(String, RefSeed)> {
+    let mixed = seeds.windows(2).any(|w| w[0].hier != w[1].hier);
+    seeds
+        .into_iter()
+        .map(|s| {
+            let name = match s.hier.insts.last() {
+                Some(_) if mixed => {
+                    let at = hier_label(design, &s.hier);
+                    format!("{}.{}", at.rsplit('.').next().unwrap_or(&at), s.name)
+                }
+                _ => s.name.clone(),
+            };
+            (name, s)
+        })
+        .collect()
+}
+
+/// Trace net `net` of the scene's focus module (it need not be drawn).
+pub fn trace_net(design: &Design, sc: &ModuleScene, net: NetId) -> Result<TraceResult, String> {
+    let db = module_db_of(design, &sc.hier).ok_or("unresolved module")?;
+    let name = db.nets.get(net.idx()).ok_or("no such net")?.name;
+    let seed = format!("{}.{}", hier_label(design, &sc.hier), db.string(name));
+    let signal = RefSeed {
+        hier: sc.hier.clone(),
+        net,
+        bits: None,
+        name: db.string(name).to_owned(),
+    };
+    let seeds = vec![(sc.hier.clone(), net)];
+    let mut result = trace_seeds(design, sc, Id(0), seeds, seed, "net", Vec::new())?;
+    result.signals = vec![(signal.name.clone(), signal)];
+    Ok(result)
+}
+
+fn trace_seeds(
+    design: &Design,
+    sc: &ModuleScene,
+    id: Id,
+    seeds: Vec<(HierPath, NetId)>,
+    seed: String,
+    what: &str,
+    members: Vec<String>,
+) -> Result<TraceResult, String> {
     let mut nets = BTreeSet::new();
     let wired = wired_nets(design, &seeds);
     let mut seen = BTreeSet::new();
@@ -790,16 +1007,37 @@ pub fn trace_item(design: &Design, sc: &ModuleScene, id: Id) -> Result<TraceResu
                 .iter()
                 .map(|n| (n.hier.insts.iter().map(|i| i.0).collect(), n.net.0)),
         );
+        // endpoints alone do not say which net an assign or process drives
+        let sources = design.driver_sources(&tr).map_err(|e| e.to_string())?;
         for (role, eps) in [
             (RowRole::Driver, &tr.drivers),
             (RowRole::Load, &tr.loads),
             (RowRole::Unresolved, &tr.unresolved),
         ] {
             for ep in eps {
-                if seen.insert((ep.clone(), role as u8)) {
-                    let mut row = endpoint_row(design, ep, role);
-                    row.direct = endpoint_on(design, ep, &wired);
-                    rows.push(row);
+                let mine: Vec<&DriverSource> =
+                    sources.iter().filter(|s| s.belongs_to(ep)).collect();
+                let on = |s: &DriverSource| wired.contains(&(s.hier.insts.clone(), s.net));
+                // the nets of the signal itself, if the statement drives one of them
+                let any_on = mine.iter().any(|s| on(s));
+                let picked: Vec<Option<&DriverSource>> = if mine.is_empty() {
+                    vec![None]
+                } else {
+                    mine.into_iter()
+                        .filter(|s| !any_on || on(s))
+                        .map(Some)
+                        .collect()
+                };
+                for source in picked {
+                    let mut row = endpoint_row(design, ep, role, source);
+                    row.direct = match source {
+                        Some(s) => on(s),
+                        None => endpoint_on(design, ep, &wired),
+                    };
+                    let key = (row.label.clone(), row.bits.clone(), row.node.clone());
+                    if seen.insert((key, role as u8, row.file.clone(), row.line, row.col)) {
+                        rows.push(row);
+                    }
                 }
             }
         }
@@ -827,6 +1065,9 @@ pub fn trace_item(design: &Design, sc: &ModuleScene, id: Id) -> Result<TraceResu
         wired,
         nets: Arc::new(nets),
         members,
+        signals: Vec::new(),
+        member: 0,
+        code: None,
     })
 }
 
@@ -834,7 +1075,7 @@ type Wired = HashSet<(Vec<InstId>, NetId)>;
 
 /// The bundle pills a bundled wire joins. A wire only names the bundle at each end (module and
 /// key), so where several pills answer to that, those sharing a signal with the other end win.
-fn edge_ends(
+pub(crate) fn edge_ends(
     design: &Design,
     sc: &ModuleScene,
     edge: Id,
@@ -1111,9 +1352,21 @@ fn worker(
     rx: Receiver<Req>,
     tx: Sender<Resp>,
     repaint: Option<egui::Context>,
+    hinting: Arc<Mutex<Hinting>>,
 ) {
     let mut conv = conv;
     let mut builder = SceneBuilder::new(design.clone(), conv.clone(), SceneOptions::default());
+    let mut sources = SourceContext::default();
+    let mut files = SourceCache::default();
+    // fill in the code of the member the panel is to show
+    let with_code =
+        |t: &mut TraceResult, member: usize, ctx: &SourceContext, c: &mut SourceCache| {
+            t.member = member.min(t.signals.len().saturating_sub(1));
+            t.code = t
+                .signals
+                .get(t.member)
+                .map(|s| Arc::new(code::collect(&design, &s.1, ctx, c)));
+        };
     for req in rx {
         let resp = match req {
             Req::Children(p) => {
@@ -1125,6 +1378,16 @@ fn worker(
                     .ok_or_else(|| "no such root".to_owned())
                     .and_then(|h| builder.build_scene(&h).map_err(|e| e.to_string()))
                     .map(Arc::new);
+                if let Ok(sc) = &r {
+                    let def = sc.def_name();
+                    let mut h = hinting.lock().unwrap();
+                    h.all.insert(def.to_owned(), sc.layout_hint());
+                    if builder.hint(def).is_some() {
+                        h.set.insert(def.to_owned());
+                    } else {
+                        h.set.remove(def);
+                    }
+                }
                 Resp::Scene(p, r)
             }
             Req::Info(p) => {
@@ -1141,26 +1404,87 @@ fn worker(
                 Resp::Bundles(p, d)
             }
             Req::Trace(p, sc, id) => match trace_item(&design, &sc, id) {
-                Ok(t) => Resp::Trace(p, id, Box::new(t)),
+                Ok(mut t) => {
+                    with_code(&mut t, 0, &sources, &mut files);
+                    Resp::Trace(p, id, Box::new(t))
+                }
                 Err(e) => {
                     eprintln!("rtlv: trace failed: {e}");
                     Resp::Trace(p, id, Box::default())
                 }
             },
+            Req::TraceNet(p, sc, net, id) => {
+                let mut t = trace_net(&design, &sc, net).unwrap_or_else(|e| {
+                    eprintln!("rtlv: trace failed: {e}");
+                    TraceResult::default()
+                });
+                with_code(&mut t, 0, &sources, &mut files);
+                Resp::Trace(p, id, Box::new(t))
+            }
+            Req::Retrace(p, seed, picked) => {
+                let mut r = retrace(&builder, root, p, &seed).map(Box::new);
+                if let Some(r) = &mut r {
+                    let member = picked
+                        .and_then(|n| r.result.signals.iter().position(|s| s.0 == n))
+                        .unwrap_or(0);
+                    with_code(&mut r.result, member, &sources, &mut files);
+                }
+                Resp::Retraced(r)
+            }
+            Req::Code(member, seed) => {
+                let data = Arc::new(code::collect(&design, &seed, &sources, &mut files));
+                Resp::Code(member, seed, data)
+            }
+            Req::Sources(c) => {
+                sources = c;
+                continue;
+            }
+            Req::Markers(on) => {
+                let mut o = builder.options();
+                o.markers = on;
+                builder.set_options(o);
+                continue;
+            }
+            Req::Hints(h) => {
+                builder.set_hints(h);
+                continue;
+            }
+            Req::ForgetHint(def) => {
+                builder.clear_hint(&def);
+                continue;
+            }
+            Req::Issues(p) => {
+                let r = hier_of(&design, root, &p)
+                    .ok_or_else(|| "no such root".to_owned())
+                    .and_then(|h| builder.module_issues(&h).map_err(|e| e.to_string()))
+                    .map(Arc::new);
+                Resp::Issues(p, r)
+            }
+            Req::DesignIssues => Resp::DesignIssues(
+                builder
+                    .design_issues()
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string()),
+            ),
             Req::Highlight(sc, nets) => {
                 let ids = highlight_in(&design, &sc, &nets);
                 Resp::Highlight(sc, ids)
             }
             Req::Conventions(c) => {
                 conv = c;
-                let arrangement = builder.arrangement();
+                let (hints, arrangement) = (builder.hints(), builder.arrangement());
                 builder = SceneBuilder::new(design.clone(), conv.clone(), builder.options());
                 builder.set_arrangement(arrangement);
+                builder.set_hints(hints);
                 continue;
             }
             Req::Arrangement(a) => {
                 builder.set_arrangement(a);
                 continue;
+            }
+            Req::Changes { root, path, old } => {
+                let u = update(&builder, &old, root, &path).map(Box::new);
+                Resp::Changes(root, path, u)
             }
             Req::Suggest(p) => {
                 let d = suggestions(&design, root, &p, &conv);
@@ -1171,8 +1495,14 @@ fn worker(
             }
             Req::Expanded(set) => {
                 let mut o = builder.options();
-                o.expanded = set;
-                builder.set_options(o);
+                if o.expanded != set {
+                    // keep what is drawn where it is
+                    let hints = builder.hints();
+                    hinting.lock().unwrap().set.extend(hints.keys().cloned());
+                    builder.set_hints(hints);
+                    o.expanded = set;
+                    builder.set_options(o);
+                }
                 continue;
             }
             Req::Search(q) => {
@@ -1203,14 +1533,47 @@ impl Service {
         let (rtx, rrx) = channel();
         let (stx, srx) = channel();
         let d = design.clone();
-        let handle = std::thread::spawn(move || worker(d, root, conv, rrx, stx, repaint));
+        let hinting: Arc<Mutex<Hinting>> = Arc::default();
+        let h = hinting.clone();
+        let handle = std::thread::spawn(move || worker(d, root, conv, rrx, stx, repaint, h));
         Service {
             tx: Some(rtx),
             rx: srx,
             pending: 0,
             handle: Some(handle),
             design,
+            hinting,
         }
+    }
+
+    /// Layout orders of what this worker has shown, to be carried to its successor.
+    pub fn hints(&self) -> LayoutHints {
+        self.hinting.lock().unwrap().all.clone()
+    }
+
+    /// Take over the orders of an earlier worker (before the first scene is asked for).
+    pub fn set_hints(&mut self, hints: LayoutHints) {
+        {
+            let mut h = self.hinting.lock().unwrap();
+            h.set.extend(hints.keys().cloned());
+            h.all.extend(hints.clone());
+        }
+        self.send(Req::Hints(hints));
+    }
+
+    /// Is the module definition `def` laid out under a hint?
+    pub fn has_hint(&self, def: &str) -> bool {
+        self.hinting.lock().unwrap().set.contains(def)
+    }
+
+    /// Drop the hint of `def`: its next scene is the plain automatic layout.
+    pub fn forget_hint(&mut self, def: &str) {
+        {
+            let mut h = self.hinting.lock().unwrap();
+            h.set.remove(def);
+            h.all.remove(def);
+        }
+        self.send(Req::ForgetHint(def.to_owned()));
     }
 
     pub fn design(&self) -> &Arc<Design> {
@@ -1220,7 +1583,14 @@ impl Service {
     pub fn send(&mut self, req: Req) {
         if !matches!(
             req,
-            Req::Options { .. } | Req::Conventions(_) | Req::Expanded(_) | Req::Arrangement(_)
+            Req::Options { .. }
+                | Req::Conventions(_)
+                | Req::Expanded(_)
+                | Req::Arrangement(_)
+                | Req::Sources(_)
+                | Req::Markers(_)
+                | Req::Hints(_)
+                | Req::ForgetHint(_)
         ) {
             self.pending += 1;
         }

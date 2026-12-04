@@ -1,0 +1,8 @@
+# ADR-0010 Custom slang helper
+Accepted (user decisions, 2026-12-03). Amends 03.
+- `helper/rtlv-slang/` (C++20, CMake) links the existing slang static library; slang itself is not modified. Built by `scripts/build_helper.sh` into `target/rtlv-slang/`; `cargo build` never needs a C++ compiler. Stock slang remains the fallback.
+- Command line is slang-compatible for every option the frontend passes; same exit-code meaning; JSON is compact and consumable by the unchanged parser. `--version` prints slang version and an rtlv protocol number.
+- Integer literals wider than 1024 bits are elided. Canonical form, used identically for helper and stock output so databases match: `<width>'helided:<16 hex>` (signed: `<width>'shelided:<16 hex>`), hex = FNV-1a 64 of the value's bit characters (`0 1 x z`), MSB first, exactly `<width>` of them. The UI shows such values as their size only; the user accepted losing the full digits.
+- Discovery: `RTLV_SLANG_HELPER` (path or `off`; bad path is an error), else next to the executable, else `target/rtlv-slang/`, else stock slang. Crash or version/protocol mismatch falls back to stock with a visible notice. Helper path and version are part of the skip manifest.
+- (after T17a, accepted) Mechanism: the build copies slang's serializer object and redirects its one `ConstantValue::toString` reference to the helper's formatter (`objcopy`); no private-member access, slang's tree untouched. Needs an ELF/GNU toolchain; the build fails explicitly if slang's object layout changes.
+- `--version` prints `slang version X` then `rtlv protocol 1`; the recorded slang version is the first line only. Stock output prints signed wide values in decimal, so the canonicaliser converts every base.

@@ -114,6 +114,22 @@ impl Theme {
         }
     }
 
+    /// Colour of the "new" marker (the green accent; the marker also differs in shape and text).
+    pub fn new_marker(&self) -> Rgba {
+        self.accent[2]
+    }
+
+    /// Colour of the warning marker of an unconnected item (the amber accent; the marker
+    /// also differs in shape).
+    pub fn warn_marker(&self) -> Rgba {
+        self.accent[3]
+    }
+
+    /// Colour of the marker of an unused item.
+    pub fn dim_marker(&self) -> Rgba {
+        self.text_dim
+    }
+
     /// Component-wise interpolation of every token.
     pub fn lerp(a: &Theme, b: &Theme, t: f32) -> Theme {
         let t = t.clamp(0.0, 1.0);
@@ -278,6 +294,20 @@ mod tests {
         assert!(contrast_ratio(t.highlight, t.select) >= 1.0);
         assert_ne!(t.highlight, t.select);
         assert_ne!(t.highlight, t.hover);
+        // unconnected markers: graphical objects on cards, tags and the frame
+        for c in [t.warn_marker(), t.dim_marker()] {
+            for under in [t.bg, t.surface, t.frame] {
+                assert!(contrast_ratio(c, under) >= 3.0, "{} markers", t.name);
+            }
+        }
+        // the "!" of the warning marker is cut out in the surface colour
+        assert!(contrast_ratio(t.warn_marker(), t.surface) >= 3.0);
+        // "new" marker: outline against bg, tag text (bg colour) on it
+        assert!(
+            contrast_ratio(t.new_marker(), t.bg) >= 4.5,
+            "{} new/bg",
+            t.name
+        );
     }
 
     #[test]

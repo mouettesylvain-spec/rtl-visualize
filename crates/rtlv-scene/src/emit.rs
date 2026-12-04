@@ -17,6 +17,7 @@ use rtlv_render::{Id, Scene};
 use crate::arrange::{Positions, arranged, item_key, tag_id};
 use crate::build::*;
 use crate::logic::Cue;
+use crate::marks::{Mark, Severity, UNUSED_KEY, group_w, place_shelf};
 use crate::metrics::*;
 use crate::model::{IdMap, IdTarget};
 
@@ -82,6 +83,7 @@ impl Em {
                     key(&["S", pin_key]),
                 );
                 self.ids.by_net.entry(net).or_default().push(id);
+                self.ids.stub_pin.insert(id, pin);
                 id
             }
             None => pin,
@@ -127,6 +129,115 @@ impl Em {
             ..Default::default()
         });
         tag
+    }
+
+    /// The marker of `mark` centred on `at`, picking as `id`. Warnings stay visible at every
+    /// zoom; the quieter ones come and go with the ports.
+    fn marker(&mut self, mark: &Mark, at: Point, size: f32, id: Id) {
+        let (st, k) = match mark.severity {
+            Severity::Warning => (style::WARN_MARK, kind::BOX),
+            Severity::Info => (style::DIM_MARK, kind::PORT),
+        };
+        let half = size * 0.5;
+        self.rect(
+            [at.0 - half, at.1 - half, size, size],
+            0.0,
+            st,
+            k,
+            0,
+            id,
+            if mark.partial { 1.0 } else { 0.0 },
+        );
+        self.ids.marks.insert(id, mark.clone());
+    }
+
+    /// The stubs of unused nets (or the one tag standing for them) at `at`.
+    fn shelf(&mut self, ml: &ModuleLayout, db: &ModuleDb, path: &str, at: &[(f32, f32)]) {
+        let shelf = &ml.shelf;
+        if shelf.collapsed() {
+            let (Some((label, mark)), Some(&(x, y))) = (&shelf.group, at.first()) else {
+                return;
+            };
+            let id = self.item(
+                ItemKind::Bundle,
+                label.clone(),
+                IdTarget::Bundle {
+                    inst: None,
+                    module: ml.key,
+                    key: UNUSED_KEY.to_string(),
+                    members: Vec::new(),
+                },
+                key(&["U", path]),
+            );
+            // an invisible hit area; the pill is a floating label, readable from far out
+            let hit = [x + SHELF_LEAD, y - 9.0, group_w(label), 18.0];
+            self.rect(hit, 6.0, style::ROW, kind::BUNDLE, 0, id, 0.0);
+            self.marker(mark, (x + MARK_D, y), MARK_SOCKET_D, id);
+            self.text(TextRun {
+                text: label.clone(),
+                pos: [hit[0] + 9.0, y],
+                size: LABEL_SIZE,
+                face: Face::Semibold,
+                color: paint::TEXT_DIM,
+                clip: hit,
+                min_px: LABEL_MIN_PX,
+                pill: true,
+                kind: kind::BADGE_TEXT,
+                id: id.0,
+                ..Default::default()
+            });
+            return;
+        }
+        for (i, (s, &(x, y))) in shelf.stubs.iter().zip(at).enumerate() {
+            let name = db.string(db.nets[s.net.idx()].name);
+            let id = self.item(
+                ItemKind::Edge,
+                name.to_string(),
+                IdTarget::Net {
+                    net: s.net,
+                    rail: false,
+                },
+                key(&["U", path, name, &format!("{:?}", s.kind)]),
+            );
+            self.ids.by_net.entry(s.net).or_default().push(id);
+            self.ids.shelf.insert(id, i);
+            self.marker(&s.mark, (x + MARK_D * 0.5, y), MARK_D, id);
+            for from in [MARK_D + 1.0, MARK_D + 6.5] {
+                self.scene.push_edge(EdgeInst {
+                    p: [x + from, y, x + from + 3.5, y],
+                    width: 1.2,
+                    layer: BODY as f32,
+                    kind: kind::CHIP as f32,
+                    id: id.0,
+                    owner: self.root as u32,
+                    ..Default::default()
+                });
+            }
+            let tag = [x + SHELF_LEAD, y - STUB_H * 0.5, s.w, STUB_H];
+            self.rect(
+                tag,
+                4.0,
+                style::CHIP,
+                kind::CHIP,
+                paint::TEXT_DIM,
+                id,
+                STUB_SIZE,
+            );
+            self.text(TextRun {
+                text: s.text.clone(),
+                pos: [tag[0] + s.w * 0.5, y],
+                size: STUB_SIZE,
+                face: Face::Mono,
+                align: Align::Center,
+                color: paint::TEXT_DIM,
+                max_w: s.w - 6.0,
+                clip: tag,
+                show: Show::Detail,
+                kind: kind::CHIP_TEXT,
+                id: id.0,
+                ..Default::default()
+            });
+        }
     }
 
     /// Adds a run on the body layer, owned by the focus module.
@@ -276,7 +387,9 @@ pub(crate) fn emit(
     em.ids.targets.push(IdTarget::None);
     em.ids.layers.push(0);
     let geo = arranged(ml, moved, live);
-    let frame = geo.frame;
+    let mut frame = geo.frame;
+    let (shelf_at, shelf_h) = place_shelf(&ml.shelf, frame);
+    frame[3] += shelf_h;
     let (fx, fy) = (frame[0], frame[1]);
     let placed: &Placed = &geo.placed;
     let mut movable = Vec::new();
@@ -363,6 +476,9 @@ pub(crate) fn emit(
             id,
             0.0,
         );
+        if let Some(m) = &r.mark {
+            em.marker(m, (pill[0] + pill[2] - 3.0, pill[1] + 2.0), MARK_D, id);
+        }
         em.text(TextRun {
             text: r.caption.clone(),
             pos: [pill[0] + 10.0 + RAIL_D + 7.0, fy + 31.0],
@@ -642,6 +758,7 @@ pub(crate) fn emit(
                         id
                     }
                 };
+                em.ids.item_ids.insert((ni as u32, ii), id);
                 if both.is_some() {
                     mirrored = Some(id);
                 }
@@ -833,6 +950,7 @@ pub(crate) fn emit(
                     }
                     // a boundary pin leaves with its tag
                     let fades_at = if ni < 2 { h } else { 0.0 };
+                    let mark = it.mark.as_ref().filter(|_| side_in == default_in);
                     if it.is_connector() {
                         em.rect(
                             [px - SOCKET_W * 0.5, py - SOCKET_H * 0.5, SOCKET_W, SOCKET_H],
@@ -865,6 +983,14 @@ pub(crate) fn emit(
                             id,
                             fades_at,
                         );
+                    }
+                    if let Some(m) = mark {
+                        let size = if it.is_connector() {
+                            MARK_SOCKET_D
+                        } else {
+                            MARK_D
+                        };
+                        em.marker(m, (px, py), size, id);
                     }
                 }
             }
@@ -990,6 +1116,8 @@ pub(crate) fn emit(
             });
         }
     }
+
+    em.shelf(ml, db, path, &shelf_at);
 
     // container LOD driver: mean child width
     let kids = em.scene.modules[root].children.clone();

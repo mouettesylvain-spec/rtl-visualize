@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### ps_top
-module ps_top (schema v3)
+module ps_top (schema v4)
 key H0
 iface H1
 source <fx>/packages_structs/top.sv:18-18
@@ -38,6 +38,55 @@ inst 0 u_alu gen='' [] resolved key=H2 iface=H3
 conn i0.p0 <- n0[0:0]
 conn i0.p1 <- n5[18:0]
 conn i0.p2 <- n6[9:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/packages_structs/top.sv:21:23-21:26
+ref n1[18:0] Decl Decl <fx>/packages_structs/top.sv:22:23-22:28
+ref n2[1:0] Decl Decl <fx>/packages_structs/top.sv:23:23-23:29
+ref n3[9:0] Decl Decl <fx>/packages_structs/top.sv:24:23-24:28
+ref n4[15:0] Decl Decl <fx>/packages_structs/top.sv:25:23-25:29
+ref n5[75:0] Decl Decl <fx>/packages_structs/top.sv:27:16-27:21
+ref n6[9:0] Decl Decl <fx>/packages_structs/top.sv:28:16-28:21
+ref n7[1:0] Decl Decl <fx>/packages_structs/top.sv:29:16-29:22
+ref n8[15:0] Decl Decl <fx>/packages_structs/top.sv:30:16-30:20
+ref n9[63:0] Decl Decl <fx>/packages_structs/top.sv:31:16-31:19
+ref n7[1:0] Write Assign(0) <fx>/packages_structs/top.sv:33:10-33:16
+ref n2[1:0] Read Assign(0) <fx>/packages_structs/top.sv:33:19-33:25
+ref n0[0:0] Sensitivity Process(1) <fx>/packages_structs/top.sv:34:23-34:26
+ref n5[75:57] Write Process(1) <fx>/packages_structs/top.sv:35:5-35:13
+ref n1[18:0] Read Process(1) <fx>/packages_structs/top.sv:35:17-35:22
+ref n5[75:0] Write Process(1) <fx>/packages_structs/top.sv:36:37-36:45
+ref n5[75:0] Read Process(1) <fx>/packages_structs/top.sv:36:49-36:59
+ref n0[0:0] PinIn pin(i0.clk) <fx>/packages_structs/top.sv:38:22-38:25
+ref n5[18:0] PinIn pin(i0.req) <fx>/packages_structs/top.sv:38:33-38:47
+ref n6[9:0] PinOut pin(i0.rsp) <fx>/packages_structs/top.sv:38:55-38:60
+ref n3[9:0] Write Assign(2) <fx>/packages_structs/top.sv:39:10-39:15
+ref n6[9:0] Read Assign(2) <fx>/packages_structs/top.sv:39:18-39:23
+ref n8[15:12] Write Assign(3) <fx>/packages_structs/top.sv:41:12-41:19
+ref n5[69:66] Read Assign(3) <fx>/packages_structs/top.sv:41:22-41:37
+ref n9[63:56] Write Assign(4) <fx>/packages_structs/top.sv:42:12-42:21
+ref n5[73:66] Read Assign(4) <fx>/packages_structs/top.sv:42:24-42:34
+ref n9[55:48] Write Assign(5) <fx>/packages_structs/top.sv:43:12-43:21
+ref n5[65:58] Read Assign(5) <fx>/packages_structs/top.sv:43:24-43:34
+ref n8[11:8] Write Assign(6) <fx>/packages_structs/top.sv:41:12-41:19
+ref n5[50:47] Read Assign(6) <fx>/packages_structs/top.sv:41:22-41:37
+ref n9[47:40] Write Assign(7) <fx>/packages_structs/top.sv:42:12-42:21
+ref n5[54:47] Read Assign(7) <fx>/packages_structs/top.sv:42:24-42:34
+ref n9[39:32] Write Assign(8) <fx>/packages_structs/top.sv:43:12-43:21
+ref n5[46:39] Read Assign(8) <fx>/packages_structs/top.sv:43:24-43:34
+ref n8[7:4] Write Assign(9) <fx>/packages_structs/top.sv:41:12-41:19
+ref n5[31:28] Read Assign(9) <fx>/packages_structs/top.sv:41:22-41:37
+ref n9[31:24] Write Assign(10) <fx>/packages_structs/top.sv:42:12-42:21
+ref n5[35:28] Read Assign(10) <fx>/packages_structs/top.sv:42:24-42:34
+ref n9[23:16] Write Assign(11) <fx>/packages_structs/top.sv:43:12-43:21
+ref n5[27:20] Read Assign(11) <fx>/packages_structs/top.sv:43:24-43:34
+ref n8[3:0] Write Assign(12) <fx>/packages_structs/top.sv:41:12-41:19
+ref n5[12:9] Read Assign(12) <fx>/packages_structs/top.sv:41:22-41:37
+ref n9[15:8] Write Assign(13) <fx>/packages_structs/top.sv:42:12-42:21
+ref n5[16:9] Read Assign(13) <fx>/packages_structs/top.sv:42:24-42:34
+ref n9[7:0] Write Assign(14) <fx>/packages_structs/top.sv:43:12-43:21
+ref n5[8:1] Read Assign(14) <fx>/packages_structs/top.sv:43:24-43:34
+ref n4[15:0] Write Assign(15) <fx>/packages_structs/top.sv:45:10-45:16
+ref n8[15:0] Read Assign(15) <fx>/packages_structs/top.sv:45:19-45:23
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [18:0]
 drv n2 Port #2 [1:0]
@@ -78,7 +127,7 @@ flow n6[9:0] -> n3[9:0] Assign #2
 flow n8[15:0] -> n4[15:0] Assign #15
 REPORT DynamicIndex inst=None port=None line=36 non-constant element select: whole object used
 ##### ps_alu
-module ps_alu (schema v3)
+module ps_alu (schema v4)
 key H2
 iface H3
 source <fx>/packages_structs/top.sv:1-1
@@ -95,6 +144,23 @@ port 2 rsp Output ty=6 net=2
 net 0 clk Port ty=0 w=1
 net 1 req Port ty=4 w=19
 net 2 rsp Port ty=6 w=10
+refs complete
+ref n0[0:0] Decl Decl <fx>/packages_structs/top.sv:2:25-2:28
+ref n1[18:0] Decl Decl <fx>/packages_structs/top.sv:3:25-3:28
+ref n2[9:0] Decl Decl <fx>/packages_structs/top.sv:4:25-4:28
+ref n0[0:0] Sensitivity Process(0) <fx>/packages_structs/top.sv:7:23-7:26
+ref n2[0:0] Write Process(0) <fx>/packages_structs/top.sv:8:5-8:12
+ref n1[18:17] Control Process(0) <fx>/packages_structs/top.sv:9:11-9:17
+ref n2[9:1] Write Process(0) <fx>/packages_structs/top.sv:13:16-13:23
+ref n2[9:1] Write Process(0) <fx>/packages_structs/top.sv:10:16-10:23
+ref n1[16:9] Read Process(0) <fx>/packages_structs/top.sv:10:34-10:39
+ref n1[8:1] Read Process(0) <fx>/packages_structs/top.sv:10:50-10:55
+ref n2[9:1] Write Process(0) <fx>/packages_structs/top.sv:11:16-11:23
+ref n1[16:9] Read Process(0) <fx>/packages_structs/top.sv:11:34-11:39
+ref n1[8:1] Read Process(0) <fx>/packages_structs/top.sv:11:50-11:55
+ref n2[9:1] Write Process(0) <fx>/packages_structs/top.sv:12:16-12:23
+ref n1[16:9] Read Process(0) <fx>/packages_structs/top.sv:12:34-12:39
+ref n1[8:1] Read Process(0) <fx>/packages_structs/top.sv:12:42-12:47
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [18:0]
 drv n2 Process #0 [0:0]

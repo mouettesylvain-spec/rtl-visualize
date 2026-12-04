@@ -4,13 +4,14 @@ pub mod demo;
 pub mod frame;
 pub mod labels;
 pub mod lod;
+pub mod marker;
 pub mod morph;
 pub mod scene;
 pub mod stack;
 pub mod text;
 pub mod theme;
 
-pub use camera::{Camera, SceneLink, Transition};
+pub use camera::{Camera, FRAME_MAX_ZOOM, FRAME_PAD, SceneLink, Transition};
 pub use frame::FrameOptions;
 pub use lod::Lod;
 pub use scene::{Id, Scene};

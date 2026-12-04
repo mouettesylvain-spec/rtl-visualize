@@ -273,6 +273,81 @@ pub struct UnresolvedConnection {
     pub slice_len: u32,
 }
 
+/// Child port tied to a constant (schema v4): the bits of port `port` of `inst` that are not
+/// covered by connection slices are driven by a constant, as opposed to left open.
+#[derive(Archive, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConstTie {
+    pub inst: InstId,
+    /// Child port name.
+    pub port: StrId,
+    /// Source text of the constant.
+    pub text: StrId,
+    pub loc: Loc,
+}
+
+/// How a textual use touches a net (ADR-0011).
+#[derive(
+    Archive, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord,
+)]
+pub enum RefRole {
+    /// The declaration itself; neither drives nor reads. An initializer needs a `Write` too.
+    Decl,
+    Write,
+    Read,
+    /// Read as a condition (`if`/`case`/ternary select).
+    Control,
+    /// Read in a sensitivity list or event control.
+    Sensitivity,
+    /// Connected to a child input port (the net is read).
+    PinIn,
+    /// Connected to a child output port (the net is driven).
+    PinOut,
+    PinInout,
+    /// A use that is not understood: counts as used, never reported.
+    Opaque,
+}
+
+/// The construct a reference appears in. `Assign`/`Process` ordinals are the same as in
+/// [`Driver::target`] and [`FlowEdge::ordinal`].
+#[derive(
+    Archive, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord,
+)]
+pub enum RefOwner {
+    Decl,
+    Assign(u32),
+    Process(u32),
+    /// `initial` / `final` block.
+    Initial,
+    /// Connection expression of port `port` (child port name) of instance `inst`.
+    Pin {
+        inst: InstId,
+        port: StrId,
+    },
+    /// Assertions, subroutine bodies, anything else.
+    Other,
+}
+
+/// Source text range. `end_line`/`end_col` point just past the use (as the frontend reports it).
+#[derive(Archive, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SrcSpan {
+    pub file: StrId,
+    pub line: u32,
+    pub col: u32,
+    pub end_line: u32,
+    pub end_col: u32,
+}
+
+/// One textual use of (a bit range of) a net (schema v4, ADR-0011).
+#[derive(Archive, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reference {
+    pub net: NetId,
+    pub msb: u32,
+    pub lsb: u32,
+    pub role: RefRole,
+    pub owner: RefOwner,
+    pub span: SrcSpan,
+}
+
 /// One unique module specialization.
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ModuleDb {
@@ -293,6 +368,14 @@ pub struct ModuleDb {
     pub unresolved_conns: Vec<UnresolvedConnection>,
     /// Flags on connections (schema v3).
     pub connection_flags: Vec<ConnectionFlag>,
+    /// Constant tie-offs of child ports (schema v4).
+    pub const_ties: Vec<ConstTie>,
+    /// Textual uses of nets, in insertion order (schema v4). Indexed by net through
+    /// [`crate::ModuleIndex::net_references`].
+    pub references: Vec<Reference>,
+    /// True once every use and tie-off of this module has been recorded; when false,
+    /// connectivity is unknown (schema v4).
+    pub references_complete: bool,
 }
 
 impl ModuleDb {

@@ -2,7 +2,7 @@
 source: crates/rtlv-db/tests/t1_core.rs
 expression: "fixture(b\"src\", 8, false).debug_dump()"
 ---
-module top (schema v3)
+module top (schema v4)
 key 65576a93b04d596b685633173d0ce5857f5ffa537ef199947d509718daafc76f
 iface cceb11ea13dce2ff281f9787c3f5782709fc5e868b6f4c8af3410409bb9e23c6
 source top.sv:1-40 slang 'test-1.0'

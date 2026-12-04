@@ -8,6 +8,7 @@ use rtlv_render::Id;
 
 use crate::ModuleScene;
 use crate::build::{ItemBody, Signal};
+use crate::marks::UNUSED_KEY;
 use crate::model::{ExpandKey, IdTarget};
 
 /// Ports of one module on screen that a selection refers to.
@@ -240,7 +241,29 @@ impl ModuleScene {
         })
     }
 
+    /// The merged stubs of unused nets.
+    fn shelf_merge(&self, key: &str, expanded: bool) -> Option<Merge> {
+        let s = &self.layout.shelf;
+        let (label, _) = s.group.as_ref()?;
+        if key != UNUSED_KEY || s.expanded != expanded {
+            return None;
+        }
+        let nets: BTreeSet<NetId> = s.stubs.iter().map(|s| s.net).collect();
+        Some(Merge {
+            key: ExpandKey {
+                module: self.layout.key,
+                bundle: key.to_string(),
+            },
+            label: label.clone(),
+            nets: nets.into_iter().collect(),
+            expanded,
+        })
+    }
+
     fn merge_of(&self, key: &str, expanded: bool) -> Option<Merge> {
+        if let Some(m) = self.shelf_merge(key, expanded) {
+            return Some(m);
+        }
         if let Some(m) = self.loose_merge(key, expanded) {
             return Some(m);
         }
@@ -297,6 +320,8 @@ impl ModuleScene {
             keys.extend(g.dense.as_deref().map(|k| (k, false)));
             keys.extend(g.opened.as_deref().map(|k| (k, true)));
         }
+        let shelf = &self.layout.shelf;
+        keys.extend(shelf.group.as_ref().map(|_| (UNUSED_KEY, shelf.expanded)));
         keys.extend(
             self.layout
                 .loose
@@ -310,6 +335,13 @@ impl ModuleScene {
 
     /// Key of the expanded merge an individual wire or boundary port belongs to.
     pub fn expanded_merge(&self, id: Id) -> Option<ExpandKey> {
+        if self.ids.shelf.contains_key(&id) {
+            let s = &self.layout.shelf;
+            return (s.group.is_some() && s.expanded).then(|| ExpandKey {
+                module: self.layout.key,
+                bundle: UNUSED_KEY.to_string(),
+            });
+        }
         let key = match self.ids.get(id)? {
             IdTarget::Port { inst: None, port } => self
                 .layout

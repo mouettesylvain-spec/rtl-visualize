@@ -22,6 +22,7 @@
 `ModuleKey = blake3(def_name, sorted params, source content hash, child interface hashes)`; `InterfaceHash = blake3(ports: name,dir,type,width)`.
 Parent rebuilt iff its sources change OR a child's `interface_hash` changes. Child internals changing never touches parent.
 `Design` = root key + lazy loader; instance paths resolved on demand.
+Live builds publish immutable generation directories with the same file format (ADR-0009).
 ## File format
 `<key>.rtlvdb` (rkyv+zstd) and `index.json` (root keys, slang version, schema_version). Schema bumps invalidate cache automatically.
 ## Required tests (see 07)
@@ -32,3 +33,7 @@ round-trip proptest, hash stability, golden dumps, inverse-index correctness, mm
 - **Output layout:** `<dir>/index.json` + `<dir>/<key hex>.rtlvdb` (`DesignIndex`, see handoffs/T1b.md).
 - **Load edges (T1c, schema_version 2):** table `loads`: `{net, bit_lsb, bit_msb, kind: Assign|Process, target: ordinal}` plus per-assign/process `deps: [(src NetId, msb, lsb) -> (dst NetId, msb, lsb)]` summary edges (`flow_edges`: src slice -> dst slice, kind). Builder: `add_flow(src_slices, dst_slices, kind, ordinal)`. `trace` follows flow edges inside a module so signals are followed through combinational/sequential logic at net granularity (stops at flop boundaries only if requested via `TraceOptions{through_seq: bool}`, default true).
 - **v1.2 (T1d, schema_version 3, from T2b proposals, ADR-0006):** (1) `Design::resolve` accepts `gen_path` (which already includes the instance name, e.g. `g[2].u`) as a path label, in addition to plain `name`; (2) table `connection_flags: [{inst, child_port, kind(ComplexExpr|DynamicIndex|InterfaceConnection), text: StrId, loc}]`; (3) `connect_unresolved(inst, port_name, dir_hint, slices)` + trace endpoint `Unresolved{inst, port_name}`; `line_end` may equal `line_start` (slang gives only the start line).
+
+## Amendments (schema v4, ADR-0011)
+Reference records per module and connectivity/reference queries; see ADR-0011.
+Also: a constant tie-off table (`add_const_tie`) and a `references_complete` flag; `connectivity` returns Unknown unless the frontend set it. Drivers are attributed to nets through `Design::driver_sources`.

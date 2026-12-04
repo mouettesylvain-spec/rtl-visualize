@@ -1,13 +1,23 @@
 //! Convention editor model (pure, no egui): layered rule lists, validation through
-//! `ConventionSet::from_toml`, TOML import/export and the effective merged set.
+//! `ConventionSet::from_toml`, format-preserving edits of the layer files (ADR-0012), undo,
+//! TOML import/export and the effective merged set.
 //!
 //! Layers: presets (read-only, priority 0) < user (1) < workspace (2); a rule with the same name
-//! in a higher layer replaces the lower one (see `ConventionSet::merge`). A change that does not
-//! validate is rejected as a whole: the editor keeps its previous state and records the error.
+//! in a higher layer replaces the lower one (see `ConventionSet::merge`). Each editable layer is
+//! the text of its file; a change edits only the `[[bundle]]` block concerned (see
+//! `rtlv_heur::replace_block` and friends). A change that does not validate is rejected as a
+//! whole: nothing is written, the editor keeps its state and records the error.
 
 use std::path::{Path, PathBuf};
 
-use rtlv_heur::{ConventionError, ConventionSet, Rule, RuleSpec, all_presets, append_rule};
+use rtlv_heur::{
+    BundleBlock, ConventionError, ConventionSet, PRESET_SOURCES, Rule, RuleSpec, all_presets,
+    insert_block, list_blocks, remove_block, replace_block,
+};
+use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, Value};
+
+/// Changes that can be undone.
+const UNDO_DEPTH: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Layer {
@@ -135,6 +145,131 @@ pub fn parse_layer(text: &str) -> Result<(Vec<RuleDraft>, Vec<String>), Conventi
     Ok((set.rules().iter().map(RuleDraft::from).collect(), warns))
 }
 
+/// The `[[bundle]]` block of a new rule.
+pub fn block_of(d: &RuleDraft) -> String {
+    let text = to_toml(std::slice::from_ref(d));
+    let at = text.find("[[bundle]]").unwrap_or(0);
+    text[at..].trim_end().to_owned()
+}
+
+/// The rule a single block describes.
+fn draft_of_block(block: &str) -> Result<RuleDraft, String> {
+    let (rules, _) =
+        parse_layer(&format!("schema_version = 1\n{block}\n")).map_err(|e| e.message)?;
+    rules
+        .into_iter()
+        .next()
+        .ok_or_else(|| "the block holds no rule".to_owned())
+}
+
+/// Replace the value of `key` in place (its comments stay), add it, or (`None`) remove it.
+fn set_value(table: &mut dyn toml_edit::TableLike, key: &str, new: Option<Value>) {
+    let Some(mut new) = new else {
+        table.remove(key);
+        return;
+    };
+    match table.get_mut(key) {
+        Some(item) => {
+            if let Some(old) = item.as_value() {
+                *new.decor_mut() = old.decor().clone();
+            }
+            *item = Item::Value(new);
+        }
+        None => {
+            table.insert(key, Item::Value(new));
+        }
+    }
+}
+
+fn string_value(s: &str) -> Option<Value> {
+    (!s.is_empty()).then(|| {
+        // regexes read best as literal strings
+        let literal = (s.contains('\\') && !s.contains('\'') && !s.contains(char::is_control))
+            .then(|| format!("'{s}'").parse::<Value>().ok())
+            .flatten();
+        literal.unwrap_or_else(|| Value::from(s))
+    })
+}
+
+fn array_value(v: &[String]) -> Option<Value> {
+    (!v.is_empty()).then(|| Value::Array(v.iter().map(String::as_str).collect::<Array>()))
+}
+
+/// `block` rewritten to describe `new`: only the values that differ are touched, so comments,
+/// unknown keys and the layout of everything else stay.
+pub fn patch_block(block: &str, new: &RuleDraft) -> Result<String, String> {
+    let old = draft_of_block(block)?;
+    if old == *new {
+        return Ok(block.to_owned());
+    }
+    let mut doc: DocumentMut = block
+        .parse()
+        .map_err(|e| format!("cannot edit block: {e}"))?;
+    let table: &mut Table = doc
+        .get_mut("bundle")
+        .and_then(Item::as_array_of_tables_mut)
+        .and_then(|a| a.get_mut(0))
+        .ok_or("cannot edit block: not a [[bundle]] block")?;
+    if old.name != new.name {
+        set_value(table, "name", Some(Value::from(new.name.as_str())));
+    }
+    if old.pattern != new.pattern {
+        let v = string_value(&new.pattern).unwrap_or_else(|| Value::from(""));
+        set_value(table, "match", Some(v));
+    }
+    if old.group_by != new.group_by {
+        set_value(table, "group_by", string_value(&new.group_by));
+    }
+    if old.min_members != new.min_members {
+        let n = i64::try_from(new.min_members).unwrap_or(i64::MAX);
+        set_value(table, "min_members", Some(Value::from(n)));
+    }
+    if old.required != new.required {
+        set_value(table, "required", array_value(&new.required));
+    }
+    if old.color != new.color {
+        set_value(table, "color", string_value(&new.color));
+    }
+    if old.master != new.master || old.slave != new.slave {
+        if new.master.is_empty() && new.slave.is_empty() && !table.contains_key("roles") {
+            // nothing to say
+        } else if let Some(roles) = table.get_mut("roles").and_then(Item::as_table_like_mut) {
+            if old.master != new.master {
+                set_value(roles, "master", array_value(&new.master));
+            }
+            if old.slave != new.slave {
+                set_value(roles, "slave", array_value(&new.slave));
+            }
+            if roles.is_empty() {
+                table.remove("roles");
+            }
+        } else {
+            let mut roles = InlineTable::new();
+            for (k, v) in [("master", &new.master), ("slave", &new.slave)] {
+                if let Some(v) = array_value(v) {
+                    roles.insert(k, v);
+                }
+            }
+            set_value(table, "roles", Some(Value::InlineTable(roles)));
+        }
+    }
+    let mut out = doc.to_string().trim_end().to_owned();
+    // an implied `group_by = "pfx"` may stop being implied when the regex changes
+    let got = draft_of_block(&out)?;
+    if got.group_by != new.group_by && !new.group_by.is_empty() {
+        let mut doc: DocumentMut = out.parse().map_err(|e| format!("cannot edit block: {e}"))?;
+        if let Some(t) = doc
+            .get_mut("bundle")
+            .and_then(Item::as_array_of_tables_mut)
+            .and_then(|a| a.get_mut(0))
+        {
+            set_value(t, "group_by", string_value(&new.group_by));
+        }
+        out = doc.to_string().trim_end().to_owned();
+    }
+    Ok(out)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditorAction {
     Add(Layer, RuleDraft),
@@ -142,8 +277,98 @@ pub enum EditorAction {
     Delete(Layer, usize),
     /// Copy the preset rule of this name into the user layer (overriding the preset).
     CopyToUser(String),
-    /// Replace a whole layer by a TOML document.
+    /// Copy the block of a rule to another layer as written (`replace`: over a rule of the same
+    /// name there).
+    Copy {
+        from: Layer,
+        name: String,
+        to: Layer,
+        replace: bool,
+    },
+    /// [`EditorAction::Copy`], then remove the original (user and workspace only).
+    Move {
+        from: Layer,
+        name: String,
+        to: Layer,
+        replace: bool,
+    },
+    /// Add to `to` a copy of a rule, changed to `draft` (the original stays).
+    CopyEdited {
+        from: Layer,
+        name: String,
+        to: Layer,
+        draft: RuleDraft,
+    },
+    /// Merge the rules of a TOML document into a layer: rules of the same name are replaced,
+    /// others added; the rest of the file stays. An empty layer takes the document as written.
     Import(Layer, String),
+}
+
+/// What one change did to one layer file, to take it back.
+#[derive(Clone, Debug)]
+struct FileChange {
+    layer: Layer,
+    path: Option<PathBuf>,
+    /// Content before (`None`: there was no file).
+    before: Option<String>,
+    after: String,
+}
+
+#[derive(Clone, Debug)]
+struct Change {
+    label: String,
+    files: Vec<FileChange>,
+}
+
+/// Why a layer file cannot be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileProblem {
+    /// The file, when it is one.
+    pub path: Option<PathBuf>,
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+impl std::fmt::Display for FileProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(p) = &self.path {
+            write!(f, "{}", p.display())?;
+            if let Some(l) = self.line {
+                write!(f, ":{l}")?;
+            }
+            write!(f, ": ")?;
+        } else if let Some(l) = self.line {
+            write!(f, "line {l}: ")?;
+        }
+        write!(f, "{}", self.message)
+    }
+}
+
+/// Where a rule is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleSource {
+    /// `None`: a built-in preset, or a layer without a file.
+    pub path: Option<PathBuf>,
+    /// File name of a built-in preset.
+    pub preset: Option<&'static str>,
+    /// First line of the `[[bundle]]` block (`None`: the file is not written in blocks).
+    pub line: Option<usize>,
+}
+
+impl RuleSource {
+    pub fn describe(&self) -> String {
+        let at = self.line.map(|l| format!(":{l}")).unwrap_or_default();
+        match (self.preset, &self.path) {
+            (Some(p), _) => format!("built-in preset {p}.toml{at}"),
+            (None, Some(p)) => format!("{}{at}", p.display()),
+            (None, None) => format!("not saved to a file{at}"),
+        }
+    }
+}
+
+struct PresetBlock {
+    file: &'static str,
+    block: BundleBlock,
 }
 
 /// One row of the rule list.
@@ -160,13 +385,40 @@ pub struct Editor {
     pub user: Vec<RuleDraft>,
     pub workspace: Vec<RuleDraft>,
     presets: Vec<RuleDraft>,
+    preset_blocks: Vec<PresetBlock>,
     pub user_path: Option<PathBuf>,
     pub workspace_path: Option<PathBuf>,
     /// Where the workspace conventions used to live; read while `workspace_path` does not exist.
     pub workspace_fallback: Option<PathBuf>,
     /// Last rejected change (message includes the line when known).
     pub error: Option<String>,
+    /// Warnings of the user and workspace files.
     pub warnings: Vec<String>,
+    /// User and workspace file as last read or written (`None`: no file). Of a layer without a
+    /// path this is the layer itself.
+    seen: [Option<String>; 2],
+    /// Why the user / workspace file could not be read: such a file is never written.
+    broken: [Option<FileProblem>; 2],
+    /// The `[[bundle]]` blocks of each file, or why it cannot be edited block by block.
+    blocks: [Result<Vec<BundleBlock>, String>; 2],
+    warns: [Vec<FileProblem>; 2],
+    undo: Vec<Change>,
+}
+
+/// Outcome of [`Editor::reload_changed`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reloaded {
+    /// Nothing on disk differs.
+    Same,
+    /// New rules are in effect; the message of the problem this fixed, if any.
+    Applied(Option<String>),
+    /// A file cannot be read (any more).
+    Broken(String),
+}
+
+/// Index of an editable layer in per-file state.
+fn slot(l: Layer) -> usize {
+    (l == Layer::Workspace) as usize
 }
 
 impl Default for Editor {
@@ -187,15 +439,30 @@ pub const FILE_NAME: &str = "rtlv-conventions.toml";
 
 impl Editor {
     pub fn new(user_path: Option<PathBuf>, workspace_path: Option<PathBuf>) -> Editor {
+        let preset_blocks = PRESET_SOURCES
+            .iter()
+            .flat_map(|(file, text)| {
+                list_blocks(text)
+                    .expect("built-in presets are valid")
+                    .into_iter()
+                    .map(|block| PresetBlock { file, block })
+            })
+            .collect();
         let mut e = Editor {
             user: Vec::new(),
             workspace: Vec::new(),
             presets: all_presets().rules().iter().map(RuleDraft::from).collect(),
+            preset_blocks,
             user_path,
             workspace_path,
             workspace_fallback: None,
             error: None,
             warnings: Vec::new(),
+            seen: [None, None],
+            broken: [None, None],
+            blocks: [Ok(Vec::new()), Ok(Vec::new())],
+            warns: [Vec::new(), Vec::new()],
+            undo: Vec::new(),
         };
         e.reload();
         e
@@ -203,7 +470,7 @@ impl Editor {
 
     /// The file a layer is read from: its own, or the old workspace location while the new one
     /// does not exist.
-    fn read_path(&self, layer: Layer) -> Option<PathBuf> {
+    pub fn read_path(&self, layer: Layer) -> Option<PathBuf> {
         match layer {
             Layer::Preset => None,
             Layer::User => self.user_path.clone(),
@@ -214,26 +481,279 @@ impl Editor {
         }
     }
 
+    /// The file a layer is written to.
+    fn write_path(&self, layer: Layer) -> Option<PathBuf> {
+        match layer {
+            Layer::Preset => None,
+            Layer::User => self.user_path.clone(),
+            Layer::Workspace => self.workspace_path.clone(),
+        }
+    }
+
     /// Re-read both layer files (missing file = empty layer; a bad file is reported in
-    /// `error` and the layer stays empty).
+    /// `error`, its layer stays empty and read-only).
     pub fn reload(&mut self) {
         self.error = None;
-        self.warnings.clear();
         for layer in [Layer::User, Layer::Workspace] {
-            let path = self.read_path(layer);
-            let rules = match path.as_deref().map(load_file) {
-                None | Some(Ok(None)) => Vec::new(),
-                Some(Ok(Some((r, w)))) => {
-                    self.warnings.extend(w);
-                    r
-                }
-                Some(Err(e)) => {
-                    self.error = Some(format!("{}: {e}", layer.label()));
-                    Vec::new()
-                }
-            };
-            *self.layer_mut(layer).expect("editable") = rules;
+            self.reload_layer(layer);
         }
+    }
+
+    /// Load again whichever layer file differs from what was last read or written.
+    pub fn reload_changed(&mut self) -> Reloaded {
+        let mut out = Reloaded::Same;
+        for layer in [Layer::User, Layer::Workspace] {
+            let Some(path) = self.read_path(layer) else {
+                continue;
+            };
+            if read_text(&path) == Ok(self.seen[slot(layer)].clone())
+                && self.broken[slot(layer)].is_none()
+            {
+                continue;
+            }
+            let was = self.read_only(layer);
+            if self.error_is_load() {
+                self.error = None;
+            }
+            self.reload_layer(layer);
+            if let Some(why) = self.read_only(layer) {
+                if was.as_ref() != Some(&why) {
+                    return Reloaded::Broken(why);
+                }
+            } else {
+                let fixed = match &out {
+                    Reloaded::Applied(w) => w.clone().or(was),
+                    _ => was,
+                };
+                out = Reloaded::Applied(fixed);
+            }
+        }
+        out
+    }
+
+    fn reload_layer(&mut self, layer: Layer) {
+        let path = self.read_path(layer);
+        let text = match &path {
+            Some(p) => read_text(p),
+            None => Ok(self.seen[slot(layer)].clone()),
+        };
+        self.load(layer, path, text);
+    }
+
+    /// Take `text` as the content of a layer.
+    fn load(&mut self, layer: Layer, path: Option<PathBuf>, text: Result<Option<String>, String>) {
+        let i = slot(layer);
+        let problem = |line, message| FileProblem {
+            path: path.clone(),
+            line,
+            message,
+        };
+        let parsed = match &text {
+            Ok(Some(t)) => ConventionSet::from_toml(t).map(Some).or_else(|e| {
+                // a file of comments only holds no rules
+                match list_blocks(t) {
+                    Ok(b) if b.is_empty() => Ok(None),
+                    _ => Err(problem(e.line, e.message)),
+                }
+            }),
+            Ok(None) => Ok(None),
+            Err(e) => Err(problem(None, e.clone())),
+        };
+        let (rules, broken, warns) = match parsed {
+            Ok(Some(set)) => {
+                let warns = set
+                    .warnings()
+                    .iter()
+                    .map(|w| problem(w.line, w.message.clone()))
+                    .collect();
+                (
+                    set.rules().iter().map(RuleDraft::from).collect(),
+                    None,
+                    warns,
+                )
+            }
+            Ok(None) => (Vec::new(), None, Vec::new()),
+            Err(e) => {
+                self.error = Some(format!("{}: {e}", layer.label()));
+                (Vec::new(), Some(e), Vec::new())
+            }
+        };
+        self.blocks[i] = match &text {
+            Ok(Some(t)) if broken.is_none() => list_blocks(t).map_err(|e| e.to_string()),
+            _ => Ok(Vec::new()),
+        };
+        self.seen[i] = text.ok().flatten();
+        self.broken[i] = broken;
+        self.warns[i] = warns;
+        self.warnings = self
+            .warns
+            .iter()
+            .flatten()
+            .map(ToString::to_string)
+            .collect();
+        *self.layer_mut(layer).expect("editable") = rules;
+    }
+
+    /// Content of a layer file as last read or written, parsable or not.
+    pub fn text(&self, layer: Layer) -> Option<&str> {
+        match layer {
+            Layer::Preset => None,
+            l => self.seen[slot(l)].as_deref(),
+        }
+    }
+
+    /// Why a layer file cannot be read, with its place.
+    pub fn problem(&self, layer: Layer) -> Option<&FileProblem> {
+        match layer {
+            Layer::Preset => None,
+            l => self.broken[slot(l)].as_ref(),
+        }
+    }
+
+    /// Warnings of a layer file.
+    pub fn file_warnings(&self, layer: Layer) -> &[FileProblem] {
+        match layer {
+            Layer::Preset => &[],
+            l => &self.warns[slot(l)],
+        }
+    }
+
+    /// Why nothing may be written to this layer (its file cannot be read), if so.
+    pub fn read_only(&self, layer: Layer) -> Option<String> {
+        self.problem(layer).map(|why| {
+            format!(
+                "{} file is read-only until it is fixed and reloaded. {why}",
+                layer.label()
+            )
+        })
+    }
+
+    /// Is `error` just the report of a file that cannot be read (see [`Editor::read_only`])?
+    pub fn error_is_load(&self) -> bool {
+        [Layer::User, Layer::Workspace].into_iter().any(|l| {
+            self.broken[slot(l)]
+                .as_ref()
+                .is_some_and(|why| self.error == Some(format!("{}: {why}", l.label())))
+        })
+    }
+
+    /// Does the file of a layer differ from what was last read or written?
+    fn differs(&self, layer: Layer) -> bool {
+        self.read_path(layer)
+            .is_some_and(|p| read_text(&p).as_ref() != Ok(&self.seen[slot(layer)]))
+    }
+
+    /// Refuse to write a layer when that would lose what is on disk: the file cannot be read,
+    /// or it changed since it was loaded (then it is loaded again).
+    fn check_unchanged(&mut self, layer: Layer) -> Result<(), String> {
+        if let Some(why) = self.read_only(layer) {
+            return Err(why);
+        }
+        if !self.differs(layer) {
+            return Ok(());
+        }
+        self.reload_layer(layer);
+        Err(self.read_only(layer).unwrap_or_else(|| {
+            format!(
+                "the {} file changed on disk: it was reloaded and nothing was written; try again",
+                layer.label()
+            )
+        }))
+    }
+
+    /// Write validated text as the content of a layer (to its file if it has one, keeping the
+    /// previous content as `.bak`). `None` removes the file.
+    fn store(&mut self, layer: Layer, text: Option<&str>) -> Result<(), String> {
+        if layer == Layer::Preset {
+            return Err("presets are read-only".into());
+        }
+        let Some(p) = self.write_path(layer) else {
+            self.load(layer, None, Ok(text.map(str::to_owned)));
+            return Ok(());
+        };
+        match text {
+            Some(t) => write_with_backup(&p, t),
+            None => remove_with_backup(&p),
+        }
+        .map_err(|e| format!("cannot save {}: {e}", p.display()))?;
+        self.reload_layer(layer);
+        Ok(())
+    }
+
+    /// Write new layer contents (all or nothing) and remember how to take them back.
+    fn commit(&mut self, label: String, new: Vec<(Layer, String)>) -> Result<(), String> {
+        let mut files: Vec<FileChange> = Vec::new();
+        for (layer, after) in new {
+            if self.text(layer) == Some(after.as_str()) {
+                continue;
+            }
+            // the last line of defence: what does not load is never written
+            ConventionSet::from_toml(&after).map_err(|e| e.to_string())?;
+            let path = self.write_path(layer);
+            let before = match &path {
+                Some(p) => read_text(p)?,
+                None => self.seen[slot(layer)].clone(),
+            };
+            if let Err(e) = self.store(layer, Some(&after)) {
+                for f in files.iter().rev() {
+                    let _ = self.store(f.layer, f.before.as_deref());
+                }
+                return Err(e);
+            }
+            files.push(FileChange {
+                layer,
+                path,
+                before,
+                after,
+            });
+        }
+        if !files.is_empty() {
+            self.undo.push(Change { label, files });
+            if self.undo.len() > UNDO_DEPTH {
+                self.undo.remove(0);
+            }
+        }
+        Ok(())
+    }
+
+    /// What [`Editor::undo`] would take back.
+    pub fn undo_label(&self) -> Option<&str> {
+        self.undo.last().map(|c| c.label.as_str())
+    }
+
+    /// Take back the latest change. Refused (and forgotten) when a file it wrote has changed
+    /// since. Returns what was undone.
+    pub fn undo(&mut self) -> Result<String, String> {
+        let change = self.undo.pop().ok_or("nothing to undo")?;
+        for f in &change.files {
+            let now = match &f.path {
+                Some(p) => read_text(p),
+                None => Ok(self.seen[slot(f.layer)].clone()),
+            };
+            if f.path != self.write_path(f.layer) || now != Ok(Some(f.after.clone())) {
+                self.reload_layer(f.layer);
+                let why = format!(
+                    "cannot undo \"{}\": the {} file has changed since; nothing was written",
+                    change.label,
+                    f.layer.label()
+                );
+                self.error = Some(why.clone());
+                return Err(why);
+            }
+        }
+        for f in change.files.iter().rev() {
+            if let Err(e) = self.store(f.layer, f.before.as_deref()) {
+                self.error = Some(e.clone());
+                return Err(e);
+            }
+        }
+        self.error = None;
+        Ok(change.label)
+    }
+
+    /// Position of the rule called `name` in a layer.
+    pub fn index_of(&self, layer: Layer, name: &str) -> Option<usize> {
+        self.layer(layer).iter().position(|r| r.name == name)
     }
 
     fn layer_mut(&mut self, l: Layer) -> Option<&mut Vec<RuleDraft>> {
@@ -252,6 +772,42 @@ impl Editor {
         }
     }
 
+    fn block(&self, layer: Layer, index: usize) -> Option<&BundleBlock> {
+        match layer {
+            Layer::Preset => {
+                let name = &self.presets.get(index)?.name;
+                self.preset_blocks
+                    .iter()
+                    .find(|b| b.block.name == *name)
+                    .map(|b| &b.block)
+            }
+            l => self.blocks[slot(l)].as_ref().ok()?.get(index),
+        }
+    }
+
+    /// The `[[bundle]]` block of a rule as written.
+    pub fn block_text(&self, layer: Layer, index: usize) -> Option<&str> {
+        self.block(layer, index).map(|b| b.text.as_str())
+    }
+
+    /// Where rule `index` of a layer is written.
+    pub fn source(&self, layer: Layer, index: usize) -> RuleSource {
+        let preset = (layer == Layer::Preset)
+            .then(|| {
+                let name = &self.presets.get(index)?.name;
+                self.preset_blocks
+                    .iter()
+                    .find(|b| b.block.name == *name)
+                    .map(|b| b.file)
+            })
+            .flatten();
+        RuleSource {
+            path: self.read_path(layer),
+            preset,
+            line: self.block(layer, index).map(|b| b.first_line),
+        }
+    }
+
     /// Merged conventions (presets < user < workspace). Never fails: layers are validated
     /// before they are stored.
     pub fn effective(&self) -> ConventionSet {
@@ -259,6 +815,12 @@ impl Editor {
             ConventionSet::from_toml(&to_toml(r)).unwrap_or_else(|_| ConventionSet::empty())
         };
         ConventionSet::merge(all_presets(), parse(&self.user), parse(&self.workspace))
+    }
+
+    /// Only rule `index` of `layer` (for its match preview).
+    pub fn alone(&self, layer: Layer, index: usize) -> Option<ConventionSet> {
+        let rule = self.layer(layer).get(index)?;
+        ConventionSet::from_toml(&to_toml(std::slice::from_ref(rule))).ok()
     }
 
     /// The merged set as if `draft` were added to / replaced rule `index` of `layer`
@@ -273,7 +835,7 @@ impl Editor {
             return Err("presets are read-only".into());
         }
         let mut layers = [self.user.clone(), self.workspace.clone()];
-        let v = &mut layers[(layer == Layer::Workspace) as usize];
+        let v = &mut layers[slot(layer)];
         match index {
             Some(i) if i < v.len() => v[i] = draft.clone(),
             _ => v.push(draft.clone()),
@@ -335,33 +897,37 @@ impl Editor {
         if layer == Layer::Preset {
             return Err("presets are read-only".into());
         }
-        let existing = match self.read_path(layer) {
-            Some(p) => match std::fs::read_to_string(&p) {
-                Ok(t) => t,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-                Err(e) => return Err(format!("cannot read {}: {e}", p.display())),
-            },
-            None if self.layer(layer).is_empty() => String::new(),
-            None => self.export(layer),
-        };
-        let (text, name) = append_rule(&existing, rule)
-            .map_err(|e| format!("{} conventions file: {e}", layer.label()))?;
-        let (rules, warnings) = parse_layer(&text).map_err(|e| e.to_string())?;
-        let target = match layer {
-            Layer::User => &self.user_path,
-            _ => &self.workspace_path,
-        };
-        if let Some(p) = target {
-            write_file(p, &text).map_err(|e| format!("cannot save {}: {e}", p.display()))?;
+        // appending is safe on whatever is on disk now, so outside changes are kept
+        if self.read_only(layer).is_none() && self.differs(layer) {
+            self.reload_layer(layer);
         }
-        *self.layer_mut(layer).expect("editable") = rules;
-        self.warnings = warnings;
+        if let Some(why) = self.read_only(layer) {
+            return Err(why);
+        }
+        let existing = self.text(layer).unwrap_or_default().to_owned();
+        let mut rule = rule.clone();
+        let base = rule.name.clone();
+        let mut k = 2;
+        while self.index_of(layer, &rule.name).is_some() {
+            rule.name = format!("{base}_{k}");
+            k += 1;
+        }
+        let in_file = |e: ConventionError| format!("{} conventions file: {e}", layer.label());
+        let text = insert_block(&existing, rule.to_toml_block().trim_end()).map_err(in_file)?;
+        self.commit(
+            format!("add {} to {}", rule.name, layer.label()),
+            vec![(layer, text)],
+        )?;
         self.error = None;
-        Ok(name)
+        Ok(rule.name)
     }
 
+    /// A layer as a TOML document: its file as written, or just the header when empty.
     pub fn export(&self, l: Layer) -> String {
-        to_toml(self.layer(l))
+        match self.text(l) {
+            Some(t) if !t.trim().is_empty() => t.to_owned(),
+            _ => to_toml(self.layer(l)),
+        }
     }
 
     /// All rules, preset first, with override markers.
@@ -369,10 +935,17 @@ impl Editor {
         let mut rows = Vec::new();
         for layer in [Layer::Preset, Layer::User, Layer::Workspace] {
             for (index, rule) in self.layer(layer).iter().enumerate() {
+                let same = |r: &RuleDraft| r.name == rule.name;
                 let overridden_by = [Layer::Workspace, Layer::User]
                     .into_iter()
                     .filter(|h| *h > layer)
-                    .find(|h| self.layer(*h).iter().any(|r| r.name == rule.name));
+                    .find(|h| self.layer(*h).iter().any(same))
+                    .or_else(|| {
+                        self.layer(layer)[index + 1..]
+                            .iter()
+                            .any(same)
+                            .then_some(layer)
+                    });
                 rows.push(RuleRow {
                     layer,
                     index,
@@ -384,16 +957,64 @@ impl Editor {
         rows
     }
 
-    /// Apply an edit. `Ok(true)` = layers changed (re-apply the conventions); on `Err` nothing
-    /// changed and `self.error` holds the message.
+    /// Which rule of this name is in effect, and why.
+    pub fn status(&self, row: &RuleRow) -> String {
+        let name = &row.rule.name;
+        let mine = row.layer.label();
+        if let Some(winner) = row.overridden_by {
+            let i = self
+                .layer(winner)
+                .iter()
+                .rposition(|r| r.name == *name)
+                .unwrap_or(0);
+            let at = self.source(winner, i).describe();
+            return if winner == row.layer {
+                format!("Not in effect: a later rule named `{name}` in the same file wins ({at}).")
+            } else {
+                format!(
+                    "Not in effect: the {w} rule `{name}` wins ({at}), because rules of the same \
+                     name replace each other and {w} is above {mine}.",
+                    w = winner.label()
+                )
+            };
+        }
+        let beaten: Vec<&str> = self
+            .layers_with(name)
+            .into_iter()
+            .filter(|l| *l < row.layer)
+            .map(Layer::label)
+            .collect();
+        if beaten.is_empty() {
+            format!("In effect: no other layer has a rule named `{name}`.")
+        } else {
+            format!(
+                "In effect: it replaces the {} rule `{name}`, because {mine} is the higher layer.",
+                beaten.join(" and ")
+            )
+        }
+    }
+
+    /// Apply an edit and save the layer file(s). `Ok(true)` = layers changed (re-apply the
+    /// conventions); on `Err` nothing changed and `self.error` holds the message.
     pub fn apply(&mut self, a: EditorAction) -> Result<bool, String> {
-        match self.try_apply(a) {
-            Ok(layer) => {
+        let targets = match &a {
+            EditorAction::Add(l, _)
+            | EditorAction::Edit(l, ..)
+            | EditorAction::Delete(l, _)
+            | EditorAction::Import(l, _) => vec![*l],
+            EditorAction::CopyToUser(_) => vec![Layer::User],
+            EditorAction::Copy { to, .. } | EditorAction::CopyEdited { to, .. } => vec![*to],
+            EditorAction::Move { from, to, .. } => vec![*to, *from],
+        };
+        let done = targets
+            .into_iter()
+            .filter(|l| *l != Layer::Preset)
+            .try_for_each(|l| self.check_unchanged(l))
+            .and_then(|()| self.try_apply(a));
+        match done {
+            Ok(()) => {
                 self.error = None;
-                if let Some(l) = layer {
-                    self.save(l);
-                }
-                Ok(layer.is_some())
+                Ok(true)
             }
             Err(e) => {
                 self.error = Some(e.clone());
@@ -402,115 +1023,213 @@ impl Editor {
         }
     }
 
-    fn try_apply(&mut self, a: EditorAction) -> Result<Option<Layer>, String> {
-        let ro = |l: Layer| {
-            if l == Layer::Preset {
-                Err("presets are read-only; use \"copy to user\"".to_owned())
-            } else {
-                Ok(())
-            }
-        };
-        let (layer, new_rules) = match a {
-            EditorAction::Add(l, d) => {
-                ro(l)?;
-                let mut v = self.layer(l).to_vec();
-                if v.iter().any(|r| r.name == d.name) {
-                    return Err(format!(
-                        "duplicate rule name `{}` in {} layer",
-                        d.name,
-                        l.label()
-                    ));
-                }
-                v.push(d);
-                (l, v)
-            }
-            EditorAction::Edit(l, i, d) => {
-                ro(l)?;
-                let mut v = self.layer(l).to_vec();
-                if i >= v.len() {
-                    return Err(format!("no rule #{i} in {} layer", l.label()));
-                }
-                if v.iter()
-                    .enumerate()
-                    .any(|(j, r)| j != i && r.name == d.name)
-                {
-                    return Err(format!(
-                        "duplicate rule name `{}` in {} layer",
-                        d.name,
-                        l.label()
-                    ));
-                }
-                v[i] = d;
-                (l, v)
-            }
-            EditorAction::Delete(l, i) => {
-                ro(l)?;
-                let mut v = self.layer(l).to_vec();
-                if i >= v.len() {
-                    return Err(format!("no rule #{i} in {} layer", l.label()));
-                }
-                v.remove(i);
-                (l, v)
-            }
-            EditorAction::CopyToUser(name) => {
-                let src = self
-                    .presets
-                    .iter()
-                    .find(|r| r.name == name)
-                    .ok_or_else(|| format!("no preset rule `{name}`"))?
-                    .clone();
-                let mut v = self.user.clone();
-                match v.iter().position(|r| r.name == name) {
-                    Some(i) => v[i] = src,
-                    None => v.push(src),
-                }
-                (Layer::User, v)
-            }
-            EditorAction::Import(l, text) => {
-                ro(l)?;
-                let (rules, warns) = parse_layer(&text).map_err(|e| e.to_string())?;
-                self.warnings = warns;
-                (l, rules)
-            }
-        };
-        // validate the candidate layer as a whole (regex, captures, min_members, ...)
-        let text = to_toml(&new_rules);
-        ConventionSet::from_toml(&text).map_err(|e| e.to_string())?;
-        *self.layer_mut(layer).expect("editable") = new_rules;
-        Ok(Some(layer))
-    }
-
-    fn save(&mut self, l: Layer) {
-        let path = match l {
-            Layer::User => self.user_path.clone(),
-            Layer::Workspace => self.workspace_path.clone(),
-            Layer::Preset => None,
-        };
-        if let Some(p) = path
-            && let Err(e) = write_file(&p, &to_toml(self.layer(l)))
-        {
-            self.error = Some(format!("cannot save {}: {e}", p.display()));
+    fn writable(l: Layer) -> Result<(), String> {
+        if l == Layer::Preset {
+            Err("presets are read-only; use \"copy to user\"".to_owned())
+        } else {
+            Ok(())
         }
     }
-}
 
-type Loaded = (Vec<RuleDraft>, Vec<String>);
+    /// Name and block of rule `index`, for an edit in place.
+    fn written(&self, l: Layer, index: usize) -> Result<(String, String), String> {
+        Self::writable(l)?;
+        if index >= self.layer(l).len() {
+            return Err(format!("no rule #{index} in {} layer", l.label()));
+        }
+        if let Err(why) = &self.blocks[slot(l)] {
+            return Err(format!("{} conventions file: {why}", l.label()));
+        }
+        let b = self
+            .block(l, index)
+            .ok_or_else(|| format!("no [[bundle]] block #{index} in {} layer", l.label()))?;
+        Ok((b.name.clone(), b.text.clone()))
+    }
 
-fn load_file(p: &Path) -> Result<Option<Loaded>, String> {
-    match std::fs::read_to_string(p) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("cannot read {}: {e}", p.display())),
-        Ok(t) => parse_layer(&t)
-            .map(Some)
-            .map_err(|e| format!("{}: {e}", p.display())),
+    fn block_named(&self, l: Layer, name: &str) -> Result<(usize, String), String> {
+        let i = self
+            .layer(l)
+            .iter()
+            .rposition(|r| r.name == name)
+            .ok_or_else(|| format!("no {} rule `{name}`", l.label()))?;
+        let b = self
+            .block(l, i)
+            .ok_or_else(|| format!("the {} file is not written in [[bundle]] blocks", l.label()))?;
+        Ok((i, b.text.clone()))
+    }
+
+    /// The text of layer `to` with `block` (the rule `name`) added or, if allowed, replaced.
+    fn placed(&self, to: Layer, name: &str, block: &str, replace: bool) -> Result<String, String> {
+        Self::writable(to)?;
+        let text = self.text(to).unwrap_or_default();
+        let in_file = |e: ConventionError| format!("{} conventions file: {e}", to.label());
+        match self.index_of(to, name) {
+            Some(_) if replace => replace_block(text, name, block).map_err(in_file),
+            Some(_) => Err(format!("the {} file already has `{name}`", to.label())),
+            None => insert_block(text, block).map_err(in_file),
+        }
+    }
+
+    fn duplicate(l: Layer, name: &str) -> String {
+        format!("duplicate rule name `{name}` in {} layer", l.label())
+    }
+
+    fn try_apply(&mut self, a: EditorAction) -> Result<(), String> {
+        let (label, new) = match a {
+            EditorAction::Add(l, d) => {
+                Self::writable(l)?;
+                if self.index_of(l, &d.name).is_some() {
+                    return Err(Self::duplicate(l, &d.name));
+                }
+                let text = self.placed(l, &d.name, &block_of(&d), false)?;
+                (format!("add {} to {}", d.name, l.label()), vec![(l, text)])
+            }
+            EditorAction::Edit(l, i, d) => {
+                let (name, block) = self.written(l, i)?;
+                if self
+                    .layer(l)
+                    .iter()
+                    .enumerate()
+                    .any(|(j, r)| j != i && r.name == d.name && d.name != name)
+                {
+                    return Err(Self::duplicate(l, &d.name));
+                }
+                let block = patch_block(&block, &d)?;
+                let text = replace_block(self.text(l).unwrap_or_default(), &name, &block)
+                    .map_err(|e| format!("{} conventions file: {e}", l.label()))?;
+                (format!("edit {name} in {}", l.label()), vec![(l, text)])
+            }
+            EditorAction::Delete(l, i) => {
+                let (name, _) = self.written(l, i)?;
+                let text = remove_block(self.text(l).unwrap_or_default(), &name)
+                    .map_err(|e| format!("{} conventions file: {e}", l.label()))?;
+                (format!("delete {name} from {}", l.label()), vec![(l, text)])
+            }
+            EditorAction::CopyToUser(name) => {
+                return self.try_apply(EditorAction::Copy {
+                    from: Layer::Preset,
+                    name,
+                    to: Layer::User,
+                    replace: true,
+                });
+            }
+            EditorAction::Copy {
+                from,
+                name,
+                to,
+                replace,
+            } => {
+                if from == to {
+                    return Err("the rule is already in that layer".into());
+                }
+                let (_, block) = self.block_named(from, &name)?;
+                let text = self.placed(to, &name, &block, replace)?;
+                (format!("copy {name} to {}", to.label()), vec![(to, text)])
+            }
+            EditorAction::Move {
+                from,
+                name,
+                to,
+                replace,
+            } => {
+                Self::writable(from)?;
+                if from == to {
+                    return Err("the rule is already in that layer".into());
+                }
+                let (_, block) = self.block_named(from, &name)?;
+                let target = self.placed(to, &name, &block, replace)?;
+                let source = remove_block(self.text(from).unwrap_or_default(), &name)
+                    .map_err(|e| format!("{} conventions file: {e}", from.label()))?;
+                (
+                    format!("move {name} to {}", to.label()),
+                    vec![(to, target), (from, source)],
+                )
+            }
+            EditorAction::CopyEdited {
+                from,
+                name,
+                to,
+                draft,
+            } => {
+                if self.index_of(to, &draft.name).is_some() {
+                    return Err(Self::duplicate(to, &draft.name));
+                }
+                let (_, block) = self.block_named(from, &name)?;
+                let block = patch_block(&block, &draft)?;
+                let text = self.placed(to, &draft.name, &block, false)?;
+                (
+                    format!("copy {} to {}", draft.name, to.label()),
+                    vec![(to, text)],
+                )
+            }
+            EditorAction::Import(l, doc) => {
+                Self::writable(l)?;
+                let text = self.imported(l, &doc)?;
+                (format!("import into {}", l.label()), vec![(l, text)])
+            }
+        };
+        self.commit(label, new)
+    }
+
+    /// The text of layer `l` after importing the document `doc`.
+    fn imported(&self, l: Layer, doc: &str) -> Result<String, String> {
+        ConventionSet::from_toml(doc).map_err(|e| e.to_string())?;
+        let blocks = list_blocks(doc).map_err(|e| e.to_string())?;
+        for (i, b) in blocks.iter().enumerate() {
+            if blocks[..i].iter().any(|o| o.name == b.name) {
+                return Err(format!(
+                    "line {}: the rule name `{}` appears twice",
+                    b.first_line, b.name
+                ));
+            }
+        }
+        let mut text = self.text(l).unwrap_or_default().to_owned();
+        if text.trim().is_empty() {
+            return Ok(doc.to_owned());
+        }
+        let in_file = |e: ConventionError| format!("{} conventions file: {e}", l.label());
+        for b in blocks {
+            text = if self.index_of(l, &b.name).is_some() {
+                replace_block(&text, &b.name, &b.text).map_err(in_file)?
+            } else {
+                insert_block(&text, &b.text).map_err(in_file)?
+            };
+        }
+        Ok(text)
     }
 }
 
-fn write_file(p: &Path, text: &str) -> std::io::Result<()> {
+/// Content of a file; `None` when there is no file.
+fn read_text(p: &Path) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(p) {
+        Ok(t) => Ok(Some(t)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", p.display())),
+    }
+}
+
+/// Write `text` to `p`; an existing file is first copied to `<p>.bak` (no backup, no write).
+pub(crate) fn write_with_backup(p: &Path, text: &str) -> std::io::Result<()> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
+    if p.exists() {
+        let mut bak = p.as_os_str().to_owned();
+        bak.push(".bak");
+        std::fs::copy(p, bak)?;
+    }
     std::fs::write(p, text)
+}
+
+/// Remove `p` after copying it to `<p>.bak`.
+fn remove_with_backup(p: &Path) -> std::io::Result<()> {
+    if !p.exists() {
+        return Ok(());
+    }
+    let mut bak = p.as_os_str().to_owned();
+    bak.push(".bak");
+    std::fs::copy(p, bak)?;
+    std::fs::remove_file(p)
 }
 
 /// Split a comma/space separated field.

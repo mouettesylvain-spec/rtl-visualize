@@ -26,3 +26,9 @@ Drag a block to move it (drag on empty canvas pans); undo and reset layout; save
 Suggestions panel on entering a module: preview, accept (user/workspace), dismiss (remembered). Long parameter values are truncated with expand/copy and never widen panels.
 Tests: drag persists and restores; selection -> saved rule -> view updates; suggestion accept/dismiss.
 Suggestion dismissals live in the session file. Modules too large to read at full fit open at a readable zoom with a pan hint; `F` shows all (ADR-0008).
+
+## Live editing and fixes (ADR-0009, ADR-0012)
+Update on save with non-blocking status/error banner; last good view kept per ADR-0009; follow edits (toggle); open-at-line in the user's editor.
+Dive-on-zoom needs readable text; tall blocks need extra scroll (hint); leaf modules never auto-dive.
+Panels never blank to "loading" while refreshing content they already show. Conventions window per ADR-0012.
+Signal panel (ADR-0011): tabs Code (default) and Drivers and loads. Right panel has an Issues tab (module or design); View toggles unconnected markers.

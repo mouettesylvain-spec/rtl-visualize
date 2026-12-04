@@ -1,0 +1,10 @@
+# ADR-0009 Live editing (update on save)
+Accepted (user decisions, 2026-12-03). Amends 02, 03, 05, 06.
+- The view updates when sources are saved. Unsaved editor buffers are out of scope.
+- Live builds publish immutable generation directories `<cache>/gen-N/{index.json, <key>.rtlvdb}`; unchanged files are hardlinked (copy fallback); a published directory is never modified; displayed and previous generations are kept; the skip manifest stays at the cache root; a per-cache lock stops two viewers sharing it. The flat layout of the existing batch build (CLI) is unchanged. `ModuleKey` is unchanged; a key may differ in content between generations, so no cache keyed by `ModuleKey` outlives a generation.
+- slang runs as a killable child. A non-zero exit with parsable JSON containing a top is a PARTIAL build with diagnostics; it is never recorded as a clean skip manifest. Live mode adds `--allow-use-before-declare`. Parsing tolerates Invalid nodes, empty and duplicate names and recursion (diagnostic, never panic).
+- Extra tops may be requested so modules not instantiated by the configured top are viewable.
+- App: clean -> swap; partial without losing items vs the DISPLAYED design -> swap with an error badge; losses, no top or failure -> keep the displayed design, show diagnostics, offer "Show anyway" where a result exists. Swap without spinner or blank frame; focus/selection/tree/trace are remapped by names.
+- Added items are framed and marked "new" (fades). The camera is not moved if the user gave input in the last 5 s, is dragging, has a trace or dialog open, or follow is off; otherwise the nearest surviving item stays anchored.
+- Editors (VS Code Remote-WSL, Neovim): open-at-line from the viewer via an argv template run without a shell; plugins may send a focus hint over a local user-only socket. The file watcher alone triggers builds.
+- Dive-on-zoom requires readable text (logical zoom >= 0.9); tall blocks need extra scroll beyond the fill threshold with a hint; modules without instances never auto-dive (double-click enters).

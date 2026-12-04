@@ -13,7 +13,7 @@ use rtlv_scene::ModuleScene;
 use super::{App, Cmd, Out, select::pin_item};
 use crate::editor::Layer;
 use crate::pipeline::SuggestRow;
-use crate::state::{Action, NodePath};
+use crate::state::{Action, Dismissed, NodePath};
 use crate::widgets::{Icon, card, chip, dim, elide, icon_button, strong};
 
 /// A suggestion of a module in the current view.
@@ -84,13 +84,36 @@ impl App {
         // never silently replace a rule of any layer
         rule.name = self.editor.unique_name(&rule.name);
         self.previews = Previews::default();
-        if let Err(e) = self.save_rule(layer, &rule) {
-            self.notice = Some(e);
+        match self.save_rule(layer, &rule) {
+            // the list stays up while it is recomputed: take the accepted one off at once
+            Ok(_) => {
+                if let Some(d) = self.cache.suggestions.get_mut(&s.0) {
+                    d.rows.retain(|r| r.suggestion.fingerprint != s.1);
+                }
+            }
+            Err(e) => self.notice = Some(e),
         }
     }
 
     pub fn dismiss_suggestion(&mut self, fingerprint: &str) {
         self.previews = Previews::default();
+        let was = self.cache.suggestions.values().find_map(|d| {
+            let r = d
+                .rows
+                .iter()
+                .find(|r| r.suggestion.fingerprint == fingerprint)?;
+            Some(Dismissed {
+                module: d.module.clone(),
+                name: r.suggestion.name.clone(),
+                signals: r.names.clone(),
+            })
+        });
+        if let Some(was) = was {
+            self.state
+                .session
+                .dismissed_info
+                .insert(fingerprint.to_owned(), was);
+        }
         self.dispatch(Action::DismissSuggestion(fingerprint.to_owned()));
     }
 

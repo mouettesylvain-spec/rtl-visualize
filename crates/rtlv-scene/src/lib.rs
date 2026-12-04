@@ -9,9 +9,13 @@
 
 mod arrange;
 mod build;
+mod diff;
 mod emit;
+mod hint;
 mod info;
+mod issues;
 mod logic;
+mod marks;
 mod metrics;
 mod model;
 mod params;
@@ -28,11 +32,18 @@ use rtlv_render::{Id, Scene};
 
 pub use arrange::{Arrangement, LAYOUT_FILE, Positions};
 pub use build::ModuleLayout;
+pub use diff::{
+    Delta, ItemCounts, LogicLink, ModuleChanges, NamePath, PinRef, SceneChanges, diff_module,
+};
+pub use hint::{LayoutHint, LayoutHints};
+pub use issues::{DesignIssues, Issue, IssueFocus, IssueKind, IssueSubject, ModuleIssues, RefSeed};
+pub use marks::{Mark, Severity};
 pub use model::*;
 pub use params::summarize_param;
 pub use select::{Merge, ModulePorts, PortDesc, PortRefs};
 
 use build::{Ctx, compute_layout};
+use marks::ConnCache;
 
 /// The scene of one focus module.
 pub struct ModuleScene {
@@ -66,6 +77,8 @@ struct CacheKey {
     conventions: [u8; 32],
     expand: [u8; 16],
     options: [u8; 16],
+    /// Order hint of the module definition (zero without one).
+    hint: [u8; 16],
 }
 
 pub struct SceneBuilder {
@@ -80,7 +93,15 @@ pub struct SceneBuilder {
     loaded: Mutex<BTreeMap<ModuleKey, HierPath>>,
     /// User positions, applied on top of the cached layouts.
     arrangement: RwLock<Arrangement>,
+    /// Order hints by definition name, with their content hash.
+    hints: RwLock<BTreeMap<String, Hinted>>,
+    /// Layout of the scene last built per definition name.
+    latest: Mutex<BTreeMap<String, Arc<ModuleLayout>>>,
+    /// Connectivity per module (markers and issues).
+    conn: Arc<ConnCache>,
 }
+
+type Hinted = ([u8; 16], Arc<LayoutHint>);
 
 impl SceneBuilder {
     pub fn new(design: Arc<Design>, conv: ConventionSet, opts: SceneOptions) -> Self {
@@ -95,6 +116,9 @@ impl SceneBuilder {
             hits: AtomicUsize::new(0),
             loaded: Mutex::new(BTreeMap::new()),
             arrangement: RwLock::new(Arrangement::default()),
+            hints: RwLock::new(BTreeMap::new()),
+            latest: Mutex::new(BTreeMap::new()),
+            conn: Arc::default(),
         }
     }
 
@@ -155,9 +179,58 @@ impl SceneBuilder {
         self.arrangement.write().unwrap().set(def_name, key, pos);
     }
 
-    /// "Reset layout" for one module definition; `true` if anything was arranged.
+    /// "Reset layout" for one module definition: forgets user positions and the order hint, so
+    /// the next scene is the plain automatic layout. `true` if there was either.
     pub fn reset_positions(&self, def_name: &str) -> bool {
-        self.arrangement.write().unwrap().reset(def_name)
+        let arranged = self.arrangement.write().unwrap().reset(def_name);
+        self.clear_hint(def_name) || arranged
+    }
+
+    /// Makes later layouts of the module definition `def_name` keep the order of an earlier one
+    /// (typically [`ModuleScene::layout_hint`] of the scene shown before a rebuild). The hint is
+    /// part of the layout cache key. An empty hint removes it. User positions still apply on top.
+    pub fn set_hint(&self, def_name: &str, hint: LayoutHint) {
+        let mut h = self.hints.write().unwrap();
+        if hint.is_empty() {
+            h.remove(def_name);
+        } else {
+            h.insert(def_name.to_string(), (hint.digest(), Arc::new(hint)));
+        }
+    }
+
+    /// The hint set for `def_name`.
+    pub fn hint(&self, def_name: &str) -> Option<LayoutHint> {
+        let h = self.hints.read().unwrap();
+        h.get(def_name).map(|h| h.1.as_ref().clone())
+    }
+
+    /// Forgets the order of one definition; `true` if a hint had been set for it.
+    pub fn clear_hint(&self, def_name: &str) -> bool {
+        self.latest.lock().unwrap().remove(def_name);
+        self.hints.write().unwrap().remove(def_name).is_some()
+    }
+
+    /// What to hand to the builder of a rebuilt design ([`SceneBuilder::set_hints`]): per
+    /// definition the order of the scene last built here, else the hint that was set.
+    pub fn hints(&self) -> LayoutHints {
+        let mut out: LayoutHints = self
+            .hints
+            .read()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.1.as_ref().clone()))
+            .collect();
+        for (def, l) in self.latest.lock().unwrap().iter() {
+            out.insert(def.clone(), LayoutHint::of(&l.nodes, &l.order));
+        }
+        out
+    }
+
+    /// Sets a hint for every definition in `hints` (others are kept).
+    pub fn set_hints(&self, hints: LayoutHints) {
+        for (def, h) in hints {
+            self.set_hint(&def, h);
+        }
     }
 
     pub fn stats(&self) -> SceneStats {
@@ -171,6 +244,7 @@ impl SceneBuilder {
     /// Drop all cached layouts (e.g. after the design was rebuilt).
     pub fn clear_cache(&self) {
         self.cache.lock().unwrap().clear();
+        self.conn.clear();
     }
 
     /// Module key of the instance path `hier` (error for unresolved children).
@@ -195,8 +269,13 @@ impl SceneBuilder {
         }
     }
 
-    fn cache_key(&self, ctx: &Ctx, key: &ModuleKey) -> Result<CacheKey, SceneError> {
-        let db = self.design.module(key)?;
+    fn cache_key(
+        &self,
+        ctx: &Ctx,
+        key: &ModuleKey,
+        db: &ModuleDb,
+        hint: Option<&Hinted>,
+    ) -> Result<CacheKey, SceneError> {
         let mut rel: Vec<ModuleKey> = vec![*key];
         for i in &db.instances {
             if let ChildRef::Resolved { key, .. } = i.child {
@@ -216,13 +295,14 @@ impl SceneBuilder {
         let expand: [u8; 16] = h.finalize().as_bytes()[..16].try_into().unwrap();
         let o = &ctx.opts;
         let desc = format!(
-            "{} {} {} {:?} {:?} {}",
+            "{} {} {} {:?} {:?} {} {}",
             o.apply_conventions,
             o.collapse_typed,
             o.follow_assigns,
             o.global,
             o.layout,
-            o.max_chips
+            o.max_chips,
+            o.markers
         );
         let options: [u8; 16] = blake3::hash(desc.as_bytes()).as_bytes()[..16]
             .try_into()
@@ -232,18 +312,22 @@ impl SceneBuilder {
             conventions: self.fingerprint,
             expand,
             options,
+            hint: hint.map_or([0; 16], |h| h.0),
         })
     }
 
     /// Layout (cached) of the module `key` under the current options.
     fn layout_for(&self, ctx: &Ctx, key: &ModuleKey) -> Result<Arc<ModuleLayout>, SceneError> {
-        let ck = self.cache_key(ctx, key)?;
+        let db = self.design.module(key)?;
+        let hint = self.hints.read().unwrap().get(db.def_name()).cloned();
+        let ck = self.cache_key(ctx, key, &db, hint.as_ref())?;
         let cell = self.cache.lock().unwrap().entry(ck).or_default().clone();
         if let Some(l) = cell.get() {
             self.hits.fetch_add(1, Ordering::Relaxed);
             return Ok(l.clone());
         }
-        let l = Arc::new(compute_layout(ctx, key)?);
+        let hint = hint.as_ref().map(|h| h.1.as_ref());
+        let l = Arc::new(compute_layout(ctx, key, hint)?);
         if cell.set(l.clone()).is_ok() {
             self.computed.fetch_add(1, Ordering::Relaxed);
             Ok(l)
@@ -261,10 +345,15 @@ impl SceneBuilder {
             design: self.design.clone(),
             conv: self.conv.clone(),
             opts: self.options(),
+            conn: self.conn.clone(),
         });
         let layout = self.layout_for(&ctx, &key)?;
         let db = self.design.module(&key)?;
         let name = info::display_path(&self.design, hier)?;
+        self.latest
+            .lock()
+            .unwrap()
+            .insert(db.def_name().to_string(), layout.clone());
         let positions = self
             .arrangement
             .read()
@@ -370,6 +459,13 @@ impl ModuleScene {
     /// Definition name of the focus module (the key of its arrangement).
     pub fn def_name(&self) -> &str {
         self.db.def_name()
+    }
+
+    /// Where this scene's automatic layout put everything, by name: pass it to the builder of
+    /// the next version of the design ([`SceneBuilder::set_hint`]) to keep the drawing stable.
+    /// User positions are not part of it.
+    pub fn layout_hint(&self) -> LayoutHint {
+        LayoutHint::of(&self.layout.nodes, &self.layout.order)
     }
 
     /// Lowest zoom (logical px per world unit) at which every name is shown; 0 = any. When

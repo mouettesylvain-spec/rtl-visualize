@@ -45,6 +45,10 @@ const ROW: u32 = 6u;
 const TAG: u32 = 7u;
 const SWATCH: u32 = 8u;
 const RUBBER: u32 = 9u;
+const NEW_OUTLINE: u32 = 10u;
+const NEW_TAG: u32 = 11u;
+const WARN_MARK: u32 = 12u;
+const DIM_MARK: u32 = 13u;
 const SCREEN: u32 = 100u;
 
 fn corner(vi: u32) -> vec2<f32> {
@@ -184,11 +188,22 @@ fn vs_rect(
             p1 = floor(p1 + vec2<f32>(0.5, 0.5));
         }
     }
+    // warnings stay visible far out: never under 6 points, up to 8 while port rows have room
+    if (st == WARN_MARK) {
+        let own = p1.x - p0.x;
+        let side = max(own, clamp(20.0 * z, 6.0 * ppp, 8.0 * ppp));
+        let grow = vec2<f32>((side - own) * 0.5, (side - own) * 0.5);
+        p0 = p0 - grow;
+        p1 = p1 + grow;
+    }
     var m = 2.0;
     let hl = states(ids.x);
     if (st == CARD) { m = clamp(26.0 * z, 6.0 * ppp, 44.0 * ppp); }
     else if (st == TAG) { m = clamp(12.0 * z, 4.0 * ppp, 20.0 * ppp); }
-    else if (st == PORT || st == SOCKET || st == SWATCH) { m = 4.0 * ppp; }
+    else if (st == PORT || st == SOCKET || st == SWATCH || st == WARN_MARK || st == DIM_MARK) {
+        m = 4.0 * ppp;
+    }
+    else if (st == NEW_OUTLINE) { m = 4.0 * ppp; }
     if (hl.x + hl.y + hl.z > 0.0) { m = max(m, 14.0 * ppp); }
     let hs = (p1 - p0) * 0.5;
     let c = corner(vi) * 2.0 - vec2<f32>(1.0, 1.0);
@@ -280,6 +295,51 @@ fn card(v: RectOut, d: f32, r: f32, hl: vec3<f32>) -> vec4<f32> {
     return over(shape, out);
 }
 
+// Equilateral-ish triangle pointing up, filling the square of half size `s`.
+fn sd_triangle(p: vec2<f32>, s: f32) -> f32 {
+    let base = p.y - 0.86 * s;
+    // outward normal of the right flank, from the apex (0, -s) to (s, 0.86 s)
+    let n = normalize(vec2<f32>(1.86, -1.0));
+    let flank = dot(vec2<f32>(abs(p.x), p.y + s), n);
+    return max(base, flank);
+}
+
+// Unconnected markers: shape tells the severity, filled / hollow whether all or part.
+fn marker(v: RectOut, hl: vec3<f32>, hot: vec3<f32>, heat: f32) -> vec4<f32> {
+    let ppp = g.cam.z;
+    let s = min(v.hs.x, v.hs.y);
+    let warn = v.kinds.x == WARN_MARK;
+    var d: f32;
+    if (warn) { d = sd_triangle(v.lp, s); }
+    else { d = (abs(v.lp.x) + abs(v.lp.y) - 0.92 * s) * 0.7071; }
+    var ink = g.text_dim.rgb;
+    if (warn) { ink = g.accent[3].rgb; }
+    if (heat > 0.0) { ink = mix(ink, hot, heat); }
+    let partial = v.misc.w > 0.0;
+    let c = clamp(0.5 - d, 0.0, 1.0);
+    var fill = ink;
+    if (partial) {
+        let ring = clamp(d + max(0.22 * s, 1.1 * ppp) + 0.5, 0.0, 1.0);
+        fill = mix(g.surface.rgb, ink, ring);
+    }
+    if (warn && !partial && s > 3.4 * ppp) {
+        // the "!" cut out of a filled triangle
+        let bar = max(abs(v.lp.x) - max(0.11 * s, 0.55 * ppp), abs(v.lp.y - 0.06 * s) - 0.28 * s);
+        let dot = length(v.lp - vec2<f32>(0.0, 0.61 * s)) - max(0.13 * s, 0.65 * ppp);
+        let mark = clamp(0.5 - min(bar, dot), 0.0, 1.0);
+        fill = mix(fill, g.surface.rgb, mark);
+    }
+    // a surface-coloured casing separates it from wires and borders and hides the pin dot
+    // underneath
+    let casing = clamp(0.5 - min(d - 1.5 * ppp, length(v.lp) - 0.8 * s - ppp), 0.0, 1.0);
+    var col = over(vec4<f32>(fill, c), vec4<f32>(g.surface.rgb, casing));
+    if (heat > 0.0) {
+        let a = exp(-max(d, 0.0) / (4.0 * ppp)) * 0.45 * heat * (1.0 - c);
+        col = over(col, vec4<f32>(hot, a));
+    }
+    return col;
+}
+
 @fragment
 fn fs_rect(v: RectOut) -> @location(0) vec4<f32> {
     let st = v.kinds.x;
@@ -295,9 +355,25 @@ fn fs_rect(v: RectOut) -> @location(0) vec4<f32> {
     if (hl.y > 0.0) { hot = g.select.rgb; }
     let heat = max(hl.x, max(hl.y, hl.z));
     var col = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    // the marker overlays do not react to the state of the item they mark
+    if (st == NEW_OUTLINE || st == NEW_TAG) { hl = vec3<f32>(0.0, 0.0, 0.0); }
 
-    if (st == CARD || st == GHOST || st == TAG) {
+    if (st == NEW_OUTLINE) {
+        // dashed line on a background-coloured casing, faint tint inside
+        let along = select(v.lp.x, v.lp.y, v.hs.x - abs(v.lp.x) < v.hs.y - abs(v.lp.y));
+        let dash = clamp((0.32 - abs(fract(along / (10.0 * ppp)) - 0.5)) * 10.0 * ppp + 0.5, 0.0, 1.0);
+        let casing = clamp(2.6 * ppp - abs(d) + 0.5, 0.0, 1.0);
+        let line = clamp(1.25 * ppp - abs(d) + 0.5, 0.0, 1.0);
+        col = vec4<f32>(g.accent[2].rgb, 0.08 * cov);
+        col = over(vec4<f32>(g.bg.rgb, 0.85 * casing), col);
+        col = over(vec4<f32>(g.accent[2].rgb, line * dash), col);
+    } else if (st == NEW_TAG) {
+        let rim = clamp(0.5 - (d - 1.2 * ppp), 0.0, 1.0);
+        col = over(vec4<f32>(g.accent[2].rgb, cov), vec4<f32>(g.bg.rgb, rim));
+    } else if (st == CARD || st == GHOST || st == TAG) {
         col = card(v, d, r, hl);
+    } else if (st == WARN_MARK || st == DIM_MARK) {
+        col = marker(v, hl, hot, heat);
     } else if (st == RUBBER) {
         let inner = clamp(d + ppp + 0.5, 0.0, 1.0);
         col = vec4<f32>(g.select.rgb, mix(0.12, 0.9, inner) * cov);
@@ -363,7 +439,8 @@ fn fs_rect(v: RectOut) -> @location(0) vec4<f32> {
 fn fs_rect_pick(v: RectOut) -> @location(0) vec4<u32> {
     let r = clamp(v.misc.x, 0.0, min(v.hs.x, v.hs.y));
     var grow = 0.0;
-    if (v.kinds.x == PORT || v.kinds.x == SOCKET || v.kinds.x == SWATCH) {
+    if (v.kinds.x == PORT || v.kinds.x == SOCKET || v.kinds.x == SWATCH
+        || v.kinds.x == WARN_MARK || v.kinds.x == DIM_MARK) {
         grow = min(3.0 * g.cam.z, 0.6 * min(v.hs.x, v.hs.y));
     }
     let d = sd_round_box(v.lp, v.hs, r) - grow;

@@ -122,6 +122,37 @@ fn build_missing_slang() {
         .stderr(predicate::str::contains("RTLV_SLANG"));
 }
 
+/// A helper that cannot be used is stood in for by stock slang, and `build` says so.
+#[cfg(unix)]
+#[test]
+fn build_says_when_stock_slang_stands_in_for_the_helper() {
+    if !have_slang() {
+        return;
+    }
+    let build = |helper: &str, cache: &Path| {
+        rtlv()
+            .env("RTLV_SLANG_HELPER", helper)
+            .arg("build")
+            .arg(fixtures().join("hier.sv"))
+            .args(["--top", "top", "--cache"])
+            .arg(cache)
+            .assert()
+            .success()
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let said = || predicate::str::contains("rtlv: ").and(predicate::str::contains("/bin/false"));
+    build("/bin/false", cache.path())
+        .stdout(predicate::str::contains("built 3 modules"))
+        .stderr(said());
+    // also when nothing has to be built
+    build("/bin/false", cache.path())
+        .stdout(predicate::str::contains("built 0 modules, reused 3"))
+        .stderr(said());
+    // stock slang asked for: nothing to remark on
+    let cache = tempfile::tempdir().unwrap();
+    build("off", cache.path()).stderr("");
+}
+
 #[test]
 fn build_reports_slang_diagnostics() {
     if !have_slang() {

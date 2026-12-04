@@ -1,11 +1,13 @@
 //! Heuristics: conventions engine and bundled port view (contract 04).
 
 mod conventions;
+mod edit;
 mod view;
 
 pub use conventions::{
     ConventionError, ConventionSet, ConventionWarning, PRESET_APB, Rule, builtin_presets,
 };
+pub use edit::{BundleBlock, insert_block, list_blocks, remove_block, replace_block};
 pub use view::{Bundle, BundleOrigin, BundleRole, BundledView, PortItem, ViewOptions, build_view};
 
 mod edges;

@@ -7,6 +7,7 @@ mod dump;
 mod hash;
 mod io;
 mod model;
+mod refs;
 mod trace;
 
 pub use builder::ModuleDbBuilder;
@@ -17,7 +18,11 @@ pub use design::{
 pub use hash::{InterfaceHash, ModuleKey, hash_source};
 pub use io::{DbError, schema_version};
 pub use model::*;
+pub use refs::{
+    Connectivity, ConnectivityReport, DriverSource, InstanceRefs, NetIssue, NetIssueKind, OpenPin,
+    SignalNet, SignalRefs,
+};
 pub use trace::{EndpointKind, Trace, TraceEndpoint, TraceNet, TraceOptions};
 
 /// On-disk schema version; bump on any layout change.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;

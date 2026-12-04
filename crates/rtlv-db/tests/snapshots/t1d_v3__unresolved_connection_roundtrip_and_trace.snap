@@ -2,7 +2,7 @@
 source: crates/rtlv-db/tests/t1d_v3.rs
 expression: m.debug_dump()
 ---
-module top (schema v3)
+module top (schema v4)
 key f4c664ac99a3d1b2ca4b7d2da38d0dca4ffbbbadd8b56ebecd73e81356b2dd82
 iface 4d4987887c738f7b5ba312dd47e938b215432f2e3a74e9447f4f8fd5852c74e7
 source :0-0 slang ''

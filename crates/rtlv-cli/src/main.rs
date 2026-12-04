@@ -4,9 +4,10 @@
 //! 2 usage error.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use rtlv_cli::ipc::{self, Notice};
 use rtlv_db::{Design, PortDir, Target};
 use rtlv_frontend::{FrontendError, SlangConfig, build_design_incremental};
 
@@ -18,6 +19,9 @@ commands:
         incremental build into DIR (prints build statistics)
   inspect <DIR|index.json> [PATH]
         print module info, parameters and ports (PATH: dotted instance path, default: roots)
+  notify --file FILE [--line N] [--nvim-server ADDR] [--show]
+        tell the running viewer that watches FILE where you are (for editor plugins; does
+        nothing and succeeds when there is none)
   view <ARGS>...
         launch rtlv-app (arguments are passed through; see `rtlv-app --help`)
   help  show this text
@@ -57,6 +61,7 @@ fn run(args: &[OsString]) -> Result<(), Fail> {
         }
         "build" => build(&strings(rest)?),
         "inspect" => inspect(&strings(rest)?),
+        "notify" => notify(&strings(rest)?),
         "view" => view(rest),
         other => Err(Fail::Usage(format!("unknown command `{other}`"))),
     }
@@ -143,6 +148,9 @@ fn build(args: &[String]) -> Result<(), Fail> {
     }
     let st =
         build_design_incremental(&a.cfg, &a.cache, a.gc).map_err(|e| Fail::Run(describe(&e)))?;
+    if let Some(n) = st.slang.as_ref().and_then(|s| s.notice.as_deref()) {
+        eprintln!("rtlv: {n}");
+    }
     println!(
         "built {} modules, reused {} (gc removed {}) in {:.1} ms",
         st.built,
@@ -295,6 +303,54 @@ fn print_module(d: &Design, key: &rtlv_db::ModuleKey, path: &str) -> Result<(), 
     Ok(())
 }
 
+// ------------------------------------------------------------------ notify
+
+fn parse_notify(args: &[String]) -> Result<Notice, Fail> {
+    let mut n = Notice::default();
+    let mut file = None;
+    let mut it = args.iter();
+    let need = |it: &mut std::slice::Iter<String>, f: &str| {
+        it.next()
+            .cloned()
+            .ok_or_else(|| Fail::Usage(format!("{f} needs a value")))
+    };
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--file" => file = Some(need(&mut it, "--file")?),
+            "--line" => {
+                let v = need(&mut it, "--line")?;
+                let line = v.parse::<u32>().ok().filter(|l| *l > 0);
+                n.line = Some(line.ok_or_else(|| Fail::Usage(format!("bad line `{v}`")))?);
+            }
+            "--nvim-server" => {
+                let v = need(&mut it, "--nvim-server")?;
+                ipc::check_nvim_server(&v).map_err(Fail::Usage)?;
+                n.nvim_server = Some(v);
+            }
+            "--show" => n.show = true,
+            other => return Err(Fail::Usage(format!("unknown option `{other}`"))),
+        }
+    }
+    let file = file
+        .filter(|f| !f.is_empty())
+        .ok_or_else(|| Fail::Usage("notify requires --file".into()))?;
+    n.file = ipc::canonical(Path::new(&file));
+    Ok(n)
+}
+
+/// A hint nobody listens to is not an error: editors run this on every save.
+fn notify(args: &[String]) -> Result<(), Fail> {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let n = parse_notify(args)?;
+    if let Some(dir) = ipc::default_dir() {
+        ipc::send(&dir, &n);
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------ view
 
 fn view(args: &[OsString]) -> Result<(), Fail> {
@@ -343,6 +399,34 @@ mod tests {
 
     fn s(v: &str) -> Vec<String> {
         v.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn parse_notify_ok_and_errors() {
+        let n = parse_notify(&s("--file /no/a.sv --line 4 --nvim-server /tmp/s --show")).unwrap();
+        assert_eq!(n.file, PathBuf::from("/no/a.sv"));
+        assert_eq!((n.line, n.show), (Some(4), true));
+        assert_eq!(n.nvim_server.as_deref(), Some("/tmp/s"));
+        assert!(
+            parse_notify(&s("--file rel.sv"))
+                .unwrap()
+                .file
+                .is_absolute()
+        );
+        for bad in [
+            "",
+            "--line 3",
+            "--file a --line 0",
+            "--file a --line x",
+            "--file a --nvim-server bad",
+            "--file a --bogus",
+            "--file",
+        ] {
+            assert!(
+                matches!(parse_notify(&s(bad)), Err(Fail::Usage(_))),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

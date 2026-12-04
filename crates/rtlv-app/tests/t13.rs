@@ -528,6 +528,8 @@ fn suggestions_preview_accept_and_dismiss() {
     );
 }
 
+/// Wide literals beyond 1024 bits are stored as their size only (ADR-0010), so the long value
+/// is an array of narrower ones.
 fn long_values() -> String {
     let fields: String = (0..300)
         .map(|i| format!("logic [7:0] field_{i:03}; "))
@@ -536,16 +538,16 @@ fn long_values() -> String {
     let module = format!("deep_{}", "module_name_".repeat(10));
     format!(
         "typedef struct packed {{ {fields} }} wide_t;\n\
-         module {module} #(parameter logic [21167:0] CFG = '0,\n\
+         module {module} #(parameter logic [1023:0] CFG [21] = '{{default: '0}},\n\
              parameter type T = wide_t,\n\
              parameter type U = struct packed {{ {fields} }},\n\
              parameter int A_VERY_LONG_PARAMETER_NAME_THAT_GOES_ON_AND_ON_AND_ON = 3,\n\
              parameter int PMPGranularityNumber = 0, parameter logic [31:0] PMPRegions = 0)\n\
            (input logic clk_i, input T cfg_i, output logic y_o);\n\
-           assign y_o = clk_i ^ CFG[0] ^ cfg_i.field_000[0];\n\
+           assign y_o = clk_i ^ CFG[0][0] ^ cfg_i.field_000[0];\n\
          endmodule\n\
          module top(input logic clk_i, input wide_t w, output logic y);\n\
-           {module} #(.CFG({{21168{{1'b1}}}}), .PMPGranularityNumber(123456789),\n\
+           {module} #(.CFG('{{default: {{1024{{1'b1}}}}}}), .PMPGranularityNumber(123456789),\n\
              .PMPRegions(32'hdeadbeef), .A_VERY_LONG_PARAMETER_NAME_THAT_GOES_ON_AND_ON_AND_ON(7)) {inst} (.clk_i, .cfg_i(w), .y_o(y));\n\
          endmodule\n"
     )
@@ -588,7 +590,10 @@ fn long_parameters_and_paths_never_widen_the_info_panel() {
     assert!(cfg.1.len() > 5000, "{}", cfg.1.len());
     assert_eq!(r.app().info_rect.unwrap().width(), width);
     assert_inside_info(&r);
-    assert!(r.label("bits"), "summarized");
+    assert!(
+        r.h.query_all_by_label_contains("\u{2026}").count() > 0,
+        "summarized"
+    );
     assert!(
         r.h.query_all_by_label("override").count() >= 3,
         "overridden rows"

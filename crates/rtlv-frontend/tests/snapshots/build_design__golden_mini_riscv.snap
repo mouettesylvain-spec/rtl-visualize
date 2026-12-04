@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### rv_top
-module rv_top (schema v3)
+module rv_top (schema v4)
 key H0
 iface H1
 source <fx>/mini_riscv/rv_top.sv:2-2
@@ -134,6 +134,148 @@ conn i4.p7 <- n36[0:0]
 conn i4.p8 <- n39[31:0]
 conn i4.p9 <- n2[7:0]
 cflag i1.req_valid ComplexExpr 'unsupported expression `BinaryOp` (BinaryAnd)'
+refs complete
+ref n0[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:5:22-5:25
+ref n1[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:6:22-6:27
+ref n2[7:0] Decl Decl <fx>/mini_riscv/rv_top.sv:7:22-7:28
+ref n3[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:8:22-8:28
+ref n4[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:10:10-10:19
+ref n5[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:10:21-10:31
+ref n6[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:11:10-11:20
+ref n7[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:11:22-11:32
+ref n8[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:11:34-11:44
+ref n9[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:11:46-11:55
+ref n10[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:12:10-12:19
+ref n11[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:12:21-12:31
+ref n12[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:12:33-12:43
+ref n13[8191:0] Decl Decl <fx>/mini_riscv/rv_top.sv:15:10-15:13
+ref n5[31:0] Write Assign(0) <fx>/mini_riscv/rv_top.sv:16:10-16:20
+ref n13[8191:0] Read Assign(0) <fx>/mini_riscv/rv_top.sv:16:23-16:42
+ref n4[9:2] Read Assign(0) <fx>/mini_riscv/rv_top.sv:16:27-16:41
+ref n13[8191:0] Write Initial <fx>/mini_riscv/rv_top.sv:17:41-17:47
+ref n0[0:0] PinIn pin(i0.clk) <fx>/mini_riscv/rv_top.sv:20:10-20:13
+ref n1[0:0] PinIn pin(i0.rst_n) <fx>/mini_riscv/rv_top.sv:20:23-20:28
+ref n4[31:0] PinOut pin(i0.imem_addr) <fx>/mini_riscv/rv_top.sv:21:16-21:25
+ref n5[31:0] PinIn pin(i0.imem_rdata) <fx>/mini_riscv/rv_top.sv:21:40-21:50
+ref n6[0:0] PinOut pin(i0.dmem_valid) <fx>/mini_riscv/rv_top.sv:22:17-22:27
+ref n7[0:0] PinOut pin(i0.dmem_write) <fx>/mini_riscv/rv_top.sv:22:42-22:52
+ref n10[31:0] PinOut pin(i0.dmem_addr) <fx>/mini_riscv/rv_top.sv:22:66-22:75
+ref n11[31:0] PinOut pin(i0.dmem_wdata) <fx>/mini_riscv/rv_top.sv:23:17-23:27
+ref n8[0:0] PinIn pin(i0.dmem_ready) <fx>/mini_riscv/rv_top.sv:23:42-23:52
+ref n12[31:0] PinIn pin(i0.dmem_rdata) <fx>/mini_riscv/rv_top.sv:23:67-23:77
+ref n9[0:0] PinIn pin(i0.irq_ext) <fx>/mini_riscv/rv_top.sv:24:14-24:23
+ref n14[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:27:9-27:15
+ref n15[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:27:17-27:23
+ref n14[0:0] Write Assign(1) <fx>/mini_riscv/rv_top.sv:28:10-28:16
+ref n10[31:28] Read Assign(1) <fx>/mini_riscv/rv_top.sv:28:19-28:35
+ref n15[0:0] Write Assign(2) <fx>/mini_riscv/rv_top.sv:29:10-29:16
+ref n14[0:0] Read Assign(2) <fx>/mini_riscv/rv_top.sv:29:20-29:26
+ref n16[8191:0] Decl Decl <fx>/mini_riscv/rv_top.sv:30:10-30:13
+ref n17[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:31:10-31:19
+ref n0[0:0] Sensitivity Process(3) <fx>/mini_riscv/rv_top.sv:32:23-32:26
+ref n16[8191:0] Write Process(3) <fx>/mini_riscv/rv_top.sv:33:45-33:64
+ref n10[9:2] Read Process(3) <fx>/mini_riscv/rv_top.sv:33:49-33:63
+ref n11[31:0] Read Process(3) <fx>/mini_riscv/rv_top.sv:33:68-33:78
+ref n6[0:0] Control Process(3) <fx>/mini_riscv/rv_top.sv:33:9-33:19
+ref n7[0:0] Control Process(3) <fx>/mini_riscv/rv_top.sv:33:23-33:33
+ref n14[0:0] Control Process(3) <fx>/mini_riscv/rv_top.sv:33:37-33:43
+ref n17[31:0] Write Process(3) <fx>/mini_riscv/rv_top.sv:34:5-34:14
+ref n16[8191:0] Read Process(3) <fx>/mini_riscv/rv_top.sv:34:18-34:37
+ref n10[9:2] Read Process(3) <fx>/mini_riscv/rv_top.sv:34:22-34:36
+ref n18[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:38:16-38:24
+ref n19[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:38:26-38:37
+ref n20[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:38:39-38:49
+ref n21[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:38:51-38:61
+ref n22[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:38:63-38:74
+ref n23[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:39:16-39:25
+ref n24[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:39:27-39:37
+ref n25[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:39:39-39:49
+ref n26[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:40:16-40:23
+ref n27[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:40:25-40:35
+ref n28[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:40:37-40:46
+ref n29[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:40:48-40:57
+ref n30[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:41:16-41:24
+ref n31[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:41:26-41:35
+ref n32[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:41:37-41:46
+ref n33[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:42:16-42:23
+ref n34[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:42:25-42:35
+ref n35[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:42:37-42:46
+ref n36[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:42:48-42:57
+ref n37[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:43:16-43:24
+ref n38[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:43:26-43:35
+ref n39[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:43:37-43:46
+ref n40[0:0] Decl Decl <fx>/mini_riscv/rv_top.sv:44:16-44:25
+ref n41[31:0] Decl Decl <fx>/mini_riscv/rv_top.sv:45:16-45:25
+ref n0[0:0] PinIn pin(i1.clk) <fx>/mini_riscv/rv_top.sv:48:10-48:13
+ref n1[0:0] PinIn pin(i1.rst_n) <fx>/mini_riscv/rv_top.sv:48:23-48:28
+ref n6[0:0] PinIn pin(i1.req_valid) <fx>/mini_riscv/rv_top.sv:49:16-49:26
+ref n15[0:0] PinIn pin(i1.req_valid) <fx>/mini_riscv/rv_top.sv:49:29-49:35
+ref n7[0:0] PinIn pin(i1.req_write) <fx>/mini_riscv/rv_top.sv:49:49-49:59
+ref n10[31:0] PinIn pin(i1.req_addr) <fx>/mini_riscv/rv_top.sv:49:72-49:81
+ref n11[31:0] PinIn pin(i1.req_wdata) <fx>/mini_riscv/rv_top.sv:50:16-50:26
+ref n40[0:0] PinOut pin(i1.req_ready) <fx>/mini_riscv/rv_top.sv:50:40-50:49
+ref n41[31:0] PinOut pin(i1.req_rdata) <fx>/mini_riscv/rv_top.sv:50:63-50:72
+ref n18[0:0] PinOut pin(i1.apb_psel) <fx>/mini_riscv/rv_top.sv:51:15-51:23
+ref n19[0:0] PinOut pin(i1.apb_penable) <fx>/mini_riscv/rv_top.sv:51:39-51:50
+ref n20[0:0] PinOut pin(i1.apb_pwrite) <fx>/mini_riscv/rv_top.sv:51:65-51:75
+ref n23[31:0] PinOut pin(i1.apb_paddr) <fx>/mini_riscv/rv_top.sv:52:16-52:25
+ref n24[31:0] PinOut pin(i1.apb_pwdata) <fx>/mini_riscv/rv_top.sv:52:40-52:50
+ref n21[0:0] PinIn pin(i1.apb_pready) <fx>/mini_riscv/rv_top.sv:53:17-53:27
+ref n25[31:0] PinIn pin(i1.apb_prdata) <fx>/mini_riscv/rv_top.sv:53:42-53:52
+ref n22[0:0] PinIn pin(i1.apb_pslverr) <fx>/mini_riscv/rv_top.sv:53:68-53:79
+ref n0[0:0] PinIn pin(i2.clk) <fx>/mini_riscv/rv_top.sv:56:10-56:13
+ref n1[0:0] PinIn pin(i2.rst_n) <fx>/mini_riscv/rv_top.sv:56:23-56:28
+ref n18[0:0] PinIn pin(i2.m_psel) <fx>/mini_riscv/rv_top.sv:57:13-57:21
+ref n19[0:0] PinIn pin(i2.m_penable) <fx>/mini_riscv/rv_top.sv:57:35-57:46
+ref n20[0:0] PinIn pin(i2.m_pwrite) <fx>/mini_riscv/rv_top.sv:57:59-57:69
+ref n23[31:0] PinIn pin(i2.m_paddr) <fx>/mini_riscv/rv_top.sv:58:14-58:23
+ref n24[31:0] PinIn pin(i2.m_pwdata) <fx>/mini_riscv/rv_top.sv:58:36-58:46
+ref n21[0:0] PinOut pin(i2.m_pready) <fx>/mini_riscv/rv_top.sv:59:15-59:25
+ref n25[31:0] PinOut pin(i2.m_prdata) <fx>/mini_riscv/rv_top.sv:59:38-59:48
+ref n22[0:0] PinOut pin(i2.m_pslverr) <fx>/mini_riscv/rv_top.sv:59:62-59:73
+ref n26[0:0] PinOut pin(i2.t0_psel) <fx>/mini_riscv/rv_top.sv:60:14-60:21
+ref n27[0:0] PinOut pin(i2.t0_penable) <fx>/mini_riscv/rv_top.sv:60:36-60:46
+ref n28[0:0] PinOut pin(i2.t0_pwrite) <fx>/mini_riscv/rv_top.sv:60:60-60:69
+ref n30[31:0] PinOut pin(i2.t0_paddr) <fx>/mini_riscv/rv_top.sv:61:15-61:23
+ref n31[31:0] PinOut pin(i2.t0_pwdata) <fx>/mini_riscv/rv_top.sv:61:37-61:46
+ref n29[0:0] PinIn pin(i2.t0_pready) <fx>/mini_riscv/rv_top.sv:61:60-61:69
+ref n32[31:0] PinIn pin(i2.t0_prdata) <fx>/mini_riscv/rv_top.sv:61:83-61:92
+ref n33[0:0] PinOut pin(i2.t1_psel) <fx>/mini_riscv/rv_top.sv:62:14-62:21
+ref n34[0:0] PinOut pin(i2.t1_penable) <fx>/mini_riscv/rv_top.sv:62:36-62:46
+ref n35[0:0] PinOut pin(i2.t1_pwrite) <fx>/mini_riscv/rv_top.sv:62:60-62:69
+ref n37[31:0] PinOut pin(i2.t1_paddr) <fx>/mini_riscv/rv_top.sv:63:15-63:23
+ref n38[31:0] PinOut pin(i2.t1_pwdata) <fx>/mini_riscv/rv_top.sv:63:37-63:46
+ref n36[0:0] PinIn pin(i2.t1_pready) <fx>/mini_riscv/rv_top.sv:63:60-63:69
+ref n39[31:0] PinIn pin(i2.t1_prdata) <fx>/mini_riscv/rv_top.sv:63:83-63:92
+ref n0[0:0] PinIn pin(i3.pclk) <fx>/mini_riscv/rv_top.sv:66:11-66:14
+ref n1[0:0] PinIn pin(i3.presetn) <fx>/mini_riscv/rv_top.sv:66:26-66:31
+ref n26[0:0] PinIn pin(i3.s_psel) <fx>/mini_riscv/rv_top.sv:67:13-67:20
+ref n27[0:0] PinIn pin(i3.s_penable) <fx>/mini_riscv/rv_top.sv:67:34-67:44
+ref n28[0:0] PinIn pin(i3.s_pwrite) <fx>/mini_riscv/rv_top.sv:67:57-67:66
+ref n30[31:0] PinIn pin(i3.s_paddr) <fx>/mini_riscv/rv_top.sv:68:14-68:22
+ref n31[31:0] PinIn pin(i3.s_pwdata) <fx>/mini_riscv/rv_top.sv:68:35-68:44
+ref n29[0:0] PinOut pin(i3.s_pready) <fx>/mini_riscv/rv_top.sv:68:57-68:66
+ref n32[31:0] PinOut pin(i3.s_prdata) <fx>/mini_riscv/rv_top.sv:68:79-68:88
+ref n9[0:0] PinOut pin(i3.irq) <fx>/mini_riscv/rv_top.sv:69:10-69:19
+ref n0[0:0] PinIn pin(i4.pclk) <fx>/mini_riscv/rv_top.sv:72:11-72:14
+ref n1[0:0] PinIn pin(i4.presetn) <fx>/mini_riscv/rv_top.sv:72:26-72:31
+ref n33[0:0] PinIn pin(i4.s_psel) <fx>/mini_riscv/rv_top.sv:73:13-73:20
+ref n34[0:0] PinIn pin(i4.s_penable) <fx>/mini_riscv/rv_top.sv:73:34-73:44
+ref n35[0:0] PinIn pin(i4.s_pwrite) <fx>/mini_riscv/rv_top.sv:73:57-73:66
+ref n37[31:0] PinIn pin(i4.s_paddr) <fx>/mini_riscv/rv_top.sv:74:14-74:22
+ref n38[31:0] PinIn pin(i4.s_pwdata) <fx>/mini_riscv/rv_top.sv:74:35-74:44
+ref n36[0:0] PinOut pin(i4.s_pready) <fx>/mini_riscv/rv_top.sv:74:57-74:66
+ref n39[31:0] PinOut pin(i4.s_prdata) <fx>/mini_riscv/rv_top.sv:74:79-74:88
+ref n2[7:0] PinOut pin(i4.gpio_o) <fx>/mini_riscv/rv_top.sv:75:13-75:19
+ref n8[0:0] Write Assign(4) <fx>/mini_riscv/rv_top.sv:77:10-77:20
+ref n40[0:0] Read Assign(4) <fx>/mini_riscv/rv_top.sv:77:39-77:48
+ref n14[0:0] Control Assign(4) <fx>/mini_riscv/rv_top.sv:77:23-77:29
+ref n12[31:0] Write Assign(5) <fx>/mini_riscv/rv_top.sv:78:10-78:20
+ref n17[31:0] Read Assign(5) <fx>/mini_riscv/rv_top.sv:78:32-78:41
+ref n41[31:0] Read Assign(5) <fx>/mini_riscv/rv_top.sv:78:44-78:53
+ref n14[0:0] Control Assign(5) <fx>/mini_riscv/rv_top.sv:78:23-78:29
+ref n3[0:0] Write Assign(6) <fx>/mini_riscv/rv_top.sv:79:10-79:16
+ref n22[0:0] Read Assign(6) <fx>/mini_riscv/rv_top.sv:79:19-79:30
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 InstanceOutput #4 [7:0]
@@ -197,7 +339,7 @@ REPORT DynamicIndex inst=None port=None line=33 non-constant element select: who
 REPORT DynamicIndex inst=None port=None line=34 non-constant element select: whole object used
 REPORT ComplexExpr inst=Some("u_bridge") port=Some("req_valid") line=49 unsupported expression `BinaryOp` (BinaryAnd)
 ##### rv_core
-module rv_core (schema v3)
+module rv_core (schema v4)
 key H2
 iface H3
 source <fx>/mini_riscv/rv_core.sv:2-2
@@ -339,6 +481,325 @@ conn i4.p15 <- n55[0:0]
 cflag i1.we ComplexExpr 'unsupported expression `BinaryOp` (BinaryAnd)'
 cflag i4.op ComplexExpr 'unsupported expression `ConditionalOp`'
 cflag i4.trap_cause ComplexExpr 'unsupported expression `ConditionalOp`'
+tie i4.mret '1'b0'
+refs complete
+ref n0[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:5:17-5:20
+ref n1[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:6:17-6:22
+ref n2[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:8:17-8:26
+ref n3[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:9:17-9:27
+ref n4[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:11:17-11:27
+ref n5[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:12:17-12:27
+ref n6[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:13:17-13:26
+ref n7[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:14:17-14:27
+ref n8[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:15:17-15:27
+ref n9[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:16:17-16:27
+ref n10[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:17:17-17:24
+ref n11[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:20:10-20:12
+ref n12[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:20:14-20:21
+ref n13[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:20:23-20:26
+ref n14[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:21:10-21:15
+ref n15[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:21:17-21:22
+ref n16[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:21:24-21:32
+ref n17[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:22:10-22:21
+ref n18[64:0] Decl Decl <fx>/mini_riscv/rv_core.sv:23:12-23:19
+ref n19[64:0] Decl Decl <fx>/mini_riscv/rv_core.sv:23:21-23:28
+ref n20[163:0] Decl Decl <fx>/mini_riscv/rv_core.sv:24:12-24:19
+ref n21[163:0] Decl Decl <fx>/mini_riscv/rv_core.sv:24:21-24:28
+ref n22[121:0] Decl Decl <fx>/mini_riscv/rv_core.sv:25:12-25:20
+ref n23[121:0] Decl Decl <fx>/mini_riscv/rv_core.sv:25:22-25:30
+ref n24[38:0] Decl Decl <fx>/mini_riscv/rv_core.sv:26:12-26:20
+ref n25[38:0] Decl Decl <fx>/mini_riscv/rv_core.sv:26:22-26:30
+ref n13[31:0] Write Assign(0) <fx>/mini_riscv/rv_core.sv:28:10-28:13
+ref n11[31:0] Read Assign(0) <fx>/mini_riscv/rv_core.sv:28:16-28:18
+ref n12[31:0] Write Assign(1) <fx>/mini_riscv/rv_core.sv:29:10-29:17
+ref n17[31:0] Read Assign(1) <fx>/mini_riscv/rv_core.sv:29:31-29:42
+ref n13[31:0] Read Assign(1) <fx>/mini_riscv/rv_core.sv:29:45-29:48
+ref n16[0:0] Control Assign(1) <fx>/mini_riscv/rv_core.sv:29:20-29:28
+ref n2[31:0] Write Assign(2) <fx>/mini_riscv/rv_core.sv:30:10-30:19
+ref n11[31:0] Read Assign(2) <fx>/mini_riscv/rv_core.sv:30:22-30:24
+ref n0[0:0] Sensitivity Process(3) <fx>/mini_riscv/rv_core.sv:32:23-32:26
+ref n1[0:0] Sensitivity Process(3) <fx>/mini_riscv/rv_core.sv:32:38-32:43
+ref n11[31:0] Write Process(3) <fx>/mini_riscv/rv_core.sv:33:17-33:19
+ref n11[31:0] Write Process(3) <fx>/mini_riscv/rv_core.sv:34:22-34:24
+ref n12[31:0] Read Process(3) <fx>/mini_riscv/rv_core.sv:34:28-34:35
+ref n14[0:0] Control Process(3) <fx>/mini_riscv/rv_core.sv:34:15-34:20
+ref n1[0:0] Control Process(3) <fx>/mini_riscv/rv_core.sv:33:10-33:15
+ref n18[64:0] Write Assign(4) <fx>/mini_riscv/rv_core.sv:37:10-37:17
+ref n11[31:0] Read Assign(4) <fx>/mini_riscv/rv_core.sv:37:26-37:28
+ref n3[31:0] Read Assign(4) <fx>/mini_riscv/rv_core.sv:37:37-37:47
+ref n0[0:0] Sensitivity Process(5) <fx>/mini_riscv/rv_core.sv:38:23-38:26
+ref n1[0:0] Sensitivity Process(5) <fx>/mini_riscv/rv_core.sv:38:38-38:43
+ref n19[64:0] Write Process(5) <fx>/mini_riscv/rv_core.sv:39:26-39:33
+ref n19[64:0] Write Process(5) <fx>/mini_riscv/rv_core.sv:40:26-40:33
+ref n18[64:0] Read Process(5) <fx>/mini_riscv/rv_core.sv:40:37-40:44
+ref n14[0:0] Control Process(5) <fx>/mini_riscv/rv_core.sv:40:15-40:20
+ref n1[0:0] Control Process(5) <fx>/mini_riscv/rv_core.sv:39:10-39:15
+ref n15[0:0] Control Process(5) <fx>/mini_riscv/rv_core.sv:39:19-39:24
+ref n26[4:0] Decl Decl <fx>/mini_riscv/rv_core.sv:44:9-44:16
+ref n27[4:0] Decl Decl <fx>/mini_riscv/rv_core.sv:44:18-44:25
+ref n28[4:0] Decl Decl <fx>/mini_riscv/rv_core.sv:44:27-44:33
+ref n29[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:45:10-45:17
+ref n30[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:45:19-45:25
+ref n31[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:45:27-45:33
+ref n32[19:0] Decl Decl <fx>/mini_riscv/rv_core.sv:46:10-46:18
+ref n33[11:0] Decl Decl <fx>/mini_riscv/rv_core.sv:47:14-47:26
+ref n34[38:0] Decl Decl <fx>/mini_riscv/rv_core.sv:48:12-48:16
+ref n19[32:1] PinIn pin(i0.instr) <fx>/mini_riscv/rv_core.sv:51:12-51:25
+ref n26[4:0] PinOut pin(i0.rs1) <fx>/mini_riscv/rv_core.sv:51:33-51:40
+ref n27[4:0] PinOut pin(i0.rs2) <fx>/mini_riscv/rv_core.sv:51:48-51:55
+ref n28[4:0] PinOut pin(i0.rd) <fx>/mini_riscv/rv_core.sv:51:62-51:68
+ref n29[31:0] PinOut pin(i0.imm) <fx>/mini_riscv/rv_core.sv:52:10-52:17
+ref n32[19:0] PinOut pin(i0.ctrl) <fx>/mini_riscv/rv_core.sv:52:26-52:34
+ref n33[11:0] PinOut pin(i0.csr_addr) <fx>/mini_riscv/rv_core.sv:52:47-52:59
+ref n0[0:0] PinIn pin(i1.clk) <fx>/mini_riscv/rv_core.sv:55:10-55:13
+ref n1[0:0] PinIn pin(i1.rst_n) <fx>/mini_riscv/rv_core.sv:55:23-55:28
+ref n26[4:0] PinIn pin(i1.raddr1) <fx>/mini_riscv/rv_core.sv:56:13-56:20
+ref n27[4:0] PinIn pin(i1.raddr2) <fx>/mini_riscv/rv_core.sv:56:31-56:38
+ref n30[31:0] PinOut pin(i1.rdata1) <fx>/mini_riscv/rv_core.sv:56:49-56:55
+ref n31[31:0] PinOut pin(i1.rdata2) <fx>/mini_riscv/rv_core.sv:56:66-56:72
+ref n34[1:1] PinIn pin(i1.we) <fx>/mini_riscv/rv_core.sv:57:9-57:20
+ref n34[0:0] PinIn pin(i1.we) <fx>/mini_riscv/rv_core.sv:57:23-57:33
+ref n34[6:2] PinIn pin(i1.waddr) <fx>/mini_riscv/rv_core.sv:57:43-57:50
+ref n34[38:7] PinIn pin(i1.wdata) <fx>/mini_riscv/rv_core.sv:57:60-57:70
+ref n35[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:60:9-60:17
+ref n35[0:0] Write Assign(6) <fx>/mini_riscv/rv_core.sv:61:10-61:18
+ref n21[0:0] Read Assign(6) <fx>/mini_riscv/rv_core.sv:61:21-61:34
+ref n21[14:14] Read Assign(6) <fx>/mini_riscv/rv_core.sv:61:38-61:57
+ref n21[25:21] Read Assign(6) <fx>/mini_riscv/rv_core.sv:61:61-61:71
+ref n21[25:21] Read Assign(6) <fx>/mini_riscv/rv_core.sv:62:22-62:32
+ref n26[4:0] Read Assign(6) <fx>/mini_riscv/rv_core.sv:62:36-62:43
+ref n21[25:21] Read Assign(6) <fx>/mini_riscv/rv_core.sv:62:47-62:57
+ref n27[4:0] Read Assign(6) <fx>/mini_riscv/rv_core.sv:62:61-62:68
+ref n36[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:63:9-63:18
+ref n36[0:0] Write Assign(7) <fx>/mini_riscv/rv_core.sv:64:10-64:19
+ref n23[0:0] Read Assign(7) <fx>/mini_riscv/rv_core.sv:64:22-64:36
+ref n23[14:14] Read Assign(7) <fx>/mini_riscv/rv_core.sv:64:41-64:61
+ref n23[13:13] Read Assign(7) <fx>/mini_riscv/rv_core.sv:64:65-64:85
+ref n8[0:0] Read Assign(7) <fx>/mini_riscv/rv_core.sv:64:91-64:101
+ref n37[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:65:9-65:18
+ref n14[0:0] Write Assign(8) <fx>/mini_riscv/rv_core.sv:66:10-66:15
+ref n35[0:0] Read Assign(8) <fx>/mini_riscv/rv_core.sv:66:18-66:26
+ref n36[0:0] Read Assign(8) <fx>/mini_riscv/rv_core.sv:66:29-66:38
+ref n37[0:0] Read Assign(8) <fx>/mini_riscv/rv_core.sv:66:41-66:50
+ref n20[163:0] Write Assign(9) <fx>/mini_riscv/rv_core.sv:68:10-68:17
+ref n19[64:33] Read Assign(9) <fx>/mini_riscv/rv_core.sv:69:9-69:19
+ref n30[31:0] Read Assign(9) <fx>/mini_riscv/rv_core.sv:69:28-69:34
+ref n31[31:0] Read Assign(9) <fx>/mini_riscv/rv_core.sv:69:43-69:49
+ref n29[31:0] Read Assign(9) <fx>/mini_riscv/rv_core.sv:69:56-69:63
+ref n26[4:0] Read Assign(9) <fx>/mini_riscv/rv_core.sv:70:10-70:17
+ref n27[4:0] Read Assign(9) <fx>/mini_riscv/rv_core.sv:70:24-70:31
+ref n28[4:0] Read Assign(9) <fx>/mini_riscv/rv_core.sv:70:37-70:43
+ref n32[19:0] Read Assign(9) <fx>/mini_riscv/rv_core.sv:70:51-70:59
+ref n19[0:0] Read Assign(9) <fx>/mini_riscv/rv_core.sv:71:12-71:25
+ref n35[0:0] Read Assign(9) <fx>/mini_riscv/rv_core.sv:71:29-71:37
+ref n0[0:0] Sensitivity Process(10) <fx>/mini_riscv/rv_core.sv:72:23-72:26
+ref n1[0:0] Sensitivity Process(10) <fx>/mini_riscv/rv_core.sv:72:38-72:43
+ref n21[163:0] Write Process(10) <fx>/mini_riscv/rv_core.sv:73:38-73:45
+ref n21[163:0] Write Process(10) <fx>/mini_riscv/rv_core.sv:74:40-74:47
+ref n20[163:0] Read Process(10) <fx>/mini_riscv/rv_core.sv:74:51-74:58
+ref n36[0:0] Control Process(10) <fx>/mini_riscv/rv_core.sv:74:15-74:24
+ref n37[0:0] Control Process(10) <fx>/mini_riscv/rv_core.sv:74:29-74:38
+ref n1[0:0] Control Process(10) <fx>/mini_riscv/rv_core.sv:73:10-73:15
+ref n15[0:0] Control Process(10) <fx>/mini_riscv/rv_core.sv:73:19-73:24
+ref n35[0:0] Control Process(10) <fx>/mini_riscv/rv_core.sv:73:28-73:36
+ref n38[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:78:10-78:15
+ref n39[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:78:17-78:22
+ref n40[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:78:24-78:29
+ref n41[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:78:31-78:36
+ref n42[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:78:38-78:43
+ref n43[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:78:45-78:50
+ref n44[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:79:10-79:18
+ref n45[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:79:20-79:26
+ref n46[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:79:28-79:35
+ref n38[31:0] Write Process(11) <fx>/mini_riscv/rv_core.sv:83:5-83:10
+ref n21[131:100] Read Process(11) <fx>/mini_riscv/rv_core.sv:83:13-83:26
+ref n39[31:0] Write Process(11) <fx>/mini_riscv/rv_core.sv:84:5-84:10
+ref n21[99:68] Read Process(11) <fx>/mini_riscv/rv_core.sv:84:13-84:26
+ref n38[31:0] Write Process(11) <fx>/mini_riscv/rv_core.sv:86:39-86:44
+ref n25[38:7] Read Process(11) <fx>/mini_riscv/rv_core.sv:86:47-86:61
+ref n25[6:2] Control Process(11) <fx>/mini_riscv/rv_core.sv:86:11-86:22
+ref n21[35:31] Control Process(11) <fx>/mini_riscv/rv_core.sv:86:26-86:37
+ref n39[31:0] Write Process(11) <fx>/mini_riscv/rv_core.sv:87:39-87:44
+ref n25[38:7] Read Process(11) <fx>/mini_riscv/rv_core.sv:87:47-87:61
+ref n25[6:2] Control Process(11) <fx>/mini_riscv/rv_core.sv:87:11-87:22
+ref n21[30:26] Control Process(11) <fx>/mini_riscv/rv_core.sv:87:26-87:37
+ref n25[0:0] Control Process(11) <fx>/mini_riscv/rv_core.sv:85:9-85:23
+ref n25[1:1] Control Process(11) <fx>/mini_riscv/rv_core.sv:85:27-85:42
+ref n25[6:2] Control Process(11) <fx>/mini_riscv/rv_core.sv:85:46-85:57
+ref n38[31:0] Write Process(11) <fx>/mini_riscv/rv_core.sv:90:39-90:44
+ref n23[121:90] Read Process(11) <fx>/mini_riscv/rv_core.sv:90:47-90:61
+ref n23[25:21] Control Process(11) <fx>/mini_riscv/rv_core.sv:90:11-90:22
+ref n21[35:31] Control Process(11) <fx>/mini_riscv/rv_core.sv:90:26-90:37
+ref n39[31:0] Write Process(11) <fx>/mini_riscv/rv_core.sv:91:39-91:44
+ref n23[121:90] Read Process(11) <fx>/mini_riscv/rv_core.sv:91:47-91:61
+ref n23[25:21] Control Process(11) <fx>/mini_riscv/rv_core.sv:91:11-91:22
+ref n21[30:26] Control Process(11) <fx>/mini_riscv/rv_core.sv:91:26-91:37
+ref n23[0:0] Control Process(11) <fx>/mini_riscv/rv_core.sv:89:9-89:23
+ref n23[9:9] Control Process(11) <fx>/mini_riscv/rv_core.sv:89:27-89:47
+ref n23[14:14] Control Process(11) <fx>/mini_riscv/rv_core.sv:89:52-89:72
+ref n23[25:21] Control Process(11) <fx>/mini_riscv/rv_core.sv:89:76-89:87
+ref n40[31:0] Write Assign(12) <fx>/mini_riscv/rv_core.sv:94:10-94:15
+ref n21[163:132] Read Assign(12) <fx>/mini_riscv/rv_core.sv:94:41-94:51
+ref n38[31:0] Read Assign(12) <fx>/mini_riscv/rv_core.sv:94:55-94:60
+ref n21[15:15] Control Assign(12) <fx>/mini_riscv/rv_core.sv:94:18-94:37
+ref n41[31:0] Write Assign(13) <fx>/mini_riscv/rv_core.sv:95:10-95:15
+ref n21[67:36] Read Assign(13) <fx>/mini_riscv/rv_core.sv:95:41-95:52
+ref n39[31:0] Read Assign(13) <fx>/mini_riscv/rv_core.sv:95:55-95:60
+ref n21[16:16] Control Assign(13) <fx>/mini_riscv/rv_core.sv:95:18-95:38
+ref n47[74:0] Decl Decl <fx>/mini_riscv/rv_core.sv:98:13-98:20
+ref n48[33:0] Decl Decl <fx>/mini_riscv/rv_core.sv:99:13-99:20
+ref n47[74:0] Write Assign(14) <fx>/mini_riscv/rv_core.sv:100:10-100:17
+ref n21[0:0] Read Assign(14) <fx>/mini_riscv/rv_core.sv:100:29-100:42
+ref n21[2:2] Read Assign(14) <fx>/mini_riscv/rv_core.sv:100:45-100:64
+ref n21[12:10] Read Assign(14) <fx>/mini_riscv/rv_core.sv:100:74-100:97
+ref n21[47:41] Read Assign(14) <fx>/mini_riscv/rv_core.sv:101:30-101:47
+ref n38[31:0] Read Assign(14) <fx>/mini_riscv/rv_core.sv:101:54-101:59
+ref n39[31:0] Read Assign(14) <fx>/mini_riscv/rv_core.sv:101:66-101:71
+ref n0[0:0] PinIn pin(i2.clk) <fx>/mini_riscv/rv_core.sv:102:26-102:29
+ref n1[0:0] PinIn pin(i2.rst_n) <fx>/mini_riscv/rv_core.sv:102:39-102:44
+ref n47[74:0] PinIn pin(i2.req) <fx>/mini_riscv/rv_core.sv:102:52-102:59
+ref n48[33:0] PinOut pin(i2.rsp) <fx>/mini_riscv/rv_core.sv:102:67-102:74
+ref n43[31:0] Write Assign(15) <fx>/mini_riscv/rv_core.sv:103:10-103:15
+ref n48[31:0] Read Assign(15) <fx>/mini_riscv/rv_core.sv:103:18-103:28
+ref n37[0:0] Write Assign(16) <fx>/mini_riscv/rv_core.sv:104:10-104:19
+ref n47[74:74] Read Assign(16) <fx>/mini_riscv/rv_core.sv:104:22-104:35
+ref n48[33:33] Read Assign(16) <fx>/mini_riscv/rv_core.sv:104:39-104:52
+ref n21[20:17] PinIn pin(i3.op) <fx>/mini_riscv/rv_core.sv:107:9-107:28
+ref n40[31:0] PinIn pin(i3.a) <fx>/mini_riscv/rv_core.sv:107:34-107:39
+ref n41[31:0] PinIn pin(i3.b) <fx>/mini_riscv/rv_core.sv:107:45-107:50
+ref n43[31:0] PinIn pin(i3.ext_y) <fx>/mini_riscv/rv_core.sv:107:60-107:65
+ref n42[31:0] PinOut pin(i3.y) <fx>/mini_riscv/rv_core.sv:108:8-108:13
+ref n44[0:0] PinOut pin(i3.zero) <fx>/mini_riscv/rv_core.sv:108:22-108:30
+ref n45[0:0] PinOut pin(i3.lt) <fx>/mini_riscv/rv_core.sv:108:37-108:43
+ref n46[0:0] PinOut pin(i3.ltu) <fx>/mini_riscv/rv_core.sv:108:51-108:58
+ref n49[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:111:9-111:17
+ref n21[12:10] Control Process(17) <fx>/mini_riscv/rv_core.sv:113:11-113:34
+ref n49[0:0] Write Process(17) <fx>/mini_riscv/rv_core.sv:120:16-120:24
+ref n49[0:0] Write Process(17) <fx>/mini_riscv/rv_core.sv:114:16-114:24
+ref n38[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:114:28-114:33
+ref n39[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:114:37-114:42
+ref n49[0:0] Write Process(17) <fx>/mini_riscv/rv_core.sv:115:16-115:24
+ref n38[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:115:28-115:33
+ref n39[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:115:37-115:42
+ref n49[0:0] Write Process(17) <fx>/mini_riscv/rv_core.sv:116:16-116:24
+ref n38[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:116:36-116:41
+ref n39[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:116:54-116:59
+ref n49[0:0] Write Process(17) <fx>/mini_riscv/rv_core.sv:117:16-117:24
+ref n38[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:117:36-117:41
+ref n39[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:117:54-117:59
+ref n49[0:0] Write Process(17) <fx>/mini_riscv/rv_core.sv:118:16-118:24
+ref n38[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:118:28-118:33
+ref n39[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:118:37-118:42
+ref n49[0:0] Write Process(17) <fx>/mini_riscv/rv_core.sv:119:16-119:24
+ref n38[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:119:28-119:33
+ref n39[31:0] Read Process(17) <fx>/mini_riscv/rv_core.sv:119:37-119:42
+ref n50[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:125:10-125:19
+ref n51[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:125:21-125:30
+ref n52[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:125:32-125:41
+ref n53[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:125:43-125:51
+ref n54[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:126:10-126:17
+ref n55[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:126:19-126:26
+ref n56[0:0] Decl Decl <fx>/mini_riscv/rv_core.sv:127:10-127:14
+ref n51[31:0] Write Assign(18) <fx>/mini_riscv/rv_core.sv:128:10-128:19
+ref n21[35:31] Read Assign(18) <fx>/mini_riscv/rv_core.sv:128:53-128:64
+ref n38[31:0] Read Assign(18) <fx>/mini_riscv/rv_core.sv:128:68-128:73
+ref n21[3:3] Control Assign(18) <fx>/mini_riscv/rv_core.sv:128:22-128:42
+ref n56[0:0] Write Assign(19) <fx>/mini_riscv/rv_core.sv:129:10-129:14
+ref n21[0:0] Read Assign(19) <fx>/mini_riscv/rv_core.sv:129:17-129:30
+ref n21[1:1] Read Assign(19) <fx>/mini_riscv/rv_core.sv:129:34-129:54
+ref n55[0:0] Read Assign(19) <fx>/mini_riscv/rv_core.sv:129:57-129:64
+ref n0[0:0] PinIn pin(i4.clk) <fx>/mini_riscv/rv_core.sv:131:10-131:13
+ref n1[0:0] PinIn pin(i4.rst_n) <fx>/mini_riscv/rv_core.sv:131:23-131:28
+ref n21[5:4] PinIn pin(i4.op) <fx>/mini_riscv/rv_core.sv:132:25-132:44
+ref n21[0:0] Control pin(i4.op) <fx>/mini_riscv/rv_core.sv:132:9-132:22
+ref n21[47:36] PinIn pin(i4.addr) <fx>/mini_riscv/rv_core.sv:132:64-132:81
+ref n51[31:0] PinIn pin(i4.wdata) <fx>/mini_riscv/rv_core.sv:133:12-133:21
+ref n50[31:0] PinOut pin(i4.rdata) <fx>/mini_riscv/rv_core.sv:133:31-133:40
+ref n56[0:0] PinIn pin(i4.trap_valid) <fx>/mini_riscv/rv_core.sv:134:17-134:21
+ref n21[163:132] PinIn pin(i4.trap_pc) <fx>/mini_riscv/rv_core.sv:134:33-134:43
+ref n55[0:0] Control pin(i4.trap_cause) <fx>/mini_riscv/rv_core.sv:135:17-135:24
+ref n52[31:0] PinOut pin(i4.mtvec_o) <fx>/mini_riscv/rv_core.sv:136:14-136:23
+ref n53[31:0] PinOut pin(i4.mepc_o) <fx>/mini_riscv/rv_core.sv:136:34-136:42
+ref n54[0:0] PinOut pin(i4.mie_o) <fx>/mini_riscv/rv_core.sv:136:52-136:59
+ref n25[0:0] PinIn pin(i4.instret_pulse) <fx>/mini_riscv/rv_core.sv:137:20-137:34
+ref n10[0:0] PinIn pin(i4.irq_ext) <fx>/mini_riscv/rv_core.sv:137:46-137:53
+ref n55[0:0] PinOut pin(i4.irq_pending) <fx>/mini_riscv/rv_core.sv:137:69-137:76
+ref n16[0:0] Write Assign(20) <fx>/mini_riscv/rv_core.sv:139:10-139:18
+ref n21[0:0] Read Assign(20) <fx>/mini_riscv/rv_core.sv:139:21-139:34
+ref n21[8:8] Read Assign(20) <fx>/mini_riscv/rv_core.sv:139:39-139:58
+ref n49[0:0] Read Assign(20) <fx>/mini_riscv/rv_core.sv:139:61-139:69
+ref n21[7:7] Read Assign(20) <fx>/mini_riscv/rv_core.sv:139:73-139:89
+ref n21[6:6] Read Assign(20) <fx>/mini_riscv/rv_core.sv:139:92-139:109
+ref n56[0:0] Read Assign(20) <fx>/mini_riscv/rv_core.sv:139:112-139:116
+ref n17[31:0] Write Assign(21) <fx>/mini_riscv/rv_core.sv:140:10-140:21
+ref n52[31:0] Read Assign(21) <fx>/mini_riscv/rv_core.sv:140:31-140:40
+ref n42[31:0] Read Assign(21) <fx>/mini_riscv/rv_core.sv:141:45-141:50
+ref n21[163:132] Read Assign(21) <fx>/mini_riscv/rv_core.sv:142:25-142:35
+ref n21[67:36] Read Assign(21) <fx>/mini_riscv/rv_core.sv:142:38-142:49
+ref n21[6:6] Control Assign(21) <fx>/mini_riscv/rv_core.sv:141:24-141:41
+ref n56[0:0] Control Assign(21) <fx>/mini_riscv/rv_core.sv:140:24-140:28
+ref n15[0:0] Write Assign(22) <fx>/mini_riscv/rv_core.sv:143:10-143:15
+ref n16[0:0] Read Assign(22) <fx>/mini_riscv/rv_core.sv:143:18-143:26
+ref n22[121:0] Write Assign(23) <fx>/mini_riscv/rv_core.sv:145:10-145:18
+ref n50[31:0] Read Assign(23) <fx>/mini_riscv/rv_core.sv:146:48-146:57
+ref n42[31:0] Read Assign(23) <fx>/mini_riscv/rv_core.sv:146:60-146:65
+ref n21[5:4] Control Assign(23) <fx>/mini_riscv/rv_core.sv:146:13-146:32
+ref n39[31:0] Read Assign(23) <fx>/mini_riscv/rv_core.sv:147:12-147:17
+ref n21[163:132] Read Assign(23) <fx>/mini_riscv/rv_core.sv:147:24-147:34
+ref n21[25:21] Read Assign(23) <fx>/mini_riscv/rv_core.sv:147:48-147:58
+ref n21[20:1] Read Assign(23) <fx>/mini_riscv/rv_core.sv:147:66-147:78
+ref n21[0:0] Read Assign(23) <fx>/mini_riscv/rv_core.sv:148:12-148:25
+ref n37[0:0] Read Assign(23) <fx>/mini_riscv/rv_core.sv:148:29-148:38
+ref n0[0:0] Sensitivity Process(24) <fx>/mini_riscv/rv_core.sv:149:23-149:26
+ref n1[0:0] Sensitivity Process(24) <fx>/mini_riscv/rv_core.sv:149:38-149:43
+ref n23[121:0] Write Process(24) <fx>/mini_riscv/rv_core.sv:150:17-150:25
+ref n23[121:0] Write Process(24) <fx>/mini_riscv/rv_core.sv:151:26-151:34
+ref n22[121:0] Read Process(24) <fx>/mini_riscv/rv_core.sv:151:38-151:46
+ref n36[0:0] Control Process(24) <fx>/mini_riscv/rv_core.sv:151:15-151:24
+ref n1[0:0] Control Process(24) <fx>/mini_riscv/rv_core.sv:150:10-150:15
+ref n4[0:0] Write Assign(25) <fx>/mini_riscv/rv_core.sv:155:10-155:20
+ref n23[0:0] Read Assign(25) <fx>/mini_riscv/rv_core.sv:155:23-155:37
+ref n23[14:14] Read Assign(25) <fx>/mini_riscv/rv_core.sv:155:41-155:61
+ref n23[13:13] Read Assign(25) <fx>/mini_riscv/rv_core.sv:155:64-155:84
+ref n5[0:0] Write Assign(26) <fx>/mini_riscv/rv_core.sv:156:10-156:20
+ref n23[13:13] Read Assign(26) <fx>/mini_riscv/rv_core.sv:156:23-156:43
+ref n6[31:0] Write Assign(27) <fx>/mini_riscv/rv_core.sv:157:10-157:19
+ref n23[121:90] Read Assign(27) <fx>/mini_riscv/rv_core.sv:157:23-157:37
+ref n7[31:0] Write Assign(28) <fx>/mini_riscv/rv_core.sv:158:10-158:20
+ref n23[89:58] Read Assign(28) <fx>/mini_riscv/rv_core.sv:158:23-158:37
+ref n57[31:0] Decl Decl <fx>/mini_riscv/rv_core.sv:160:10-160:18
+ref n23[12:10] Control Process(29) <fx>/mini_riscv/rv_core.sv:162:11-162:35
+ref n57[31:0] Write Process(29) <fx>/mini_riscv/rv_core.sv:167:16-167:24
+ref n9[31:0] Read Process(29) <fx>/mini_riscv/rv_core.sv:167:27-167:37
+ref n57[31:0] Write Process(29) <fx>/mini_riscv/rv_core.sv:163:16-163:24
+ref n9[7:7] Read Process(29) <fx>/mini_riscv/rv_core.sv:163:32-163:45
+ref n9[7:0] Read Process(29) <fx>/mini_riscv/rv_core.sv:163:50-163:65
+ref n57[31:0] Write Process(29) <fx>/mini_riscv/rv_core.sv:164:16-164:24
+ref n9[15:15] Read Process(29) <fx>/mini_riscv/rv_core.sv:164:32-164:46
+ref n9[15:0] Read Process(29) <fx>/mini_riscv/rv_core.sv:164:50-164:66
+ref n57[31:0] Write Process(29) <fx>/mini_riscv/rv_core.sv:165:16-165:24
+ref n9[7:0] Read Process(29) <fx>/mini_riscv/rv_core.sv:165:35-165:50
+ref n57[31:0] Write Process(29) <fx>/mini_riscv/rv_core.sv:166:16-166:24
+ref n9[15:0] Read Process(29) <fx>/mini_riscv/rv_core.sv:166:35-166:51
+ref n24[38:0] Write Assign(30) <fx>/mini_riscv/rv_core.sv:171:10-171:18
+ref n57[31:0] Read Assign(30) <fx>/mini_riscv/rv_core.sv:172:35-172:43
+ref n23[57:26] Read Assign(30) <fx>/mini_riscv/rv_core.sv:173:55-173:67
+ref n23[121:90] Read Assign(30) <fx>/mini_riscv/rv_core.sv:173:70-173:84
+ref n23[7:7] Control Assign(30) <fx>/mini_riscv/rv_core.sv:173:13-173:30
+ref n23[6:6] Control Assign(30) <fx>/mini_riscv/rv_core.sv:173:33-173:51
+ref n23[14:14] Control Assign(30) <fx>/mini_riscv/rv_core.sv:172:12-172:32
+ref n23[25:21] Read Assign(30) <fx>/mini_riscv/rv_core.sv:174:9-174:20
+ref n23[9:9] Read Assign(30) <fx>/mini_riscv/rv_core.sv:174:30-174:50
+ref n23[0:0] Read Assign(30) <fx>/mini_riscv/rv_core.sv:174:59-174:73
+ref n36[0:0] Read Assign(30) <fx>/mini_riscv/rv_core.sv:174:77-174:86
+ref n0[0:0] Sensitivity Process(31) <fx>/mini_riscv/rv_core.sv:175:23-175:26
+ref n1[0:0] Sensitivity Process(31) <fx>/mini_riscv/rv_core.sv:175:38-175:43
+ref n25[38:0] Write Process(31) <fx>/mini_riscv/rv_core.sv:176:17-176:25
+ref n25[38:0] Write Process(31) <fx>/mini_riscv/rv_core.sv:177:17-177:25
+ref n24[38:0] Read Process(31) <fx>/mini_riscv/rv_core.sv:177:29-177:37
+ref n1[0:0] Control Process(31) <fx>/mini_riscv/rv_core.sv:176:10-176:15
+ref n34[38:0] Write Assign(32) <fx>/mini_riscv/rv_core.sv:181:10-181:14
+ref n25[38:0] Read Assign(32) <fx>/mini_riscv/rv_core.sv:181:17-181:25
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 Assign #2 [31:0]
@@ -539,7 +1000,7 @@ REPORT ComplexExpr inst=Some("u_rf") port=Some("we") line=57 unsupported express
 REPORT ComplexExpr inst=Some("u_csr") port=Some("op") line=132 unsupported expression `ConditionalOp`
 REPORT ComplexExpr inst=Some("u_csr") port=Some("trap_cause") line=135 unsupported expression `ConditionalOp`
 ##### rv_decode
-module rv_decode (schema v3)
+module rv_decode (schema v4)
 key H12
 iface H13
 source <fx>/mini_riscv/rv_decode.sv:1-1
@@ -576,6 +1037,139 @@ net 11 imm_s Reg ty=0 w=32
 net 12 imm_b Reg ty=0 w=32
 net 13 imm_u Reg ty=0 w=32
 net 14 imm_j Reg ty=0 w=32
+refs complete
+ref n0[31:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:4:17-4:22
+ref n1[4:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:5:17-5:20
+ref n2[4:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:6:17-6:20
+ref n3[4:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:7:17-7:19
+ref n4[31:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:8:17-8:20
+ref n5[19:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:9:17-9:21
+ref n6[11:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:10:21-10:29
+ref n7[6:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:12:15-12:18
+ref n8[2:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:13:15-13:17
+ref n9[6:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:14:15-14:17
+ref n7[6:0] Write Assign(0) <fx>/mini_riscv/rv_decode.sv:15:10-15:13
+ref n0[6:0] Read Assign(0) <fx>/mini_riscv/rv_decode.sv:15:16-15:26
+ref n8[2:0] Write Assign(1) <fx>/mini_riscv/rv_decode.sv:16:10-16:12
+ref n0[14:12] Read Assign(1) <fx>/mini_riscv/rv_decode.sv:16:16-16:28
+ref n9[6:0] Write Assign(2) <fx>/mini_riscv/rv_decode.sv:17:10-17:12
+ref n0[31:25] Read Assign(2) <fx>/mini_riscv/rv_decode.sv:17:16-17:28
+ref n3[4:0] Write Assign(3) <fx>/mini_riscv/rv_decode.sv:18:10-18:12
+ref n0[11:7] Read Assign(3) <fx>/mini_riscv/rv_decode.sv:18:16-18:27
+ref n1[4:0] Write Assign(4) <fx>/mini_riscv/rv_decode.sv:19:10-19:13
+ref n0[19:15] Read Assign(4) <fx>/mini_riscv/rv_decode.sv:19:16-19:28
+ref n2[4:0] Write Assign(5) <fx>/mini_riscv/rv_decode.sv:20:10-20:13
+ref n0[24:20] Read Assign(5) <fx>/mini_riscv/rv_decode.sv:20:16-20:28
+ref n6[11:0] Write Assign(6) <fx>/mini_riscv/rv_decode.sv:21:10-21:18
+ref n0[31:20] Read Assign(6) <fx>/mini_riscv/rv_decode.sv:21:21-21:33
+ref n10[31:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:23:10-23:15
+ref n11[31:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:23:17-23:22
+ref n12[31:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:23:24-23:29
+ref n13[31:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:23:31-23:36
+ref n14[31:0] Decl Decl <fx>/mini_riscv/rv_decode.sv:23:38-23:43
+ref n10[31:0] Write Assign(7) <fx>/mini_riscv/rv_decode.sv:24:10-24:15
+ref n0[31:31] Read Assign(7) <fx>/mini_riscv/rv_decode.sv:24:23-24:32
+ref n0[31:20] Read Assign(7) <fx>/mini_riscv/rv_decode.sv:24:36-24:48
+ref n11[31:0] Write Assign(8) <fx>/mini_riscv/rv_decode.sv:25:10-25:15
+ref n0[31:31] Read Assign(8) <fx>/mini_riscv/rv_decode.sv:25:23-25:32
+ref n0[31:25] Read Assign(8) <fx>/mini_riscv/rv_decode.sv:25:36-25:48
+ref n0[11:7] Read Assign(8) <fx>/mini_riscv/rv_decode.sv:25:50-25:61
+ref n12[31:0] Write Assign(9) <fx>/mini_riscv/rv_decode.sv:26:10-26:15
+ref n0[31:31] Read Assign(9) <fx>/mini_riscv/rv_decode.sv:26:23-26:32
+ref n0[31:31] Read Assign(9) <fx>/mini_riscv/rv_decode.sv:26:36-26:45
+ref n0[7:7] Read Assign(9) <fx>/mini_riscv/rv_decode.sv:26:47-26:55
+ref n0[30:25] Read Assign(9) <fx>/mini_riscv/rv_decode.sv:26:57-26:69
+ref n0[11:8] Read Assign(9) <fx>/mini_riscv/rv_decode.sv:26:71-26:82
+ref n13[31:0] Write Assign(10) <fx>/mini_riscv/rv_decode.sv:27:10-27:15
+ref n0[31:12] Read Assign(10) <fx>/mini_riscv/rv_decode.sv:27:19-27:31
+ref n14[31:0] Write Assign(11) <fx>/mini_riscv/rv_decode.sv:28:10-28:15
+ref n0[31:31] Read Assign(11) <fx>/mini_riscv/rv_decode.sv:28:23-28:32
+ref n0[31:31] Read Assign(11) <fx>/mini_riscv/rv_decode.sv:28:36-28:45
+ref n0[19:12] Read Assign(11) <fx>/mini_riscv/rv_decode.sv:28:47-28:59
+ref n0[20:20] Read Assign(11) <fx>/mini_riscv/rv_decode.sv:28:61-28:70
+ref n0[30:21] Read Assign(11) <fx>/mini_riscv/rv_decode.sv:28:72-28:84
+ref n5[19:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:31:5-31:9
+ref n5[11:9] Write Process(12) <fx>/mini_riscv/rv_decode.sv:32:5-32:20
+ref n8[2:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:32:23-32:25
+ref n4[31:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:33:5-33:8
+ref n10[31:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:33:12-33:17
+ref n7[6:0] Control Process(12) <fx>/mini_riscv/rv_decode.sv:34:11-34:14
+ref n5[0:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:81:16-81:28
+ref n4[31:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:35:25-35:28
+ref n13[31:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:35:31-35:36
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:35:38-35:49
+ref n5[15:15] Write Process(12) <fx>/mini_riscv/rv_decode.sv:35:63-35:75
+ref n5[8:8] Write Process(12) <fx>/mini_riscv/rv_decode.sv:35:81-35:92
+ref n4[31:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:36:25-36:28
+ref n13[31:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:36:31-36:36
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:36:38-36:49
+ref n5[15:15] Write Process(12) <fx>/mini_riscv/rv_decode.sv:36:61-36:73
+ref n5[14:14] Write Process(12) <fx>/mini_riscv/rv_decode.sv:36:79-36:90
+ref n5[8:8] Write Process(12) <fx>/mini_riscv/rv_decode.sv:36:96-36:107
+ref n4[31:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:37:25-37:28
+ref n14[31:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:37:31-37:36
+ref n5[6:6] Write Process(12) <fx>/mini_riscv/rv_decode.sv:37:38-37:46
+ref n5[8:8] Write Process(12) <fx>/mini_riscv/rv_decode.sv:37:52-37:63
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:37:69-37:80
+ref n5[15:15] Write Process(12) <fx>/mini_riscv/rv_decode.sv:37:92-37:104
+ref n5[14:14] Write Process(12) <fx>/mini_riscv/rv_decode.sv:37:110-37:121
+ref n4[31:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:38:25-38:28
+ref n10[31:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:38:31-38:36
+ref n5[5:5] Write Process(12) <fx>/mini_riscv/rv_decode.sv:38:38-38:47
+ref n5[8:8] Write Process(12) <fx>/mini_riscv/rv_decode.sv:38:53-38:64
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:38:70-38:81
+ref n5[15:15] Write Process(12) <fx>/mini_riscv/rv_decode.sv:38:93-38:105
+ref n4[31:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:39:25-39:28
+ref n12[31:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:39:31-39:36
+ref n5[7:7] Write Process(12) <fx>/mini_riscv/rv_decode.sv:39:38-39:49
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:39:55-39:66
+ref n4[31:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:40:25-40:28
+ref n10[31:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:40:31-40:36
+ref n5[13:13] Write Process(12) <fx>/mini_riscv/rv_decode.sv:40:38-40:49
+ref n5[8:8] Write Process(12) <fx>/mini_riscv/rv_decode.sv:40:55-40:66
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:40:72-40:83
+ref n5[15:15] Write Process(12) <fx>/mini_riscv/rv_decode.sv:40:95-40:107
+ref n4[31:0] Write Process(12) <fx>/mini_riscv/rv_decode.sv:41:25-41:28
+ref n11[31:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:41:31-41:36
+ref n5[12:12] Write Process(12) <fx>/mini_riscv/rv_decode.sv:41:38-41:49
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:41:55-41:66
+ref n5[15:15] Write Process(12) <fx>/mini_riscv/rv_decode.sv:41:78-41:90
+ref n5[15:15] Write Process(12) <fx>/mini_riscv/rv_decode.sv:43:9-43:21
+ref n5[8:8] Write Process(12) <fx>/mini_riscv/rv_decode.sv:43:27-43:38
+ref n8[2:0] Control Process(12) <fx>/mini_riscv/rv_decode.sv:44:15-44:17
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:45:19-45:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:46:19-46:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:47:19-47:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:48:19-48:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:49:19-49:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:50:19-50:30
+ref n9[5:5] Control Process(12) <fx>/mini_riscv/rv_decode.sv:50:33-50:38
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:51:19-51:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:52:19-52:30
+ref n5[8:8] Write Process(12) <fx>/mini_riscv/rv_decode.sv:56:9-56:20
+ref n8[2:0] Control Process(12) <fx>/mini_riscv/rv_decode.sv:57:15-57:17
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:58:19-58:30
+ref n9[5:5] Control Process(12) <fx>/mini_riscv/rv_decode.sv:58:33-58:38
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:59:19-59:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:60:19-60:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:61:19-61:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:62:19-62:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:63:19-63:30
+ref n9[5:5] Control Process(12) <fx>/mini_riscv/rv_decode.sv:63:33-63:38
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:64:19-64:30
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:65:19-65:30
+ref n5[8:8] Write Process(12) <fx>/mini_riscv/rv_decode.sv:69:9-69:20
+ref n8[2:0] Read Process(12) <fx>/mini_riscv/rv_decode.sv:69:25-69:27
+ref n5[2:2] Write Process(12) <fx>/mini_riscv/rv_decode.sv:70:9-70:21
+ref n8[2:2] Read Process(12) <fx>/mini_riscv/rv_decode.sv:70:24-70:29
+ref n8[1:0] Control Process(12) <fx>/mini_riscv/rv_decode.sv:71:15-71:22
+ref n5[4:3] Write Process(12) <fx>/mini_riscv/rv_decode.sv:75:20-75:31
+ref n5[4:3] Write Process(12) <fx>/mini_riscv/rv_decode.sv:72:20-72:31
+ref n5[4:3] Write Process(12) <fx>/mini_riscv/rv_decode.sv:73:20-73:31
+ref n5[4:3] Write Process(12) <fx>/mini_riscv/rv_decode.sv:74:20-74:31
+ref n5[1:1] Write Process(12) <fx>/mini_riscv/rv_decode.sv:79:9-79:20
+ref n5[19:16] Write Process(12) <fx>/mini_riscv/rv_decode.sv:79:26-79:37
+ref n5[8:8] Write Process(12) <fx>/mini_riscv/rv_decode.sv:79:49-79:60
 drv n0 Port #0 [31:0]
 drv n1 Assign #4 [4:0]
 drv n2 Assign #5 [4:0]
@@ -652,7 +1246,7 @@ flow n12[31:0] -> n4[31:0] ProcessComb #12
 flow n13[31:0] -> n4[31:0] ProcessComb #12
 flow n14[31:0] -> n4[31:0] ProcessComb #12
 ##### rv_regfile
-module rv_regfile (schema v3)
+module rv_regfile (schema v4)
 key H14
 iface H15
 source <fx>/mini_riscv/rv_regfile.sv:2-2
@@ -679,6 +1273,44 @@ net 6 we Port ty=0 w=1
 net 7 waddr Port ty=1 w=5
 net 8 wdata Port ty=2 w=32
 net 9 regs Reg ty=3 w=1024
+refs complete
+ref n0[0:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:5:17-5:20
+ref n1[0:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:6:17-6:22
+ref n2[4:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:7:17-7:23
+ref n3[4:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:8:17-8:23
+ref n4[31:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:9:17-9:23
+ref n5[31:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:10:17-10:23
+ref n6[0:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:11:17-11:19
+ref n7[4:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:12:17-12:22
+ref n8[31:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:13:17-13:22
+ref n9[1023:0] Decl Decl <fx>/mini_riscv/rv_regfile.sv:15:10-15:14
+ref n0[0:0] Sensitivity Process(0) <fx>/mini_riscv/rv_regfile.sv:17:23-17:26
+ref n1[0:0] Sensitivity Process(0) <fx>/mini_riscv/rv_regfile.sv:17:38-17:43
+ref n9[1023:0] Write Process(0) <fx>/mini_riscv/rv_regfile.sv:19:36-19:43
+ref n9[1023:0] Write Process(0) <fx>/mini_riscv/rv_regfile.sv:21:7-21:18
+ref n7[4:0] Read Process(0) <fx>/mini_riscv/rv_regfile.sv:21:12-21:17
+ref n8[31:0] Read Process(0) <fx>/mini_riscv/rv_regfile.sv:21:22-21:27
+ref n6[0:0] Control Process(0) <fx>/mini_riscv/rv_regfile.sv:20:18-20:20
+ref n7[4:0] Control Process(0) <fx>/mini_riscv/rv_regfile.sv:20:24-20:29
+ref n1[0:0] Control Process(0) <fx>/mini_riscv/rv_regfile.sv:18:10-18:15
+ref n4[31:0] Write Process(1) <fx>/mini_riscv/rv_regfile.sv:26:5-26:11
+ref n9[1023:0] Read Process(1) <fx>/mini_riscv/rv_regfile.sv:26:38-26:50
+ref n2[4:0] Read Process(1) <fx>/mini_riscv/rv_regfile.sv:26:43-26:49
+ref n2[4:0] Control Process(1) <fx>/mini_riscv/rv_regfile.sv:26:15-26:21
+ref n5[31:0] Write Process(1) <fx>/mini_riscv/rv_regfile.sv:27:5-27:11
+ref n9[1023:0] Read Process(1) <fx>/mini_riscv/rv_regfile.sv:27:38-27:50
+ref n3[4:0] Read Process(1) <fx>/mini_riscv/rv_regfile.sv:27:43-27:49
+ref n3[4:0] Control Process(1) <fx>/mini_riscv/rv_regfile.sv:27:15-27:21
+ref n4[31:0] Write Process(1) <fx>/mini_riscv/rv_regfile.sv:29:28-29:34
+ref n8[31:0] Read Process(1) <fx>/mini_riscv/rv_regfile.sv:29:37-29:42
+ref n7[4:0] Control Process(1) <fx>/mini_riscv/rv_regfile.sv:29:11-29:16
+ref n2[4:0] Control Process(1) <fx>/mini_riscv/rv_regfile.sv:29:20-29:26
+ref n5[31:0] Write Process(1) <fx>/mini_riscv/rv_regfile.sv:30:28-30:34
+ref n8[31:0] Read Process(1) <fx>/mini_riscv/rv_regfile.sv:30:37-30:42
+ref n7[4:0] Control Process(1) <fx>/mini_riscv/rv_regfile.sv:30:11-30:16
+ref n3[4:0] Control Process(1) <fx>/mini_riscv/rv_regfile.sv:30:20-30:26
+ref n6[0:0] Control Process(1) <fx>/mini_riscv/rv_regfile.sv:28:9-28:11
+ref n7[4:0] Control Process(1) <fx>/mini_riscv/rv_regfile.sv:28:15-28:20
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 Port #2 [4:0]
@@ -708,7 +1340,7 @@ REPORT DynamicIndex inst=None port=None line=21 non-constant element select: who
 REPORT DynamicIndex inst=None port=None line=26 non-constant element select: whole object used
 REPORT DynamicIndex inst=None port=None line=27 non-constant element select: whole object used
 ##### ext_custom
-module ext_custom (schema v3)
+module ext_custom (schema v4)
 key H16
 iface H17
 source <fx>/mini_riscv/rv_ext_custom.sv:4-4
@@ -738,6 +1370,69 @@ net 8 wide_sum Reg ty=6 w=33
 net 9 st Reg ty=8 w=2
 net 10 acc Reg ty=3 w=32
 net 11 prod Reg ty=9 w=64
+refs complete
+ref n0[0:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:7:20-7:23
+ref n1[0:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:8:20-8:25
+ref n2[74:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:9:20-9:23
+ref n3[33:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:10:20-10:23
+ref n4[31:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:12:11-12:17
+ref n5[31:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:12:19-12:23
+ref n6[31:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:12:25-12:32
+ref n7[31:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:12:34-12:41
+ref n8[32:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:13:18-13:26
+ref n4[31:0] Write Process(0) <fx>/mini_riscv/rv_ext_custom.sv:15:5-15:11
+ref n4[31:0] Write Process(0) <fx>/mini_riscv/rv_ext_custom.sv:16:36-16:42
+ref n4[31:0] Read Process(0) <fx>/mini_riscv/rv_ext_custom.sv:16:45-16:51
+ref n2[63:32] Read Process(0) <fx>/mini_riscv/rv_ext_custom.sv:16:73-16:83
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_ext_custom.sv:17:36-17:43
+ref n2[63:32] Read Process(0) <fx>/mini_riscv/rv_ext_custom.sv:17:46-17:63
+ref n8[32:0] Write Process(0) <fx>/mini_riscv/rv_ext_custom.sv:18:5-18:13
+ref n2[63:32] Read Process(0) <fx>/mini_riscv/rv_ext_custom.sv:18:23-18:30
+ref n2[31:0] Read Process(0) <fx>/mini_riscv/rv_ext_custom.sv:18:41-18:48
+ref n6[31:0] Write Process(0) <fx>/mini_riscv/rv_ext_custom.sv:19:5-19:12
+ref n8[31:0] Read Process(0) <fx>/mini_riscv/rv_ext_custom.sv:19:38-19:56
+ref n8[32:32] Control Process(0) <fx>/mini_riscv/rv_ext_custom.sv:19:16-19:30
+ref n9[1:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:23:10-23:12
+ref n10[31:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:24:10-24:13
+ref n11[63:0] Decl Decl <fx>/mini_riscv/rv_ext_custom.sv:25:16-25:20
+ref n0[0:0] Sensitivity Process(1) <fx>/mini_riscv/rv_ext_custom.sv:27:23-27:26
+ref n1[0:0] Sensitivity Process(1) <fx>/mini_riscv/rv_ext_custom.sv:27:38-27:43
+ref n9[1:0] Write Process(1) <fx>/mini_riscv/rv_ext_custom.sv:29:7-29:9
+ref n10[31:0] Write Process(1) <fx>/mini_riscv/rv_ext_custom.sv:29:21-29:24
+ref n11[63:0] Write Process(1) <fx>/mini_riscv/rv_ext_custom.sv:29:32-29:36
+ref n9[1:0] Control Process(1) <fx>/mini_riscv/rv_ext_custom.sv:31:13-31:15
+ref n9[1:0] Write Process(1) <fx>/mini_riscv/rv_ext_custom.sv:38:18-38:20
+ref n11[63:0] Write Process(1) <fx>/mini_riscv/rv_ext_custom.sv:33:11-33:15
+ref n2[63:32] Read Process(1) <fx>/mini_riscv/rv_ext_custom.sv:33:19-33:26
+ref n2[31:0] Read Process(1) <fx>/mini_riscv/rv_ext_custom.sv:33:29-33:36
+ref n9[1:0] Write Process(1) <fx>/mini_riscv/rv_ext_custom.sv:34:11-34:13
+ref n2[74:74] Control Process(1) <fx>/mini_riscv/rv_ext_custom.sv:32:21-32:30
+ref n2[73:71] Control Process(1) <fx>/mini_riscv/rv_ext_custom.sv:32:34-32:44
+ref n10[31:0] Write Process(1) <fx>/mini_riscv/rv_ext_custom.sv:36:23-36:26
+ref n10[31:0] Read Process(1) <fx>/mini_riscv/rv_ext_custom.sv:36:30-36:33
+ref n11[31:0] Read Process(1) <fx>/mini_riscv/rv_ext_custom.sv:36:36-36:50
+ref n9[1:0] Write Process(1) <fx>/mini_riscv/rv_ext_custom.sv:36:52-36:54
+ref n9[1:0] Write Process(1) <fx>/mini_riscv/rv_ext_custom.sv:37:17-37:19
+ref n1[0:0] Control Process(1) <fx>/mini_riscv/rv_ext_custom.sv:28:10-28:15
+ref n2[73:71] Control Process(2) <fx>/mini_riscv/rv_ext_custom.sv:44:11-44:21
+ref n7[31:0] Write Process(2) <fx>/mini_riscv/rv_ext_custom.sv:49:16-49:23
+ref n7[31:0] Write Process(2) <fx>/mini_riscv/rv_ext_custom.sv:45:16-45:23
+ref n4[31:0] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:45:26-45:32
+ref n7[31:0] Write Process(2) <fx>/mini_riscv/rv_ext_custom.sv:46:16-46:23
+ref n5[31:0] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:46:26-46:30
+ref n7[31:0] Write Process(2) <fx>/mini_riscv/rv_ext_custom.sv:47:16-47:23
+ref n6[31:0] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:47:26-47:33
+ref n7[31:0] Write Process(2) <fx>/mini_riscv/rv_ext_custom.sv:48:16-48:23
+ref n10[31:0] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:48:26-48:29
+ref n3[31:0] Write Process(2) <fx>/mini_riscv/rv_ext_custom.sv:51:5-51:11
+ref n7[31:0] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:51:17-51:24
+ref n3[32:32] Write Process(2) <fx>/mini_riscv/rv_ext_custom.sv:52:5-52:13
+ref n9[1:0] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:52:18-52:20
+ref n2[74:74] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:52:36-52:45
+ref n2[73:71] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:52:49-52:59
+ref n3[33:33] Write Process(2) <fx>/mini_riscv/rv_ext_custom.sv:53:5-53:14
+ref n2[73:71] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:53:18-53:28
+ref n9[1:0] Read Process(2) <fx>/mini_riscv/rv_ext_custom.sv:53:42-53:44
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 Port #2 [74:0]
@@ -787,7 +1482,7 @@ flow n11[31:0] -> n10[31:0] ProcessSeq #1
 REPORT DynamicIndex inst=None port=None line=16 non-constant element select: whole object used
 REPORT DynamicIndex inst=None port=None line=17 non-constant element select: whole object used
 ##### rv_alu
-module rv_alu (schema v3)
+module rv_alu (schema v4)
 key H18
 iface H19
 source <fx>/mini_riscv/rv_alu.sv:1-1
@@ -813,6 +1508,61 @@ net 5 zero Port ty=3 w=1
 net 6 lt Port ty=3 w=1
 net 7 ltu Port ty=3 w=1
 net 8 shamt Reg ty=4 w=5
+refs complete
+ref n0[3:0] Decl Decl <fx>/mini_riscv/rv_alu.sv:4:19-4:21
+ref n1[31:0] Decl Decl <fx>/mini_riscv/rv_alu.sv:5:19-5:20
+ref n2[31:0] Decl Decl <fx>/mini_riscv/rv_alu.sv:6:19-6:20
+ref n3[31:0] Decl Decl <fx>/mini_riscv/rv_alu.sv:7:19-7:24
+ref n4[31:0] Decl Decl <fx>/mini_riscv/rv_alu.sv:8:19-8:20
+ref n5[0:0] Decl Decl <fx>/mini_riscv/rv_alu.sv:9:19-9:23
+ref n6[0:0] Decl Decl <fx>/mini_riscv/rv_alu.sv:10:19-10:21
+ref n7[0:0] Decl Decl <fx>/mini_riscv/rv_alu.sv:11:19-11:22
+ref n8[4:0] Decl Decl <fx>/mini_riscv/rv_alu.sv:13:15-13:20
+ref n8[4:0] Write Assign(0) <fx>/mini_riscv/rv_alu.sv:14:10-14:15
+ref n2[4:0] Read Assign(0) <fx>/mini_riscv/rv_alu.sv:14:18-14:24
+ref n5[0:0] Write Assign(1) <fx>/mini_riscv/rv_alu.sv:15:10-15:14
+ref n1[31:0] Read Assign(1) <fx>/mini_riscv/rv_alu.sv:15:18-15:19
+ref n2[31:0] Read Assign(1) <fx>/mini_riscv/rv_alu.sv:15:23-15:24
+ref n6[0:0] Write Assign(2) <fx>/mini_riscv/rv_alu.sv:16:10-16:12
+ref n1[31:0] Read Assign(2) <fx>/mini_riscv/rv_alu.sv:16:26-16:27
+ref n2[31:0] Read Assign(2) <fx>/mini_riscv/rv_alu.sv:16:39-16:40
+ref n7[0:0] Write Assign(3) <fx>/mini_riscv/rv_alu.sv:17:10-17:13
+ref n1[31:0] Read Assign(3) <fx>/mini_riscv/rv_alu.sv:17:18-17:19
+ref n2[31:0] Read Assign(3) <fx>/mini_riscv/rv_alu.sv:17:22-17:23
+ref n0[3:0] Control Process(4) <fx>/mini_riscv/rv_alu.sv:20:18-20:20
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:33:18-33:19
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:21:18-21:19
+ref n1[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:21:22-21:23
+ref n2[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:21:26-21:27
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:22:18-22:19
+ref n1[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:22:22-22:23
+ref n2[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:22:26-22:27
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:23:18-23:19
+ref n1[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:23:22-23:23
+ref n8[4:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:23:27-23:32
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:24:18-24:19
+ref n6[0:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:24:41-24:43
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:25:18-25:19
+ref n7[0:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:25:41-25:44
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:26:18-26:19
+ref n1[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:26:22-26:23
+ref n2[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:26:26-26:27
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:27:18-27:19
+ref n1[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:27:22-27:23
+ref n8[4:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:27:27-27:32
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:28:18-28:19
+ref n1[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:28:30-28:31
+ref n8[4:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:28:37-28:42
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:29:18-29:19
+ref n1[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:29:22-29:23
+ref n2[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:29:26-29:27
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:30:18-30:19
+ref n1[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:30:22-30:23
+ref n2[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:30:26-30:27
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:31:18-31:19
+ref n2[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:31:22-31:23
+ref n4[31:0] Write Process(4) <fx>/mini_riscv/rv_alu.sv:32:18-32:19
+ref n3[31:0] Read Process(4) <fx>/mini_riscv/rv_alu.sv:32:22-32:27
 drv n0 Port #0 [3:0]
 drv n1 Port #1 [31:0]
 drv n2 Port #2 [31:0]
@@ -837,7 +1587,7 @@ flow n6[0:0] -> n4[31:0] ProcessComb #4
 flow n7[0:0] -> n4[31:0] ProcessComb #4
 flow n8[4:0] -> n4[31:0] ProcessComb #4
 ##### rv_csr
-module rv_csr (schema v3)
+module rv_csr (schema v4)
 key H20
 iface H21
 source <fx>/mini_riscv/rv_csr.sv:2-2
@@ -888,6 +1638,112 @@ net 21 mip Reg ty=4 w=32
 net 22 mcycle Reg ty=5 w=64
 net 23 minstret Reg ty=5 w=64
 net 24 wval Reg ty=4 w=32
+refs complete
+ref n0[0:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:5:21-5:24
+ref n1[0:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:6:21-6:26
+ref n2[1:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:8:21-8:23
+ref n3[11:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:9:21-9:25
+ref n4[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:10:21-10:26
+ref n5[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:11:21-11:26
+ref n6[0:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:13:21-13:31
+ref n7[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:14:21-14:28
+ref n8[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:15:21-15:31
+ref n9[0:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:16:21-16:25
+ref n10[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:17:21-17:28
+ref n11[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:18:21-18:27
+ref n12[0:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:19:21-19:26
+ref n13[0:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:21:21-21:34
+ref n14[0:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:22:21-22:28
+ref n15[0:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:23:21-23:32
+ref n16[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:25:10-25:17
+ref n17[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:25:19-25:24
+ref n18[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:25:26-25:30
+ref n19[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:25:32-25:38
+ref n20[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:25:40-25:45
+ref n21[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:25:47-25:50
+ref n22[63:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:26:16-26:22
+ref n23[63:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:26:24-26:32
+ref n3[11:0] Control Process(0) <fx>/mini_riscv/rv_csr.sv:29:11-29:15
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_csr.sv:38:21-38:26
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_csr.sv:30:21-30:26
+ref n16[31:0] Read Process(0) <fx>/mini_riscv/rv_csr.sv:30:29-30:36
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_csr.sv:31:21-31:26
+ref n17[31:0] Read Process(0) <fx>/mini_riscv/rv_csr.sv:31:29-31:34
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_csr.sv:32:21-32:26
+ref n18[31:0] Read Process(0) <fx>/mini_riscv/rv_csr.sv:32:29-32:33
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_csr.sv:33:21-33:26
+ref n19[31:0] Read Process(0) <fx>/mini_riscv/rv_csr.sv:33:29-33:35
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_csr.sv:34:21-34:26
+ref n22[31:0] Read Process(0) <fx>/mini_riscv/rv_csr.sv:34:29-34:41
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_csr.sv:35:21-35:26
+ref n23[31:0] Read Process(0) <fx>/mini_riscv/rv_csr.sv:35:29-35:43
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_csr.sv:36:21-36:26
+ref n20[31:0] Read Process(0) <fx>/mini_riscv/rv_csr.sv:36:29-36:34
+ref n5[31:0] Write Process(0) <fx>/mini_riscv/rv_csr.sv:37:21-37:26
+ref n21[31:0] Read Process(0) <fx>/mini_riscv/rv_csr.sv:37:29-37:32
+ref n24[31:0] Decl Decl <fx>/mini_riscv/rv_csr.sv:42:10-42:14
+ref n2[1:0] Control Process(1) <fx>/mini_riscv/rv_csr.sv:44:11-44:13
+ref n24[31:0] Write Process(1) <fx>/mini_riscv/rv_csr.sv:48:16-48:20
+ref n5[31:0] Read Process(1) <fx>/mini_riscv/rv_csr.sv:48:23-48:28
+ref n24[31:0] Write Process(1) <fx>/mini_riscv/rv_csr.sv:45:16-45:20
+ref n4[31:0] Read Process(1) <fx>/mini_riscv/rv_csr.sv:45:23-45:28
+ref n24[31:0] Write Process(1) <fx>/mini_riscv/rv_csr.sv:46:16-46:20
+ref n5[31:0] Read Process(1) <fx>/mini_riscv/rv_csr.sv:46:23-46:28
+ref n4[31:0] Read Process(1) <fx>/mini_riscv/rv_csr.sv:46:31-46:36
+ref n24[31:0] Write Process(1) <fx>/mini_riscv/rv_csr.sv:47:16-47:20
+ref n5[31:0] Read Process(1) <fx>/mini_riscv/rv_csr.sv:47:23-47:28
+ref n4[31:0] Read Process(1) <fx>/mini_riscv/rv_csr.sv:47:32-47:37
+ref n21[31:0] Write Assign(2) <fx>/mini_riscv/rv_csr.sv:52:10-52:13
+ref n14[0:0] Read Assign(2) <fx>/mini_riscv/rv_csr.sv:52:24-52:31
+ref n15[0:0] Write Assign(3) <fx>/mini_riscv/rv_csr.sv:53:10-53:21
+ref n16[3:3] Read Assign(3) <fx>/mini_riscv/rv_csr.sv:53:24-53:34
+ref n21[31:0] Read Assign(3) <fx>/mini_riscv/rv_csr.sv:53:39-53:42
+ref n20[31:0] Read Assign(3) <fx>/mini_riscv/rv_csr.sv:53:45-53:50
+ref n10[31:0] Write Assign(4) <fx>/mini_riscv/rv_csr.sv:54:10-54:17
+ref n17[31:0] Read Assign(4) <fx>/mini_riscv/rv_csr.sv:54:20-54:25
+ref n11[31:0] Write Assign(5) <fx>/mini_riscv/rv_csr.sv:55:10-55:16
+ref n18[31:0] Read Assign(5) <fx>/mini_riscv/rv_csr.sv:55:20-55:24
+ref n12[0:0] Write Assign(6) <fx>/mini_riscv/rv_csr.sv:56:10-56:15
+ref n16[3:3] Read Assign(6) <fx>/mini_riscv/rv_csr.sv:56:20-56:30
+ref n0[0:0] Sensitivity Process(7) <fx>/mini_riscv/rv_csr.sv:58:23-58:26
+ref n1[0:0] Sensitivity Process(7) <fx>/mini_riscv/rv_csr.sv:58:38-58:43
+ref n16[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:60:7-60:14
+ref n17[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:60:22-60:27
+ref n18[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:60:35-60:39
+ref n19[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:60:47-60:53
+ref n20[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:60:61-60:66
+ref n22[63:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:61:7-61:13
+ref n23[63:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:61:21-61:29
+ref n22[63:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:63:7-63:13
+ref n22[63:0] Read Process(7) <fx>/mini_riscv/rv_csr.sv:63:17-63:23
+ref n23[63:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:64:26-64:34
+ref n23[63:0] Read Process(7) <fx>/mini_riscv/rv_csr.sv:64:38-64:46
+ref n13[0:0] Control Process(7) <fx>/mini_riscv/rv_csr.sv:64:11-64:24
+ref n18[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:66:9-66:13
+ref n7[31:0] Read Process(7) <fx>/mini_riscv/rv_csr.sv:66:20-66:27
+ref n19[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:67:9-67:15
+ref n8[31:0] Read Process(7) <fx>/mini_riscv/rv_csr.sv:67:20-67:30
+ref n16[7:7] Write Process(7) <fx>/mini_riscv/rv_csr.sv:68:9-68:19
+ref n16[3:3] Read Process(7) <fx>/mini_riscv/rv_csr.sv:68:23-68:33
+ref n16[3:3] Write Process(7) <fx>/mini_riscv/rv_csr.sv:69:9-69:19
+ref n16[3:3] Write Process(7) <fx>/mini_riscv/rv_csr.sv:71:9-71:19
+ref n16[7:7] Read Process(7) <fx>/mini_riscv/rv_csr.sv:71:23-71:33
+ref n16[7:7] Write Process(7) <fx>/mini_riscv/rv_csr.sv:72:9-72:19
+ref n3[11:0] Control Process(7) <fx>/mini_riscv/rv_csr.sv:74:15-74:19
+ref n16[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:75:24-75:31
+ref n24[31:0] Read Process(7) <fx>/mini_riscv/rv_csr.sv:75:35-75:39
+ref n17[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:76:24-76:29
+ref n24[31:0] Read Process(7) <fx>/mini_riscv/rv_csr.sv:76:35-76:39
+ref n18[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:77:24-77:28
+ref n24[31:0] Read Process(7) <fx>/mini_riscv/rv_csr.sv:77:35-77:39
+ref n19[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:78:24-78:30
+ref n24[31:0] Read Process(7) <fx>/mini_riscv/rv_csr.sv:78:35-78:39
+ref n20[31:0] Write Process(7) <fx>/mini_riscv/rv_csr.sv:79:24-79:29
+ref n24[31:0] Read Process(7) <fx>/mini_riscv/rv_csr.sv:79:35-79:39
+ref n2[1:0] Control Process(7) <fx>/mini_riscv/rv_csr.sv:73:20-73:22
+ref n9[0:0] Control Process(7) <fx>/mini_riscv/rv_csr.sv:70:20-70:24
+ref n6[0:0] Control Process(7) <fx>/mini_riscv/rv_csr.sv:65:11-65:21
+ref n1[0:0] Control Process(7) <fx>/mini_riscv/rv_csr.sv:59:10-59:15
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 Port #2 [1:0]
@@ -980,7 +1836,7 @@ flow n24[31:0] -> n18[31:0] ProcessSeq #7
 flow n24[31:0] -> n19[31:0] ProcessSeq #7
 flow n24[31:0] -> n20[31:0] ProcessSeq #7
 ##### rv_apb_bridge
-module rv_apb_bridge (schema v3)
+module rv_apb_bridge (schema v4)
 key H4
 iface H5
 source <fx>/mini_riscv/rv_apb.sv:2-2
@@ -1021,6 +1877,56 @@ net 13 apb_pready Port ty=0 w=1
 net 14 apb_prdata Port ty=1 w=32
 net 15 apb_pslverr Port ty=0 w=1
 net 16 st Reg ty=3 w=2
+refs complete
+ref n0[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:5:23-5:26
+ref n1[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:6:23-6:28
+ref n2[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:8:23-8:32
+ref n3[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:9:23-9:32
+ref n4[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:10:23-10:31
+ref n5[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:11:23-11:32
+ref n6[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:12:23-12:32
+ref n7[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:13:23-13:32
+ref n8[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:15:23-15:31
+ref n9[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:16:23-16:34
+ref n10[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:17:23-17:33
+ref n11[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:18:23-18:32
+ref n12[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:19:23-19:33
+ref n13[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:20:23-20:33
+ref n14[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:21:23-21:33
+ref n15[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:22:23-22:34
+ref n16[1:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:25:7-25:9
+ref n0[0:0] Sensitivity Process(0) <fx>/mini_riscv/rv_apb.sv:26:23-26:26
+ref n1[0:0] Sensitivity Process(0) <fx>/mini_riscv/rv_apb.sv:26:38-26:43
+ref n16[1:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:28:7-28:9
+ref n8[0:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:28:21-28:29
+ref n9[0:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:28:36-28:47
+ref n10[0:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:28:54-28:64
+ref n11[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:29:7-29:16
+ref n12[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:29:24-29:34
+ref n7[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:29:42-29:51
+ref n16[1:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:31:13-31:15
+ref n16[1:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:40:18-40:20
+ref n8[0:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:33:11-33:19
+ref n10[0:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:33:26-33:36
+ref n3[0:0] Read Process(0) <fx>/mini_riscv/rv_apb.sv:33:40-33:49
+ref n11[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:33:51-33:60
+ref n4[31:0] Read Process(0) <fx>/mini_riscv/rv_apb.sv:33:64-33:72
+ref n12[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:33:74-33:84
+ref n5[31:0] Read Process(0) <fx>/mini_riscv/rv_apb.sv:33:88-33:97
+ref n16[1:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:34:11-34:13
+ref n2[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:32:21-32:30
+ref n9[0:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:36:25-36:36
+ref n16[1:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:36:43-36:45
+ref n8[0:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:38:11-38:19
+ref n9[0:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:38:26-38:37
+ref n7[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:38:44-38:53
+ref n14[31:0] Read Process(0) <fx>/mini_riscv/rv_apb.sv:38:57-38:67
+ref n16[1:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:38:69-38:71
+ref n13[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:37:23-37:33
+ref n1[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:27:10-27:15
+ref n6[0:0] Write Assign(1) <fx>/mini_riscv/rv_apb.sv:44:10-44:19
+ref n16[1:0] Read Assign(1) <fx>/mini_riscv/rv_apb.sv:44:23-44:25
+ref n13[0:0] Read Assign(1) <fx>/mini_riscv/rv_apb.sv:44:42-44:52
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 Port #2 [0:0]
@@ -1068,7 +1974,7 @@ flow n16[1:0] -> n9[0:0] ProcessSeq #0
 flow n16[1:0] -> n7[31:0] ProcessSeq #0
 flow n16[1:0] -> n6[0:0] Assign #1
 ##### rv_apb_xbar
-module rv_apb_xbar (schema v3)
+module rv_apb_xbar (schema v4)
 key H6
 iface H7
 source <fx>/mini_riscv/rv_apb.sv:48-48
@@ -1124,6 +2030,74 @@ net 22 t1_pready Port ty=0 w=1
 net 23 t1_prdata Port ty=1 w=32
 net 24 sel0 Reg ty=0 w=1
 net 25 sel1 Reg ty=0 w=1
+refs complete
+ref n0[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:49:23-49:26
+ref n1[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:50:23-50:28
+ref n2[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:51:23-51:29
+ref n3[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:52:23-52:32
+ref n4[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:53:23-53:31
+ref n5[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:54:23-54:30
+ref n6[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:55:23-55:31
+ref n7[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:56:23-56:31
+ref n8[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:57:23-57:31
+ref n9[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:58:23-58:32
+ref n10[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:59:23-59:30
+ref n11[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:60:23-60:33
+ref n12[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:61:23-61:32
+ref n13[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:62:23-62:31
+ref n14[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:63:23-63:32
+ref n15[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:64:23-64:32
+ref n16[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:65:23-65:32
+ref n17[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:66:23-66:30
+ref n18[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:67:23-67:33
+ref n19[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:68:23-68:32
+ref n20[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:69:23-69:31
+ref n21[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:70:23-70:32
+ref n22[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:71:23-71:32
+ref n23[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:72:23-72:32
+ref n24[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:74:9-74:13
+ref n25[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:74:15-74:19
+ref n24[0:0] Write Assign(0) <fx>/mini_riscv/rv_apb.sv:75:10-75:14
+ref n5[15:12] Read Assign(0) <fx>/mini_riscv/rv_apb.sv:75:18-75:32
+ref n25[0:0] Write Assign(1) <fx>/mini_riscv/rv_apb.sv:76:10-76:14
+ref n5[15:12] Read Assign(1) <fx>/mini_riscv/rv_apb.sv:76:18-76:32
+ref n10[0:0] Write Assign(2) <fx>/mini_riscv/rv_apb.sv:77:10-77:17
+ref n2[0:0] Read Assign(2) <fx>/mini_riscv/rv_apb.sv:77:20-77:26
+ref n24[0:0] Read Assign(2) <fx>/mini_riscv/rv_apb.sv:77:29-77:33
+ref n17[0:0] Write Assign(3) <fx>/mini_riscv/rv_apb.sv:77:44-77:51
+ref n2[0:0] Read Assign(3) <fx>/mini_riscv/rv_apb.sv:77:54-77:60
+ref n25[0:0] Read Assign(3) <fx>/mini_riscv/rv_apb.sv:77:63-77:67
+ref n11[0:0] Write Assign(4) <fx>/mini_riscv/rv_apb.sv:78:10-78:20
+ref n3[0:0] Read Assign(4) <fx>/mini_riscv/rv_apb.sv:78:23-78:32
+ref n18[0:0] Write Assign(5) <fx>/mini_riscv/rv_apb.sv:78:44-78:54
+ref n3[0:0] Read Assign(5) <fx>/mini_riscv/rv_apb.sv:78:57-78:66
+ref n12[0:0] Write Assign(6) <fx>/mini_riscv/rv_apb.sv:79:10-79:19
+ref n4[0:0] Read Assign(6) <fx>/mini_riscv/rv_apb.sv:79:22-79:30
+ref n19[0:0] Write Assign(7) <fx>/mini_riscv/rv_apb.sv:79:44-79:53
+ref n4[0:0] Read Assign(7) <fx>/mini_riscv/rv_apb.sv:79:56-79:64
+ref n13[31:0] Write Assign(8) <fx>/mini_riscv/rv_apb.sv:80:10-80:18
+ref n5[31:0] Read Assign(8) <fx>/mini_riscv/rv_apb.sv:80:21-80:28
+ref n20[31:0] Write Assign(9) <fx>/mini_riscv/rv_apb.sv:80:44-80:52
+ref n5[31:0] Read Assign(9) <fx>/mini_riscv/rv_apb.sv:80:55-80:62
+ref n14[31:0] Write Assign(10) <fx>/mini_riscv/rv_apb.sv:81:10-81:19
+ref n6[31:0] Read Assign(10) <fx>/mini_riscv/rv_apb.sv:81:22-81:30
+ref n21[31:0] Write Assign(11) <fx>/mini_riscv/rv_apb.sv:81:44-81:53
+ref n6[31:0] Read Assign(11) <fx>/mini_riscv/rv_apb.sv:81:56-81:64
+ref n7[0:0] Write Assign(12) <fx>/mini_riscv/rv_apb.sv:82:10-82:18
+ref n15[0:0] Read Assign(12) <fx>/mini_riscv/rv_apb.sv:82:29-82:38
+ref n22[0:0] Read Assign(12) <fx>/mini_riscv/rv_apb.sv:82:48-82:57
+ref n25[0:0] Control Assign(12) <fx>/mini_riscv/rv_apb.sv:82:41-82:45
+ref n24[0:0] Control Assign(12) <fx>/mini_riscv/rv_apb.sv:82:22-82:26
+ref n8[31:0] Write Assign(13) <fx>/mini_riscv/rv_apb.sv:83:10-83:18
+ref n16[31:0] Read Assign(13) <fx>/mini_riscv/rv_apb.sv:83:29-83:38
+ref n23[31:0] Read Assign(13) <fx>/mini_riscv/rv_apb.sv:83:48-83:57
+ref n25[0:0] Control Assign(13) <fx>/mini_riscv/rv_apb.sv:83:41-83:45
+ref n24[0:0] Control Assign(13) <fx>/mini_riscv/rv_apb.sv:83:22-83:26
+ref n9[0:0] Write Assign(14) <fx>/mini_riscv/rv_apb.sv:84:10-84:19
+ref n2[0:0] Read Assign(14) <fx>/mini_riscv/rv_apb.sv:84:22-84:28
+ref n3[0:0] Read Assign(14) <fx>/mini_riscv/rv_apb.sv:84:31-84:40
+ref n24[0:0] Read Assign(14) <fx>/mini_riscv/rv_apb.sv:84:45-84:49
+ref n25[0:0] Read Assign(14) <fx>/mini_riscv/rv_apb.sv:84:52-84:56
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 Port #2 [0:0]
@@ -1177,7 +2151,7 @@ flow n25[0:0] -> n7[0:0] Assign #12
 flow n25[0:0] -> n8[31:0] Assign #13
 flow n25[0:0] -> n9[0:0] Assign #14
 ##### rv_apb_timer
-module rv_apb_timer (schema v3)
+module rv_apb_timer (schema v4)
 key H8
 iface H9
 source <fx>/mini_riscv/rv_apb.sv:87-87
@@ -1205,6 +2179,42 @@ net 8 s_prdata Port ty=1 w=32
 net 9 irq Port ty=0 w=1
 net 10 cnt Reg ty=1 w=32
 net 11 cmp Reg ty=1 w=32
+refs complete
+ref n0[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:88:23-88:27
+ref n1[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:89:23-89:30
+ref n2[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:90:23-90:29
+ref n3[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:91:23-91:32
+ref n4[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:92:23-92:31
+ref n5[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:93:23-93:30
+ref n6[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:94:23-94:31
+ref n7[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:95:23-95:31
+ref n8[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:96:23-96:31
+ref n9[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:97:23-97:26
+ref n10[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:99:16-99:19
+ref n11[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:99:21-99:24
+ref n0[0:0] Sensitivity Process(0) <fx>/mini_riscv/rv_apb.sv:100:23-100:27
+ref n1[0:0] Sensitivity Process(0) <fx>/mini_riscv/rv_apb.sv:100:39-100:46
+ref n10[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:101:25-101:28
+ref n11[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:101:36-101:39
+ref n10[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:103:7-103:10
+ref n10[31:0] Read Process(0) <fx>/mini_riscv/rv_apb.sv:103:14-103:17
+ref n10[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:105:35-105:38
+ref n6[31:0] Read Process(0) <fx>/mini_riscv/rv_apb.sv:105:42-105:50
+ref n11[31:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:106:35-106:38
+ref n6[31:0] Read Process(0) <fx>/mini_riscv/rv_apb.sv:106:42-106:50
+ref n5[3:2] Control Process(0) <fx>/mini_riscv/rv_apb.sv:105:13-105:25
+ref n2[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:104:11-104:17
+ref n3[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:104:21-104:30
+ref n4[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:104:34-104:42
+ref n1[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:101:10-101:17
+ref n7[0:0] Write Assign(1) <fx>/mini_riscv/rv_apb.sv:110:10-110:18
+ref n8[31:0] Write Assign(2) <fx>/mini_riscv/rv_apb.sv:111:10-111:18
+ref n10[31:0] Read Assign(2) <fx>/mini_riscv/rv_apb.sv:111:46-111:49
+ref n11[31:0] Read Assign(2) <fx>/mini_riscv/rv_apb.sv:111:52-111:55
+ref n5[3:2] Control Assign(2) <fx>/mini_riscv/rv_apb.sv:111:22-111:34
+ref n9[0:0] Write Assign(3) <fx>/mini_riscv/rv_apb.sv:112:10-112:13
+ref n10[31:0] Read Assign(3) <fx>/mini_riscv/rv_apb.sv:112:17-112:20
+ref n11[31:0] Read Assign(3) <fx>/mini_riscv/rv_apb.sv:112:24-112:27
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 Port #2 [0:0]
@@ -1236,7 +2246,7 @@ flow n10[31:0] -> n9[0:0] Assign #3
 flow n11[31:0] -> n8[31:0] Assign #2
 flow n11[31:0] -> n9[0:0] Assign #3
 ##### rv_apb_gpio
-module rv_apb_gpio (schema v3)
+module rv_apb_gpio (schema v4)
 key H10
 iface H11
 source <fx>/mini_riscv/rv_apb.sv:115-115
@@ -1265,6 +2275,29 @@ net 6 s_pwdata Port ty=2 w=32
 net 7 s_pready Port ty=1 w=1
 net 8 s_prdata Port ty=2 w=32
 net 9 gpio_o Port ty=3 w=8
+refs complete
+ref n0[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:116:24-116:28
+ref n1[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:117:24-117:31
+ref n2[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:118:24-118:30
+ref n3[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:119:24-119:33
+ref n4[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:120:24-120:32
+ref n5[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:121:24-121:31
+ref n6[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:122:24-122:32
+ref n7[0:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:123:24-123:32
+ref n8[31:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:124:24-124:32
+ref n9[7:0] Decl Decl <fx>/mini_riscv/rv_apb.sv:125:24-125:30
+ref n0[0:0] Sensitivity Process(0) <fx>/mini_riscv/rv_apb.sv:127:23-127:27
+ref n1[0:0] Sensitivity Process(0) <fx>/mini_riscv/rv_apb.sv:127:39-127:46
+ref n9[7:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:128:19-128:25
+ref n9[7:0] Write Process(0) <fx>/mini_riscv/rv_apb.sv:129:47-129:53
+ref n6[7:0] Read Process(0) <fx>/mini_riscv/rv_apb.sv:129:57-129:72
+ref n2[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:129:14-129:20
+ref n3[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:129:24-129:33
+ref n4[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:129:37-129:45
+ref n1[0:0] Control Process(0) <fx>/mini_riscv/rv_apb.sv:128:10-128:17
+ref n7[0:0] Write Assign(1) <fx>/mini_riscv/rv_apb.sv:131:10-131:18
+ref n8[31:0] Write Assign(2) <fx>/mini_riscv/rv_apb.sv:132:10-132:18
+ref n9[7:0] Read Assign(2) <fx>/mini_riscv/rv_apb.sv:132:38-132:44
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 Port #2 [0:0]

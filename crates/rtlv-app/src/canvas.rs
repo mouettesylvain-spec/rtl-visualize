@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 use rtlv_render::{Id, Theme};
 use rtlv_scene::{IdTarget, ModuleScene};
 
+pub use crate::view::Target;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanvasEvent {
     Click(Id),
@@ -55,11 +57,22 @@ pub struct ViewInfo {
     pub following_fit: bool,
     /// The module was opened at its readable zoom and does not fit: pan, or fit to see all.
     pub cropped: bool,
+    /// A box fills the view but zooming has to go on a little further to enter it.
+    pub enter_hint: bool,
 }
 
 pub trait CanvasBackend {
     /// A new focus scene replaces the previous one (the camera flies or stays).
     fn set_scene(&mut self, scene: Arc<ModuleScene>);
+    /// A new version of what is shown (live update): go to `frame`, or without one keep the
+    /// nearest surviving item where it is.
+    fn update_scene(&mut self, scene: Arc<ModuleScene>, _frame: Option<&Target>) {
+        self.set_scene(scene);
+    }
+    /// Mark these items of the current scene as new; the marker fades. Empty removes it.
+    fn mark_new(&mut self, _ids: HashSet<Id>) {}
+    /// Bring the target into view.
+    fn frame(&mut self, _target: &Target) {}
     fn set_selection(&mut self, id: Option<Id>);
     /// Colours to draw with (called every frame while a theme cross-fade runs).
     fn set_theme(&mut self, theme: &Theme);
@@ -69,6 +82,9 @@ pub trait CanvasBackend {
     fn set_highlight(&mut self, ids: HashSet<Id>);
     /// Items drawn as selected besides the single selection (multi-selection, previews).
     fn set_marked(&mut self, ids: HashSet<Id>);
+    /// Child boxes of the current scene that zooming into may enter (modules with instances).
+    /// Forgotten with the next scene.
+    fn set_enterable(&mut self, _ids: HashSet<Id>) {}
     /// Screen rectangle (logical points) of a world rectangle, as of the last shown frame.
     fn screen_rect(&self, _world: [f32; 4]) -> Option<egui::Rect> {
         None
@@ -76,6 +92,14 @@ pub trait CanvasBackend {
     /// The scene as currently shown (differs from the one set while an item is dragged).
     fn shown_scene(&self) -> Option<Arc<ModuleScene>> {
         None
+    }
+    /// The item under the pointer.
+    fn hovered(&self) -> Option<Id> {
+        None
+    }
+    /// Is a drag in progress that a new scene would cut off?
+    fn is_dragging(&self) -> bool {
+        false
     }
     fn command(&mut self, cmd: CanvasCmd);
     /// Draw into `ui` (the whole central area) and report user interaction.
@@ -98,7 +122,20 @@ pub struct FakeState {
     pub flies: Vec<Id>,
     pub highlight: HashSet<Id>,
     pub marked: HashSet<Id>,
+    pub enterable: HashSet<Id>,
     pub shows: usize,
+    /// Items last marked as new.
+    pub new_marks: HashSet<Id>,
+    /// Every framing asked for.
+    pub framed: Vec<Target>,
+    /// Live updates received, with or without a framing.
+    pub updates: usize,
+    /// Size of the highlight set at every `show`: what each frame had lit.
+    pub lit_frames: Vec<usize>,
+    /// Pretend a drag is in progress.
+    pub dragging: bool,
+    /// Pretend the pointer is over this item.
+    pub hover: Option<Id>,
     pub commands: Vec<CanvasCmd>,
     /// Events returned by the next `show`.
     pub queued: Vec<CanvasEvent>,
@@ -111,13 +148,33 @@ impl CanvasBackend for FakeCanvas {
     fn set_scene(&mut self, scene: Arc<ModuleScene>) {
         let mut s = self.0.lock().unwrap();
         s.scenes += 1;
+        // like the real canvas: ids of the old scene mean nothing in the new one
+        s.highlight.clear();
         s.boxes = child_boxes(&scene).into_iter().map(|b| b.1).collect();
+    }
+    fn update_scene(&mut self, scene: Arc<ModuleScene>, frame: Option<&Target>) {
+        self.set_scene(scene);
+        let mut s = self.0.lock().unwrap();
+        s.updates += 1;
+        s.framed.extend(frame.cloned());
+    }
+    fn mark_new(&mut self, ids: HashSet<Id>) {
+        self.0.lock().unwrap().new_marks = ids;
+    }
+    fn frame(&mut self, target: &Target) {
+        self.0.lock().unwrap().framed.push(target.clone());
     }
     fn set_selection(&mut self, id: Option<Id>) {
         self.0.lock().unwrap().selection = id;
     }
     fn set_theme(&mut self, theme: &Theme) {
         self.0.lock().unwrap().dark = Some(theme.light < 0.5);
+    }
+    fn is_dragging(&self) -> bool {
+        self.0.lock().unwrap().dragging
+    }
+    fn hovered(&self) -> Option<Id> {
+        self.0.lock().unwrap().hover
     }
     fn command(&mut self, cmd: CanvasCmd) {
         self.0.lock().unwrap().commands.push(cmd);
@@ -131,9 +188,14 @@ impl CanvasBackend for FakeCanvas {
     fn set_marked(&mut self, ids: HashSet<Id>) {
         self.0.lock().unwrap().marked = ids;
     }
+    fn set_enterable(&mut self, ids: HashSet<Id>) {
+        self.0.lock().unwrap().enterable = ids;
+    }
     fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent> {
         let mut s = self.0.lock().unwrap();
         s.shows += 1;
+        let lit = s.highlight.len();
+        s.lit_frames.push(lit);
         ui.label("fake canvas");
         std::mem::take(&mut s.queued)
     }
@@ -340,6 +402,16 @@ mod gpu {
             }
         }
 
+        /// Everything that refers to the ids of the scene being replaced.
+        fn forget_ids(&mut self) {
+            self.hover = None;
+            self.selection = None;
+            self.highlight.clear();
+            self.marked.clear();
+            // an outstanding pick refers to the ids of the old scene
+            self.pending_pick = None;
+        }
+
         /// Resolve the outstanding pick and issue the next one.
         fn pick(
             &mut self,
@@ -423,20 +495,20 @@ mod gpu {
         /// Clicks without a GPU: resolved on the CPU, in the same frame.
         fn pick_cpu(&mut self, ui: &egui::Ui, resp: &egui::Response) -> Vec<CanvasEvent> {
             let mut events = Vec::new();
+            self.hover = resp
+                .hover_pos()
+                .filter(|_| !resp.dragged())
+                .and_then(|p| self.hit(ui, p));
             if !resp.clicked() {
                 return events;
             }
-            let ppp = ui.ctx().pixels_per_point();
-            let (Some(p), Some(sc), Some(cam)) = (
-                resp.interact_pointer_pos(),
-                self.view.scene(),
-                self.view.camera(),
-            ) else {
+            let Some(p) = resp.interact_pointer_pos() else {
                 return events;
             };
-            let px = (p - self.area.min) * ppp;
-            let world = cam.unproject(glam::Vec2::new(px.x, px.y));
-            let hit = pick_at(sc, world, 3.0 * ppp / cam.zoom);
+            if self.view.camera().is_none() {
+                return events;
+            }
+            let hit = self.hit(ui, p);
             let held = ui.input(|i| i.modifiers);
             if held.shift || held.ctrl || held.command {
                 events.extend(hit.map(CanvasEvent::Toggle));
@@ -449,6 +521,18 @@ mod gpu {
                 events.push(hit.map_or(CanvasEvent::Background, CanvasEvent::Click));
             }
             events
+        }
+
+        /// The item at the screen position `p`, found on the CPU.
+        fn hit(&self, ui: &egui::Ui, p: egui::Pos2) -> Option<Id> {
+            let ppp = ui.ctx().pixels_per_point();
+            let (sc, cam) = (self.view.scene()?, self.view.camera()?);
+            let px = (p - self.area.min) * ppp;
+            pick_at(
+                sc,
+                cam.unproject(glam::Vec2::new(px.x, px.y)),
+                3.0 * ppp / cam.zoom,
+            )
         }
 
         /// Is the pointer over something that can be dragged?
@@ -466,13 +550,32 @@ mod gpu {
 
     impl CanvasBackend for RenderCanvas {
         fn set_scene(&mut self, scene: Arc<ModuleScene>) {
-            self.hover = None;
-            self.selection = None;
-            self.highlight.clear();
-            self.marked.clear();
-            // an outstanding pick refers to the ids of the old scene
-            self.pending_pick = None;
+            self.forget_ids();
             self.view.set_scene(scene);
+        }
+        fn update_scene(&mut self, scene: Arc<ModuleScene>, frame: Option<&Target>) {
+            self.forget_ids();
+            self.view.update_scene(scene, frame);
+        }
+        fn mark_new(&mut self, ids: HashSet<Id>) {
+            let (Some(state), Some(scene)) = (&self.state, self.view.scene()) else {
+                return;
+            };
+            if let Some(r) = state
+                .renderer
+                .write()
+                .callback_resources
+                .get_mut::<Renderer>()
+            {
+                if ids.is_empty() {
+                    r.clear_new_marker();
+                } else {
+                    r.set_new_marker(&scene.render_scene, &ids);
+                }
+            }
+        }
+        fn frame(&mut self, target: &Target) {
+            self.view.frame(target);
         }
         fn set_highlight(&mut self, ids: HashSet<Id>) {
             self.highlight = ids;
@@ -482,6 +585,9 @@ mod gpu {
         }
         fn set_marked(&mut self, ids: HashSet<Id>) {
             self.marked = ids;
+        }
+        fn set_enterable(&mut self, ids: HashSet<Id>) {
+            self.view.set_enterable(ids);
         }
         fn screen_rect(&self, world: [f32; 4]) -> Option<egui::Rect> {
             let cam = self.view.camera()?;
@@ -503,6 +609,12 @@ mod gpu {
         }
         fn fly_to(&mut self, id: Id) {
             self.view.fly_to(id);
+        }
+        fn is_dragging(&self) -> bool {
+            self.view.is_dragging()
+        }
+        fn hovered(&self) -> Option<Id> {
+            self.hover
         }
         fn command(&mut self, cmd: CanvasCmd) {
             self.view.command(cmd);

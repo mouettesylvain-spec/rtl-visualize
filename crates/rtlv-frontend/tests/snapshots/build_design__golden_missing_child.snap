@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### mc_top
-module mc_top (schema v3)
+module mc_top (schema v4)
 key H0
 iface H1
 source <fx>/missing_child/top.sv:5-5
@@ -21,13 +21,24 @@ conn i0.p0 <- n0[0:0]
 conn i0.p1 <- n1[0:0]
 uconn i1.in Some(Input) <- n0[0:0]
 uconn i1.out Some(Output) <- n3[0:0]
+ref n0[0:0] Decl Decl <fx>/missing_child/top.sv:5:28-5:29
+ref n1[0:0] Decl Decl <fx>/missing_child/top.sv:5:44-5:45
+ref n2[0:0] Decl Decl <fx>/missing_child/top.sv:5:60-5:61
+ref n3[0:0] Decl Decl <fx>/missing_child/top.sv:6:9-6:10
+ref n0[0:0] PinIn pin(i0.a) <fx>/missing_child/top.sv:7:20-7:21
+ref n1[0:0] PinOut pin(i0.y) <fx>/missing_child/top.sv:7:27-7:28
+ref n0[0:0] Opaque pin(i1.in) <fx>/missing_child/top.sv:9:34-9:35
+ref n3[0:0] Opaque pin(i1.out) <fx>/missing_child/top.sv:9:43-9:44
+ref n2[0:0] Write Assign(0) <fx>/missing_child/top.sv:10:10-10:11
+ref n3[0:0] Read Assign(0) <fx>/missing_child/top.sv:10:14-10:15
 drv n0 Port #0 [0:0]
 drv n1 InstanceOutput #0 [0:0]
 drv n2 Assign #0 [0:0]
 flow n3[0:0] -> n2[0:0] Assign #0
 REPORT UnresolvedInstance inst=Some("u_ghost") port=None line=9 definition `mc_ghost` not found; 2 connection(s) recorded by port name
+REPORT Warning inst=None port=None line=0 reference capture incomplete: invalid source dropped by slang
 ##### mc_leaf
-module mc_leaf (schema v3)
+module mc_leaf (schema v4)
 key H2
 iface H3
 source <fx>/missing_child/top.sv:1-1
@@ -36,6 +47,11 @@ port 0 a Input ty=0 net=0
 port 1 y Output ty=0 net=1
 net 0 a Port ty=0 w=1
 net 1 y Port ty=0 w=1
+refs complete
+ref n0[0:0] Decl Decl <fx>/missing_child/top.sv:1:29-1:30
+ref n1[0:0] Decl Decl <fx>/missing_child/top.sv:1:45-1:46
+ref n1[0:0] Write Assign(0) <fx>/missing_child/top.sv:2:10-2:11
+ref n0[0:0] Read Assign(0) <fx>/missing_child/top.sv:2:15-2:16
 drv n0 Port #0 [0:0]
 drv n1 Assign #0 [0:0]
 flow n0[0:0] -> n1[0:0] Assign #0

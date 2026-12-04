@@ -1,0 +1,38 @@
+legible 0.0
+module  [0.0, 0.0, 540.0, 197.0] 540.0
+module apbtop [0.0, 0.0, 540.0, 197.0] 184.0
+module m0 [34.0, 78.0, 184.0, 85.0] 184.0
+module s0 [321.55048, 78.0, 184.0, 85.0] 184.0
+item 0 Module  0 None
+item 1 Module  0 Some(None)
+item 2 Module apbtop a0ae0906478c5f4f Some(Module { inst: None })
+item 3 Module m0 30dd9ee6ec30d87d Some(Module { inst: Some(InstId(0)) })
+item 4 Module s0 6ac3b37355beb59b Some(Module { inst: Some(InstId(1)) })
+item 5 Bundle m dc8bdb3a1e2aa651 Bundle Some(InstId(0)) APB:m [PortId(0), PortId(1), PortId(2), PortId(3), PortId(4), PortId(5), PortId(6)]
+item 6 Bundle s d7a9af0209da1473 Bundle Some(InstId(1)) APB:s [PortId(0), PortId(1), PortId(2), PortId(3), PortId(4), PortId(5), PortId(6)]
+item 7 BundleEdge m APB -> s APB x5 c854ad2376a164a7 Some(Edge { group: 0 })
+RectInst { rect: [0.0, 0.0, 540.0, 197.0], radius: 18.0, layer: 1.0, kind: 0.0, accent: 0.0, id: 2, owner: 1, style: 1, param: 0.0 }
+RectInst { rect: [34.0, 78.0, 184.0, 85.0], radius: 10.0, layer: 2.0, kind: 0.0, accent: 0.0, id: 3, owner: 1, style: 0, param: 48.0 }
+RectInst { rect: [47.0, 90.5, 9.0, 9.0], radius: 2.5, layer: 2.0, kind: 0.0, accent: 32.0, id: 3, owner: 1, style: 8, param: 1.0 }
+RectInst { rect: [321.55048, 78.0, 184.0, 85.0], radius: 10.0, layer: 2.0, kind: 0.0, accent: 4.0, id: 4, owner: 1, style: 0, param: 48.0 }
+RectInst { rect: [334.55048, 90.5, 9.0, 9.0], radius: 2.5, layer: 2.0, kind: 0.0, accent: 36.0, id: 4, owner: 1, style: 8, param: 1.0 }
+RectInst { rect: [137.52725, 133.0, 77.47275, 21.0], radius: 5.0, layer: 2.0, kind: 2.0, accent: 0.0, id: 5, owner: 1, style: 6, param: 0.0 }
+RectInst { rect: [143.52725, 135.5, 46.60275, 16.0], radius: 5.0, layer: 2.0, kind: 3.0, accent: 1.0, id: 5, owner: 1, style: 5, param: 10.5 }
+RectInst { rect: [213.5, 135.0, 9.0, 17.0], radius: 4.5, layer: 2.0, kind: 2.0, accent: 16.0, id: 5, owner: 1, style: 4, param: 0.0 }
+RectInst { rect: [324.55048, 133.0, 72.79875, 21.0], radius: 5.0, layer: 2.0, kind: 2.0, accent: 0.0, id: 6, owner: 1, style: 6, param: 0.0 }
+RectInst { rect: [344.7465, 135.5, 46.60275, 16.0], radius: 5.0, layer: 2.0, kind: 3.0, accent: 1.0, id: 6, owner: 1, style: 5, param: 10.5 }
+RectInst { rect: [317.05048, 135.0, 9.0, 17.0], radius: 4.5, layer: 2.0, kind: 2.0, accent: 16.0, id: 6, owner: 1, style: 4, param: 0.0 }
+EdgeInst { p: [218.0, 143.5, 321.55048, 143.5], width: 5.0, layer: 2.0, kind: 5.0, accent: 16.0, id: 7, owner: 1, shape: 0, dist: 0.0, ctr: [0.0, 0.0] }
+TextRun { text: "apbtop", pos: [34.0, 28.0], size: 20.0, face: Semibold, align: Left, max_w: 472.0, clip: [0.0, 0.0, 540.0, 197.0], color: 0, show: Always, keep: false, far: None, min_px: 0.0, pill: false, id: 2, layer: 1, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "module apbtop", pos: [34.0, 49.0], size: 12.0, face: Regular, align: Left, max_w: 472.0, clip: [0.0, 0.0, 540.0, 197.0], color: 1, show: Always, keep: false, far: None, min_px: 0.0, pill: false, id: 2, layer: 1, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "m0", pos: [62.0, 95.0], size: 14.0, face: Semibold, align: Left, max_w: 143.0, clip: [34.0, 78.0, 184.0, 85.0], color: 0, show: Detail, keep: true, far: Some(Far { pos: [126.0, 110.1725], size: 22.95 }), min_px: 0.0, pill: false, id: 3, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "mst", pos: [47.0, 112.0], size: 11.5, face: Regular, align: Left, max_w: 158.0, clip: [34.0, 78.0, 184.0, 85.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 3, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "mst", pos: [126.0, 134.27], size: 15.147001, face: Regular, align: Center, max_w: 156.0, clip: [34.0, 78.0, 184.0, 85.0], color: 1, show: Overview, keep: false, far: None, min_px: 0.0, pill: false, id: 3, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "s0", pos: [349.55048, 95.0], size: 14.0, face: Semibold, align: Left, max_w: 143.0, clip: [321.55048, 78.0, 184.0, 85.0], color: 0, show: Detail, keep: true, far: Some(Far { pos: [413.55048, 110.1725], size: 22.95 }), min_px: 0.0, pill: false, id: 4, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "slv", pos: [334.55048, 112.0], size: 11.5, face: Regular, align: Left, max_w: 158.0, clip: [321.55048, 78.0, 184.0, 85.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 4, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "slv", pos: [413.55048, 134.27], size: 15.147001, face: Regular, align: Center, max_w: 156.0, clip: [321.55048, 78.0, 184.0, 85.0], color: 1, show: Overview, keep: false, far: None, min_px: 0.0, pill: false, id: 4, layer: 2, kind: 6, owner: 1, alpha: 1.0 }
+TextRun { text: "m", pos: [205.0, 143.5], size: 12.0, face: Regular, align: Right, max_w: 10.37, clip: [34.0, 78.0, 184.0, 85.0], color: 0, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 5, layer: 2, kind: 7, owner: 1, alpha: 1.0 }
+TextRun { text: "APB · 7", pos: [166.82863, 143.5], size: 10.5, face: Semibold, align: Center, max_w: 40.60275, clip: [143.52725, 135.5, 46.60275, 16.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 5, layer: 2, kind: 9, owner: 1, alpha: 1.0 }
+TextRun { text: "s", pos: [334.55048, 143.5], size: 12.0, face: Regular, align: Left, max_w: 5.696, clip: [321.55048, 78.0, 184.0, 85.0], color: 0, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 6, layer: 2, kind: 7, owner: 1, alpha: 1.0 }
+TextRun { text: "APB · 7", pos: [368.04785, 143.5], size: 10.5, face: Semibold, align: Center, max_w: 40.60275, clip: [344.7465, 135.5, 46.60275, 16.0], color: 1, show: Detail, keep: false, far: None, min_px: 0.0, pill: false, id: 6, layer: 2, kind: 9, owner: 1, alpha: 1.0 }
+TextRun { text: "APB · 5", pos: [269.77524, 143.5], size: 11.0, face: Semibold, align: Center, max_w: 0.0, clip: [244.49998, 134.425, 50.550495, 18.15], color: 16, show: Always, keep: false, far: None, min_px: 8.5, pill: true, id: 7, layer: 2, kind: 8, owner: 1, alpha: 1.0 }

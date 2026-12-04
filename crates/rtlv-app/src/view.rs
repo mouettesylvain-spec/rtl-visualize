@@ -2,12 +2,13 @@
 //! the exact behaviour of the windowed canvas (resize, inertia, smooth zoom, scene flights, when
 //! to repaint) is testable headless.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use glam::Vec2;
 use rtlv_render::camera::{DIVE_IN_FRAC, FIT_FILL, GO_UP_FRAC};
 use rtlv_render::{Camera, Id, Transition};
-use rtlv_scene::ModuleScene;
+use rtlv_scene::{IdTarget, ModuleScene};
 
 use crate::canvas::{CanvasCmd, CanvasEvent, ViewInfo};
 
@@ -21,6 +22,126 @@ const REST_SECS: f64 = 0.09;
 const ZOOM_NAV_TIMEOUT: f64 = 1.5;
 /// A fly-to frames the box together with this much surrounding context (fraction per side).
 const FLY_PAD: f32 = 0.75;
+
+/// Zooming enters a box only once its labels are readable (logical pixels per world unit).
+pub const DIVE_MIN_ZOOM: f32 = 0.9;
+/// Further wheel / pinch zoom (natural logarithm of the factor) that enters a box which does
+/// not enter by filling the width alone: a factor of 1.65, five wheel notches.
+pub const DIVE_EXTRA: f32 = 0.5;
+
+/// What the zoom-driven dive decision is made from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZoomedBox {
+    /// Box width / height as fractions of the viewport.
+    pub share: [f32; 2],
+    /// Logical pixels per world unit.
+    pub zoom: f32,
+    pub has_instances: bool,
+    /// The view was reached by zooming out of a module.
+    pub came_up: bool,
+    /// Zoom-in applied since the box first qualified (natural logarithm of the factor).
+    pub extra: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dive {
+    /// Just zoom.
+    No,
+    /// The box fills the view: "keep scrolling to enter".
+    Hint,
+    Enter,
+}
+
+/// Does wheel / pinch zoom into this box enter it (ADR-0009)? Only a module with instances,
+/// filling the view, at a readable zoom. A box filling the view by its height alone (tall) is
+/// to be read and panned: it takes further zooming, as does any box right after zooming out.
+pub fn dive_decision(b: &ZoomedBox) -> Dive {
+    let [w, h] = b.share;
+    if !b.has_instances || b.zoom < DIVE_MIN_ZOOM - 1e-3 || w.max(h) < DIVE_IN_FRAC {
+        Dive::No
+    } else if (w >= DIVE_IN_FRAC && !b.came_up) || b.extra >= DIVE_EXTRA {
+        Dive::Enter
+    } else {
+        Dive::Hint
+    }
+}
+
+fn share(cam: &Camera, r: [f32; 4]) -> [f32; 2] {
+    [
+        r[2] * cam.zoom / cam.viewport.x,
+        r[3] * cam.zoom / cam.viewport.y,
+    ]
+}
+
+/// What a live update asks the camera to show.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    /// The new items.
+    pub items: Vec<Id>,
+    /// World rectangle around them and what they are attached to.
+    pub around: Option<[f32; 4]>,
+}
+
+/// The world rectangle to frame: the whole module if its text is comfortably readable as a whole
+/// ([`DIVE_MIN_ZOOM`]; the new items in their context), else the new items with their surroundings if that is readable, else as many
+/// of the new items as fit readably, boxes first.
+fn readable_rect(cam: &Camera, scene: &ModuleScene, target: &Target) -> Option<[f32; 4]> {
+    let rs = &scene.render_scene;
+    // a hair of tolerance: the zoom is clamped to exactly this value
+    let least = rs.legible_zoom * cam.pixels_per_point() * 0.999;
+    let readable = |r: [f32; 4]| cam.frame_zoom(rs, r) >= least;
+    let whole = rs.modules[rs.root()].rect;
+    if cam.frame_zoom(rs, whole) >= DIVE_MIN_ZOOM * cam.pixels_per_point() {
+        return Some(whole);
+    }
+    if let Some(r) = target.around.filter(|r| readable(*r)) {
+        return Some(r);
+    }
+    let mut items: Vec<(u8, [f32; 4])> = target
+        .items
+        .iter()
+        .filter_map(|id| {
+            let class = match scene.ids.get(*id) {
+                Some(IdTarget::Module { .. }) => 0,
+                Some(IdTarget::Port { .. } | IdTarget::Bundle { .. }) => 1,
+                _ => 2,
+            };
+            Some((class, rs.bounds_of(&HashSet::from([*id]))?))
+        })
+        .collect();
+    items.sort_by(|a, b| {
+        (a.0, a.1[1], a.1[0])
+            .partial_cmp(&(b.0, b.1[1], b.1[0]))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut all = items.into_iter().map(|i| i.1);
+    let mut acc = all.next().or(target.around)?;
+    for r in all {
+        let x = acc[0].min(r[0]);
+        let y = acc[1].min(r[1]);
+        let joined = [
+            x,
+            y,
+            (acc[0] + acc[2]).max(r[0] + r[2]) - x,
+            (acc[1] + acc[3]).max(r[1] + r[3]) - y,
+        ];
+        if readable(joined) {
+            acc = joined;
+        }
+    }
+    Some(acc)
+}
+
+/// The child box of the focus module under the screen position `px`.
+fn child_at(scene: &ModuleScene, cam: &Camera, px: Vec2) -> Option<(Id, [f32; 4])> {
+    let rs = &scene.render_scene;
+    let p = cam.unproject(px);
+    rs.modules[rs.root()]
+        .children
+        .iter()
+        .map(|&c| (rs.modules[c].id, rs.modules[c].rect))
+        .find(|(_, r)| p.x >= r[0] && p.x <= r[0] + r[2] && p.y >= r[1] && p.y <= r[1] + r[3])
+}
 
 /// What identifies the picture on screen; picking and repaint decisions compare it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +218,13 @@ pub struct View {
     nav_since: Option<f64>,
     last_move: f64,
     drag: Drag,
+    /// Child boxes zooming may enter (see [`View::set_enterable`]).
+    enterable: HashSet<Id>,
+    /// The box waiting for further zoom, and the zoom-in applied since it qualified.
+    armed: Option<(Id, f32)>,
+    /// Zooming asked to go up; and: the current view was reached that way.
+    zooming_up: bool,
+    came_up: bool,
 }
 
 /// How the view was last fitted.
@@ -220,6 +348,7 @@ impl View {
             animating: c.is_animating(),
             following_fit: self.follow != Follow::Free,
             cropped: self.cropped && self.follow == Follow::Open,
+            enter_hint: self.armed.is_some(),
         })
     }
 
@@ -241,13 +370,21 @@ impl View {
         self.nav_since = None;
         self.zoom_dir = 0;
         self.pending_fly = None;
+        self.enterable.clear();
+        self.armed = None;
+        let zoomed_up = std::mem::take(&mut self.zooming_up);
         if matches!(self.drag, Drag::Item { .. }) {
             self.drag = Drag::None;
         }
         let (Some(cam), Some(old)) = (self.camera.as_mut(), old) else {
             return;
         };
-        match cam.transition(&old.render_scene, &scene.render_scene) {
+        let how = cam.transition(&old.render_scene, &scene.render_scene);
+        match how {
+            Transition::Reshape => {}
+            _ => self.came_up = zoomed_up,
+        }
+        match how {
             Transition::Dive | Transition::Rise => {
                 self.cropped = open_view(cam, &scene);
                 self.follow = Follow::Open;
@@ -262,6 +399,70 @@ impl View {
                 Follow::Open => self.cropped = open_view(cam, &scene),
                 Follow::Full => cam.fit(&scene.render_scene),
             },
+        }
+    }
+
+    /// Child boxes of the current scene that zooming may enter.
+    pub fn set_enterable(&mut self, ids: HashSet<Id>) {
+        self.enterable = ids;
+    }
+
+    /// A new version of what is shown (live update). With a `frame` target the camera goes
+    /// there; without one the surviving item nearest the centre stays where it is on screen.
+    pub fn update_scene(&mut self, scene: Arc<ModuleScene>, frame: Option<&Target>) {
+        let (Some(cam), Some(old)) = (self.camera.as_mut(), self.scene.clone()) else {
+            self.set_scene(scene);
+            return;
+        };
+        self.scene = Some(scene.clone());
+        self.nav_since = None;
+        self.zoom_dir = 0;
+        self.pending_fly = None;
+        self.enterable.clear();
+        self.armed = None;
+        self.zooming_up = false;
+        if matches!(self.drag, Drag::Item { .. }) {
+            self.drag = Drag::None;
+        }
+        let (old, new) = (&old.render_scene, &scene.render_scene);
+        let hold = match frame {
+            None => cam.nearest_survivor(old, new),
+            Some(_) => None,
+        };
+        match cam.transition_holding(old, new, hold) {
+            Transition::Reshape => {
+                // anchored or framed: a later resize must not refit
+                self.follow = Follow::Free;
+                if let Some(t) = frame {
+                    self.frame(t);
+                }
+            }
+            _ => {
+                self.came_up = false;
+                self.cropped = open_view(cam, &scene);
+                self.follow = Follow::Open;
+                // a module readable as a whole shows everything anyway
+                if self.cropped
+                    && let Some(t) = frame
+                {
+                    self.frame(t);
+                }
+            }
+        }
+    }
+
+    /// Bring `target` into view, readably. Never enters a box.
+    pub fn frame(&mut self, target: &Target) {
+        let (Some(cam), Some(sc)) = (self.camera.as_mut(), self.scene.as_ref()) else {
+            return;
+        };
+        let Some(rect) = readable_rect(cam, sc, target) else {
+            return;
+        };
+        if cam.frame_rect(&sc.render_scene, rect) {
+            self.follow = Follow::Free;
+            self.zoom_dir = 0;
+            self.armed = None;
         }
     }
 
@@ -336,6 +537,11 @@ impl View {
         }
     }
 
+    /// Is any drag (pan, box, tag, rubber band) in progress?
+    pub fn is_dragging(&self) -> bool {
+        !matches!(self.drag, Drag::None)
+    }
+
     /// Is a box or tag being dragged right now?
     pub fn dragging_item(&self) -> bool {
         matches!(self.drag, Drag::Item { .. })
@@ -361,6 +567,7 @@ impl View {
         }
         self.follow = Follow::Free;
         self.zoom_dir = 0;
+        self.armed = None;
     }
 
     /// Apply this frame's pointer input to the canvas area `rect` and advance the motion.
@@ -408,6 +615,11 @@ impl View {
                 let factor = pinch * (scroll.y * 0.0025).exp();
                 if (factor - 1.0).abs() > 1e-4 {
                     cam.zoom_smooth(at, factor);
+                    if let Some((id, extra)) = &mut self.armed
+                        && child_at(&scene, cam, at).is_some_and(|c| c.0 == *id)
+                    {
+                        *extra = (*extra + factor.ln()).max(0.0);
+                    }
                     self.zoom_dir = if factor > 1.0 { 1 } else { -1 };
                     self.zoom_cursor = at;
                     self.follow = Follow::Free;
@@ -539,33 +751,66 @@ impl View {
         if self.nav_since.is_some_and(|t| now - t > ZOOM_NAV_TIMEOUT) {
             self.nav_since = None;
         }
-        if self.zoom_dir != 0 && self.nav_since.is_none() && cam.scene_link().is_none() {
+        let qualify = |cam: &Camera, id: Id, r: [f32; 4], extra: f32| {
+            dive_decision(&ZoomedBox {
+                share: share(cam, r),
+                zoom: cam.zoom / ppp,
+                has_instances: self.enterable.contains(&id),
+                came_up: self.came_up,
+                extra,
+            })
+        };
+        // a framing the program started never enters or leaves a module
+        if self.zoom_dir != 0
+            && self.nav_since.is_none()
+            && cam.scene_link().is_none()
+            && !cam.is_programmatic()
+        {
             let rs = &scene.render_scene;
-            let share = |r: [f32; 4]| {
-                (r[2] * cam.zoom / cam.viewport.x).max(r[3] * cam.zoom / cam.viewport.y)
-            };
             if self.zoom_dir > 0 {
-                let p = cam.unproject(self.zoom_cursor);
-                let hit = rs.modules[rs.root()].children.iter().find(|&&c| {
-                    let r = rs.modules[c].rect;
-                    let inside =
-                        p.x >= r[0] && p.x <= r[0] + r[2] && p.y >= r[1] && p.y <= r[1] + r[3];
-                    inside && share(r) >= DIVE_IN_FRAC
-                });
-                if let Some(&c) = hit {
-                    events.push(CanvasEvent::ZoomInto(rs.modules[c].id));
-                    self.nav_since = Some(now);
-                    self.zoom_dir = 0;
+                if let Some((id, r)) = child_at(&scene, cam, self.zoom_cursor) {
+                    let extra = self.armed.filter(|a| a.0 == id).map_or(0.0, |a| a.1);
+                    match qualify(cam, id, r, extra) {
+                        Dive::No => self.armed = None,
+                        Dive::Hint => self.armed = Some((id, extra)),
+                        Dive::Enter => {
+                            events.push(CanvasEvent::ZoomInto(id));
+                            self.nav_since = Some(now);
+                            self.zoom_dir = 0;
+                            self.armed = None;
+                        }
+                    }
                 }
             } else {
                 let r = rs.modules[rs.root()].rect;
                 let centred = (cam.project(rect_centre(r)) - cam.viewport * 0.5).abs();
-                if share(r) < GO_UP_FRAC && centred.x < cam.viewport.x && centred.y < cam.viewport.y
+                let [w, h] = share(cam, r);
+                if w.max(h) < GO_UP_FRAC && centred.x < cam.viewport.x && centred.y < cam.viewport.y
                 {
                     events.push(CanvasEvent::ZoomOut);
                     self.nav_since = Some(now);
                     self.zoom_dir = 0;
+                    self.zooming_up = true;
                 }
+            }
+        }
+        // the offer to enter lasts while its box still qualifies and is in view
+        if let Some((id, extra)) = self.armed {
+            let rs = &scene.render_scene;
+            let kept = rs.modules[rs.root()]
+                .children
+                .iter()
+                .map(|&c| &rs.modules[c])
+                .find(|m| m.id == id)
+                .is_some_and(|m| {
+                    let a = cam.project(Vec2::new(m.rect[0], m.rect[1]));
+                    let b = cam.project(Vec2::new(m.rect[0] + m.rect[2], m.rect[1] + m.rect[3]));
+                    let visible =
+                        b.x > 0.0 && b.y > 0.0 && a.x < cam.viewport.x && a.y < cam.viewport.y;
+                    visible && qualify(cam, id, m.rect, extra) != Dive::No
+                });
+            if !kept {
+                self.armed = None;
             }
         }
         if !cam.is_animating() {
@@ -588,6 +833,55 @@ mod tests {
             zoom: zoom.to_bits(),
             size: [800, 600],
         }
+    }
+
+    #[test]
+    fn dive_needs_readable_text_instances_and_for_tall_boxes_more_zoom() {
+        let wide = ZoomedBox {
+            share: [0.8, 0.4],
+            zoom: 1.2,
+            has_instances: true,
+            came_up: false,
+            extra: 0.0,
+        };
+        let with = |f: &dyn Fn(&mut ZoomedBox)| {
+            let mut b = wide;
+            f(&mut b);
+            dive_decision(&b)
+        };
+        assert_eq!(dive_decision(&wide), Dive::Enter);
+        assert_eq!(with(&|b| b.share = [0.74, 0.5]), Dive::No, "not filling");
+        assert_eq!(with(&|b| b.zoom = 0.89), Dive::No, "text too small");
+        assert_eq!(with(&|b| b.zoom = 0.9), Dive::Enter);
+        assert_eq!(with(&|b| b.has_instances = false), Dive::No);
+        assert_eq!(
+            with(&|b| {
+                b.has_instances = false;
+                b.extra = 10.0;
+                b.share = [3.0, 9.0];
+            }),
+            Dive::No,
+            "a leaf is never entered"
+        );
+        // tall: filled by height alone
+        let tall = |extra| {
+            with(&|b| {
+                b.share = [0.3, 2.5];
+                b.extra = extra;
+            })
+        };
+        assert_eq!(tall(0.0), Dive::Hint);
+        assert_eq!(tall(DIVE_EXTRA - 0.01), Dive::Hint);
+        assert_eq!(tall(DIVE_EXTRA), Dive::Enter);
+        // right after zooming out even a wide box takes more
+        assert_eq!(with(&|b| b.came_up = true), Dive::Hint);
+        assert_eq!(
+            with(&|b| {
+                b.came_up = true;
+                b.extra = DIVE_EXTRA;
+            }),
+            Dive::Enter
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! Nodes of the hierarchy are addressed by a [`NodePath`]: the instance ids (`InstId.0`) from
 //! the design root. The empty path is the root module itself.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,16 @@ impl ThemePref {
     }
 }
 
+/// A dismissed grouping suggestion, as it was offered.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct Dismissed {
+    /// Definition name of the module.
+    pub module: String,
+    pub name: String,
+    pub signals: Vec<String>,
+}
+
 /// Persisted part of the state ("URL-like" session file).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -59,6 +69,14 @@ pub struct Session {
     pub suggestions_open: bool,
     /// Fingerprints of dismissed grouping suggestions.
     pub dismissed: BTreeSet<String>,
+    /// What the dismissed suggestions were, by fingerprint (to list and restore them).
+    pub dismissed_info: BTreeMap<String, Dismissed>,
+    /// Follow edits: after a save, go to the edited module and frame what was added.
+    pub follow: bool,
+    /// Mark unconnected items, draw unused nets as stubs and offer the Issues list.
+    pub markers: bool,
+    /// The signal panel shows drivers and loads rather than the code.
+    pub trace_rows: bool,
 }
 
 impl Default for Session {
@@ -77,6 +95,10 @@ impl Default for Session {
             show_hud: true,
             suggestions_open: true,
             dismissed: BTreeSet::new(),
+            dismissed_info: BTreeMap::new(),
+            follow: true,
+            markers: true,
+            trace_rows: false,
         }
     }
 }
@@ -138,6 +160,8 @@ pub struct SearchEntry {
     pub path: NodePath,
     /// Instance/module hits select the node; port/net hits only focus the owning module.
     pub select: bool,
+    /// The net (of the module at `path`) a net hit stands for: it is highlighted.
+    pub net: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -178,6 +202,12 @@ pub enum Action {
     ToggleRaw,
     ToggleGlobals,
     ToggleHud,
+    ToggleFollow,
+    ToggleMarkers,
+    /// Which tab of the signal panel is shown (`true`: drivers and loads).
+    SetTraceRows(bool),
+    /// Show another top of the design.
+    SwitchRoot(usize),
     ToggleSuggestions,
     DismissSuggestion(String),
     /// Forget these dismissals.
@@ -200,6 +230,8 @@ pub enum Effect {
     FlyTo(NodePath),
     RequestInfo(NodePath),
     Search(String),
+    /// Trace and highlight this net of the module at the path.
+    HighlightNet(NodePath, u32),
     SceneOptions {
         raw: bool,
         show_globals: bool,
@@ -207,6 +239,10 @@ pub enum Effect {
     /// The expanded-bundle set changed (`session.bundle_expanded`): push it and re-lay out.
     Bundles,
     ApplyTheme(ThemePref),
+    /// The unconnected markers were switched: push it and redraw.
+    Markers(bool),
+    /// Another top is shown (`session.root`): every path means something else now.
+    SwitchRoot,
     CopyText(String),
     SaveSession,
 }
@@ -284,13 +320,21 @@ impl AppState {
                         self.session.theme,
                         self.session.raw,
                         self.session.show_globals,
+                        self.session.follow,
+                        self.session.markers,
+                        self.session.trace_rows,
                     );
                     let dismissed = std::mem::take(&mut self.session.dismissed);
+                    let dismissed_info = std::mem::take(&mut self.session.dismissed_info);
                     self.session = Session {
                         dismissed,
+                        dismissed_info,
                         theme: keep.0,
                         raw: keep.1,
                         show_globals: keep.2,
+                        follow: keep.3,
+                        markers: keep.4,
+                        trace_rows: keep.5,
                         ..Session::default()
                     };
                 }
@@ -342,6 +386,27 @@ impl AppState {
                     self.select(None, &mut fx);
                 } else {
                     save = false;
+                }
+            }
+            Action::ToggleFollow => self.session.follow = !self.session.follow,
+            Action::ToggleMarkers => {
+                self.session.markers = !self.session.markers;
+                fx.push(Effect::Markers(self.session.markers));
+            }
+            Action::SetTraceRows(rows) => self.session.trace_rows = rows,
+            Action::SwitchRoot(root) => {
+                if root == self.session.root {
+                    save = false;
+                } else {
+                    let s = &mut self.session;
+                    s.root = root;
+                    s.focus.clear();
+                    s.selection = None;
+                    s.expanded.clear();
+                    self.search.results.clear();
+                    self.search.sel = 0;
+                    fx.push(Effect::SwitchRoot);
+                    fx.push(Effect::ShowScene(Vec::new()));
                 }
             }
             Action::SetFilter(f) => {
@@ -419,11 +484,17 @@ impl AppState {
                 if let Some(e) = self.search.results.get(self.search.sel).cloned() {
                     self.search.open = false;
                     let sub = if e.select {
-                        Action::Reveal(e.path)
+                        Action::Reveal(e.path.clone())
+                    } else if e.net.is_some() && e.path == *self.focus() {
+                        // already there: no reload
+                        Action::Select(None)
                     } else {
-                        Action::Dive(e.path)
+                        Action::Dive(e.path.clone())
                     };
                     fx.extend(self.update(sub));
+                    if let Some(n) = e.net {
+                        fx.push(Effect::HighlightNet(e.path, n));
+                    }
                     save = true;
                 }
             }
@@ -455,6 +526,7 @@ impl AppState {
             Action::RestoreSuggestions(fps) => {
                 for fp in fps {
                     self.session.dismissed.remove(&fp);
+                    self.session.dismissed_info.remove(&fp);
                 }
             }
             Action::Copy(s) => {
@@ -584,6 +656,7 @@ mod tests {
             kind: "inst".into(),
             path: path.to_vec(),
             select,
+            net: None,
         }
     }
 

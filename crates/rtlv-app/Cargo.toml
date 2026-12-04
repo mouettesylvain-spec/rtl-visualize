@@ -17,14 +17,21 @@ rtlv-heur = { path = "../rtlv-heur" }
 rtlv-render = { path = "../rtlv-render" }
 rtlv-scene = { path = "../rtlv-scene" }
 rtlv-frontend = { path = "../rtlv-frontend" }
+rtlv-cli = { path = "../rtlv-cli" }
 egui = "0.31"
 eframe = { version = "0.31", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "accesskit"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+toml = "1"
+toml_edit = "0.25"
+notify = "8.2"
 glam = "=0.29.3"
 png = "=0.17.16"
+tempfile = "3.27"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 egui_kittest = { version = "0.31", default-features = false }
-tempfile = "3"
 proptest = "1"

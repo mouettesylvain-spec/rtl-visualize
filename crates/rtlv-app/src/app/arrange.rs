@@ -100,11 +100,28 @@ impl App {
         let Some(def) = self.current_scene().map(|(_, s)| s.def_name().to_owned()) else {
             return;
         };
+        let hinted = self.service.as_ref().is_some_and(|s| s.has_hint(&def));
+        if hinted && let Some(s) = self.service.as_mut() {
+            s.forget_hint(&def);
+        }
         let before = self.layout.arrangement.clone();
         if self.layout.arrangement.reset(&def) {
             self.remember(before);
             self.commit_layout();
+        } else if hinted {
+            self.push_arrangement();
         }
+    }
+
+    /// Is there anything "Reset layout" would undo on the module on screen: moved items, or an
+    /// order kept from an earlier drawing?
+    pub fn can_reset_layout(&self) -> bool {
+        self.is_arranged()
+            || self.current_scene().is_some_and(|(_, sc)| {
+                self.service
+                    .as_ref()
+                    .is_some_and(|s| s.has_hint(sc.def_name()))
+            })
     }
 
     fn remember(&mut self, before: Arrangement) {
@@ -132,6 +149,7 @@ impl App {
     }
 
     pub(super) fn push_arrangement(&mut self) {
+        self.view_epoch += 1;
         if self.service.is_none() {
             return;
         }
@@ -145,7 +163,7 @@ impl App {
 
     /// Floating "undo / reset layout" buttons, shown once something has been moved.
     pub(super) fn layout_controls(&self, ui: &Ui, area: Rect, out: &mut Out) {
-        let arranged = self.is_arranged();
+        let arranged = self.can_reset_layout();
         if !arranged && !self.undo_shows_here() {
             return;
         }

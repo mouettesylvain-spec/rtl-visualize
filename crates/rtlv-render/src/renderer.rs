@@ -7,11 +7,13 @@
 use crate::camera::Camera;
 use crate::frame::{self, FrameOptions, FrameParams};
 use crate::labels::{self, Label};
+use crate::marker::{self, Marked};
 use crate::morph::{self, Snapshot};
 use crate::scene::{EdgeInst, Id, LayerRanges, RectInst, Scene, TextRun, paint, style};
 use crate::text::{ATLAS_SIZE, Face, GlyphCache, Quad};
 use crate::theme::{Rgba, Theme};
 use bytemuck::{Pod, Zeroable};
+use glam::Vec2;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
@@ -124,6 +126,10 @@ struct View {
     glyphs: Grow,
     glyph_ranges: Vec<Range<u32>>,
     hud: Range<u32>,
+    /// "New" marker overlay (current scene only): rects, and its glyphs in `glyphs`.
+    marks: Grow,
+    marks_n: u32,
+    mark_glyphs: Range<u32>,
     layers: Vec<u32>,
     /// Rubber-band rectangle (current scene only).
     band: Grow,
@@ -155,6 +161,9 @@ impl View {
             glyphs: Grow::new(device),
             glyph_ranges: Vec::new(),
             hud: 0..0,
+            marks: Grow::new(device),
+            marks_n: 0,
+            mark_glyphs: 0..0,
             layers: Vec::new(),
             band: Grow::new(device),
             band_n: 0,
@@ -352,6 +361,12 @@ pub struct Renderer {
     started: Instant,
     seen: Option<Snapshot>,
     trans: Option<(Snapshot, Instant)>,
+    /// Camera shift taken back during the running morph (a held item).
+    trans_hold: Vec2,
+    /// Last camera hold used, so that none applies twice.
+    used_hold: u64,
+    new_mark: Option<(Marked, Instant)>,
+    mark_pin: Option<f32>,
     transitions: bool,
     trans_pin: Option<f32>,
     /// Per-frame display options (forced LOD, stress mode, HUD text).
@@ -834,6 +849,10 @@ impl Renderer {
             started: Instant::now(),
             seen: None,
             trans: None,
+            trans_hold: Vec2::ZERO,
+            used_hold: 0,
+            new_mark: None,
+            mark_pin: None,
             transitions: true,
             trans_pin: None,
             options: FrameOptions::default(),
@@ -924,12 +943,36 @@ impl Renderer {
         self.trans_pin = p;
     }
 
+    /// Marks `ids` of `scene` as new: a dashed outline and a "NEW" tag at any LOD, fading out
+    /// over [`marker::MARK_SECS`] (from this call). Replaces earlier marks. The scene need not be
+    /// rendered yet; items with a stable key stay marked across later re-layouts.
+    pub fn set_new_marker(&mut self, scene: &Scene, ids: &HashSet<Id>) {
+        self.new_mark = Marked::new(scene, ids.iter().map(|i| i.0)).map(|m| (m, Instant::now()));
+        self.state_pending = true;
+    }
+
+    /// Removes the "new" marks at once.
+    pub fn clear_new_marker(&mut self) {
+        self.state_pending |= self.new_mark.take().is_some();
+    }
+
+    /// True until the frame after the marks have faded has been prepared.
+    pub fn has_new_marker(&self) -> bool {
+        self.new_mark.is_some()
+    }
+
+    /// Pins the marker age in seconds (tests/screenshots); `None` = wall clock.
+    pub fn set_marker_time(&mut self, secs: Option<f32>) {
+        self.mark_pin = secs;
+    }
+
     /// True while another frame is needed: scene morph, hand-over, hover / selection fade, wire
-    /// flow, or a state change not yet drawn. Combine with [`Camera::is_animating`].
+    /// flow, "new" marker, or a state change not yet drawn. Combine with [`Camera::is_animating`].
     pub fn is_animating(&self) -> bool {
         self.trans.is_some()
             || self.ghost_on
             || self.state_pending
+            || self.new_mark.is_some()
             || (self.flow && !self.highlight.is_empty())
     }
 
@@ -966,6 +1009,13 @@ impl Renderer {
             let old = self.last.replace(Arc::new(scene.clone()));
             let snap = self.seen.take();
             self.trans = None;
+            self.trans_hold = Vec2::ZERO;
+            let hold = cam
+                .hold()
+                .filter(|h| h.generation == scene.generation && h.seq != self.used_hold);
+            if let Some(h) = hold {
+                self.used_hold = h.seq;
+            }
             if self.transitions {
                 if linked {
                     self.previous = old;
@@ -974,6 +1024,7 @@ impl Renderer {
                 } else {
                     self.previous = None;
                     self.trans = snap.map(|s| (s, Instant::now()));
+                    self.trans_hold = hold.map_or(Vec2::ZERO, |h| h.delta);
                 }
             }
             self.seen = Some(Snapshot::of(scene));
@@ -1272,7 +1323,10 @@ impl Renderer {
             if t >= 1.0 {
                 self.trans = None;
             } else {
-                blended = Some(morph::blend(from, scene, morph::ease(t)));
+                let e = morph::ease(t);
+                blended = Some(morph::blend(from, scene, e));
+                // the camera is already at its final place: lag it with the morphing item
+                cam.target -= self.trans_hold * (1.0 - e);
             }
         }
 
@@ -1320,6 +1374,26 @@ impl Renderer {
             .as_ref()
             .map(|(s, c, _, _, label_fp)| labels::place(s, c, &label_fp.params));
 
+        // "new" marker
+        let mut marks = marker::Placed::default();
+        if let Some((m, start)) = &self.new_mark {
+            let t = self
+                .mark_pin
+                .unwrap_or_else(|| start.elapsed().as_secs_f32());
+            if t >= marker::MARK_SECS {
+                self.new_mark = None;
+            } else {
+                let edges = blended.as_ref().map_or(&scene.edges, |b| &b.edges);
+                marks = marker::place(m, scene, rects, edges, &placed, &cam, t);
+            }
+        }
+        let tag_alpha: Vec<f32> = marks
+            .rects
+            .iter()
+            .filter(|r| r.style == style::SCREEN + style::NEW_TAG)
+            .map(|r| morph::alpha_of(r.kind))
+            .collect();
+
         // text layout; if the glyph atlas fills up, start it over once
         let format = self.format;
         let text_color = move |t: &TextRun, fog: f32| {
@@ -1327,6 +1401,7 @@ impl Renderer {
         };
         let mut cache = std::mem::take(&mut self.cache);
         let mut built = (None, None);
+        let mut tag_quads: Vec<Quad> = Vec::new();
         for attempt in 0..2 {
             built.0 = overlay(&mut cache, runs, &placed, n_layers, &cam, text_color);
             built.1 = match (&ghost, &ghost_placed) {
@@ -1340,7 +1415,19 @@ impl Renderer {
                 ),
                 _ => Some(Overlay::default()),
             };
-            if (built.0.is_some() && built.1.is_some()) || attempt == 1 {
+            tag_quads.clear();
+            let size = [cam.viewport.x, cam.viewport.y];
+            let tags_ok = marks.texts.iter().all(|&at| {
+                cache.layout(
+                    Face::Semibold,
+                    marker::TAG_TEXT,
+                    marks.px,
+                    at,
+                    size,
+                    &mut tag_quads,
+                )
+            });
+            if (built.0.is_some() && built.1.is_some() && tags_ok) || attempt == 1 {
                 break;
             }
             cache.clear();
@@ -1359,7 +1446,24 @@ impl Renderer {
                 &scene.layers,
             ),
         }
-        self.upload_overlay(false, built.0.unwrap_or_default());
+        let mut main_overlay = built.0.unwrap_or_default();
+        // tag text in the background colour, one fade for the whole marker
+        let c = self.convert(theme.bg);
+        let a = tag_alpha.first().copied().unwrap_or(0.0);
+        let first = main_overlay.glyphs.len() as u32;
+        main_overlay
+            .glyphs
+            .extend(tag_quads.iter().map(|q| GlyphGpu {
+                rect: q.rect,
+                uv: q.uv,
+                color: [c[0], c[1], c[2], a],
+            }));
+        self.main.mark_glyphs = first..main_overlay.glyphs.len() as u32;
+        self.main
+            .marks
+            .write(&self.device, &self.queue, &marks.rects);
+        self.main.marks_n = marks.rects.len() as u32;
+        self.upload_overlay(false, main_overlay);
         self.main.layers = visible_layers(&fp, n_layers, blended.is_some());
         let dots = if self.options.hide_grid {
             Vec::new()
@@ -1396,7 +1500,9 @@ impl Renderer {
 
         let mut draws = (self.main.backdrop_n > 0) as u32
             + (!self.main.hud.is_empty()) as u32
-            + self.main.band_n;
+            + self.main.band_n
+            + (self.main.marks_n > 0) as u32
+            + (!self.main.mark_glyphs.is_empty()) as u32;
         let views = [Some(&self.main), self.ghost_on.then_some(&self.ghost)];
         for v in views.into_iter().flatten() {
             for &l in &v.layers {
@@ -1459,6 +1565,18 @@ impl Renderer {
             self.paint_view(pass, &self.ghost);
         }
         self.paint_view(pass, &self.main);
+        if self.main.marks_n > 0 {
+            pass.set_bind_group(0, bg, &[]);
+            pass.set_pipeline(&self.rect_pipe);
+            pass.set_vertex_buffer(0, self.main.marks.buf.slice(..));
+            pass.draw(0..6, 0..self.main.marks_n);
+        }
+        if !self.main.mark_glyphs.is_empty() {
+            pass.set_bind_group(0, bg, &[]);
+            pass.set_pipeline(&self.glyph_pipe);
+            pass.set_vertex_buffer(0, self.main.glyphs.buf.slice(..));
+            pass.draw(0..6, self.main.mark_glyphs.clone());
+        }
         if self.main.band_n > 0 {
             pass.set_bind_group(0, bg, &[]);
             pass.set_pipeline(&self.rect_pipe);

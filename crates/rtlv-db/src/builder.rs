@@ -26,6 +26,9 @@ pub struct ModuleDbBuilder {
     flow_edges: Vec<FlowEdge>,
     unresolved_conns: Vec<UnresolvedConnection>,
     connection_flags: Vec<ConnectionFlag>,
+    const_ties: Vec<ConstTie>,
+    references: Vec<Reference>,
+    references_complete: bool,
 }
 
 impl ModuleDbBuilder {
@@ -50,6 +53,9 @@ impl ModuleDbBuilder {
             flow_edges: Vec::new(),
             unresolved_conns: Vec::new(),
             connection_flags: Vec::new(),
+            const_ties: Vec::new(),
+            references: Vec::new(),
+            references_complete: false,
         };
         b.intern(""); // StrId(0) == ""
         b.def_name = b.intern(def_name);
@@ -248,6 +254,73 @@ impl ModuleDbBuilder {
         });
     }
 
+    /// Record that port `port_name` of `inst` is tied to a constant: its bits not covered by
+    /// connection slices are driven, not open.
+    pub fn add_const_tie(&mut self, inst: InstId, port_name: &str, text: &str, loc: Loc) {
+        assert!(inst.idx() < self.instances.len(), "instance must exist");
+        let (port, text) = (self.intern(port_name), self.intern(text));
+        self.const_ties.push(ConstTie {
+            inst,
+            port,
+            text,
+            loc,
+        });
+    }
+
+    pub fn span(
+        &mut self,
+        file: &str,
+        line: u32,
+        col: u32,
+        end_line: u32,
+        end_col: u32,
+    ) -> SrcSpan {
+        SrcSpan {
+            file: self.intern(file),
+            line,
+            col,
+            end_line,
+            end_col,
+        }
+    }
+
+    /// [`RefOwner::Pin`] for port `port_name` of `inst`.
+    pub fn pin_owner(&mut self, inst: InstId, port_name: &str) -> RefOwner {
+        assert!(inst.idx() < self.instances.len(), "instance must exist");
+        RefOwner::Pin {
+            inst,
+            port: self.intern(port_name),
+        }
+    }
+
+    /// Record one textual use of `net[msb:lsb]` (one call per use, no de-duplication).
+    pub fn add_reference(
+        &mut self,
+        net: NetId,
+        msb: u32,
+        lsb: u32,
+        role: RefRole,
+        owner: RefOwner,
+        span: SrcSpan,
+    ) {
+        assert!(net.idx() < self.nets.len(), "reference net must exist");
+        self.references.push(Reference {
+            net,
+            msb,
+            lsb,
+            role,
+            owner,
+            span,
+        });
+    }
+
+    /// Declare that all uses and constant tie-offs of this module have been recorded.
+    /// Without this call [`crate::Design::connectivity`] answers `Unknown`.
+    pub fn set_references_complete(&mut self) -> &mut Self {
+        self.references_complete = true;
+        self
+    }
+
     pub fn add_driver(&mut self, net: NetId, kind: DriverKind, target: u32, msb: u32, lsb: u32) {
         assert!(net.idx() < self.nets.len(), "driver net must exist");
         self.drivers.push(Driver {
@@ -333,6 +406,9 @@ impl ModuleDbBuilder {
             flow_edges: self.flow_edges,
             unresolved_conns: self.unresolved_conns,
             connection_flags: self.connection_flags,
+            const_ties: self.const_ties,
+            references: self.references,
+            references_complete: self.references_complete,
         }
     }
 }

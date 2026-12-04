@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### im_top
-module im_top (schema v3)
+module im_top (schema v4)
 key H0
 iface H1
 source <fx>/interfaces_modports/ifc.sv:35-35
@@ -36,6 +36,15 @@ cflag i3.bus InterfaceConnection 'interface instance `b0` modport `slave`'
 cflag i4.bus InterfaceConnection 'interface instance `b0` modport `monitor`'
 cflag i5.bus InterfaceConnection 'interface instance `b1` modport `master`'
 cflag i6.bus InterfaceConnection 'interface instance `b1` modport `slave`'
+refs complete
+ref n0[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:35:28-35:31
+ref n1[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:35:45-35:47
+ref n2[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:35:62-35:66
+ref n0[0:0] PinIn pin(i0.clk) <fx>/interfaces_modports/ifc.sv:36:38-36:41
+ref n0[0:0] PinIn pin(i1.clk) <fx>/interfaces_modports/ifc.sv:37:38-37:41
+ref n1[0:0] PinIn pin(i2.go) <fx>/interfaces_modports/ifc.sv:38:33-38:35
+ref n2[0:0] PinOut pin(i4.seen) <fx>/interfaces_modports/ifc.sv:40:36-40:40
+ref n1[0:0] PinIn pin(i5.go) <fx>/interfaces_modports/ifc.sv:41:40-41:42
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 InstanceOutput #4 [0:0]
@@ -45,7 +54,7 @@ REPORT InterfaceConnection inst=Some("u_mon") port=Some("bus") line=40 interface
 REPORT InterfaceConnection inst=Some("u_m1") port=Some("bus") line=41 interface instance `b1` modport `master`
 REPORT InterfaceConnection inst=Some("u_s1") port=Some("bus") line=42 interface instance `b1` modport `slave`
 ##### im_bus
-module im_bus (schema v3)
+module im_bus (schema v4)
 key H2
 iface H3
 source <fx>/interfaces_modports/ifc.sv:1-1
@@ -63,9 +72,16 @@ net 3 rdata Reg ty=3 w=16
 net 4 we Reg ty=1 w=1
 net 5 req Reg ty=1 w=1
 net 6 ack Reg ty=1 w=1
+ref n0[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:1:78-1:81
+ref n1[7:0] Decl Decl <fx>/interfaces_modports/ifc.sv:2:18-2:22
+ref n2[15:0] Decl Decl <fx>/interfaces_modports/ifc.sv:3:18-3:23
+ref n3[15:0] Decl Decl <fx>/interfaces_modports/ifc.sv:4:18-4:23
+ref n4[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:5:18-5:20
+ref n5[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:6:18-6:21
+ref n6[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:7:18-7:21
 drv n0 Port #0 [0:0]
 ##### im_bus
-module im_bus (schema v3)
+module im_bus (schema v4)
 key H4
 iface H3
 source <fx>/interfaces_modports/ifc.sv:1-1
@@ -83,9 +99,16 @@ net 3 rdata Reg ty=3 w=8
 net 4 we Reg ty=1 w=1
 net 5 req Reg ty=1 w=1
 net 6 ack Reg ty=1 w=1
+ref n0[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:1:78-1:81
+ref n1[3:0] Decl Decl <fx>/interfaces_modports/ifc.sv:2:18-2:22
+ref n2[7:0] Decl Decl <fx>/interfaces_modports/ifc.sv:3:18-3:23
+ref n3[7:0] Decl Decl <fx>/interfaces_modports/ifc.sv:4:18-4:23
+ref n4[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:5:18-5:20
+ref n5[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:6:18-6:21
+ref n6[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:7:18-7:21
 drv n0 Port #0 [0:0]
 ##### im_master
-module im_master (schema v3)
+module im_master (schema v4)
 key H5
 iface H6
 source <fx>/interfaces_modports/ifc.sv:13-13
@@ -102,6 +125,17 @@ net 3 bus.we Wire ty=1 w=1
 net 4 bus.addr Wire ty=2 w=8
 net 5 bus.wdata Wire ty=3 w=16
 net 6 bus.rdata Wire ty=3 w=16
+refs complete
+ref n0[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:13:33-13:36
+ref n1[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:13:50-13:52
+ref n0[0:0] Opaque Process(0) <fx>/interfaces_modports/ifc.sv:14:23-14:30
+ref n2[0:0] Write Process(0) <fx>/interfaces_modports/ifc.sv:15:5-15:12
+ref n1[0:0] Read Process(0) <fx>/interfaces_modports/ifc.sv:15:17-15:19
+ref n3[0:0] Write Process(0) <fx>/interfaces_modports/ifc.sv:16:5-16:11
+ref n4[7:0] Write Process(0) <fx>/interfaces_modports/ifc.sv:17:5-17:13
+ref n4[7:0] Read Process(0) <fx>/interfaces_modports/ifc.sv:17:17-17:25
+ref n5[15:0] Write Process(0) <fx>/interfaces_modports/ifc.sv:18:5-18:14
+ref n6[15:0] Read Process(0) <fx>/interfaces_modports/ifc.sv:18:18-18:27
 drv n0 Port #0 [0:0]
 drv n1 Port #1 [0:0]
 drv n2 Process #0 [0:0]
@@ -112,7 +146,7 @@ flow n1[0:0] -> n2[0:0] ProcessSeq #0
 flow n4[7:0] -> n4[7:0] ProcessSeq #0
 flow n6[15:0] -> n5[15:0] ProcessSeq #0
 ##### im_slave
-module im_slave (schema v3)
+module im_slave (schema v4)
 key H7
 iface H8
 source <fx>/interfaces_modports/ifc.sv:22-22
@@ -130,6 +164,20 @@ net 4 bus.rdata Wire ty=1 w=16
 net 5 bus.addr Wire ty=4 w=8
 net 6 bus.we Wire ty=3 w=1
 net 7 bus.wdata Wire ty=1 w=16
+refs complete
+ref n0[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:22:31-22:34
+ref n1[63:0] Decl Decl <fx>/interfaces_modports/ifc.sv:23:22-23:25
+ref n0[0:0] Opaque Process(0) <fx>/interfaces_modports/ifc.sv:24:23-24:30
+ref n2[0:0] Write Process(0) <fx>/interfaces_modports/ifc.sv:25:5-25:12
+ref n3[0:0] Read Process(0) <fx>/interfaces_modports/ifc.sv:25:18-25:25
+ref n4[15:0] Write Process(0) <fx>/interfaces_modports/ifc.sv:26:5-26:14
+ref n1[63:0] Read Process(0) <fx>/interfaces_modports/ifc.sv:26:18-26:36
+ref n5[1:0] Read Process(0) <fx>/interfaces_modports/ifc.sv:26:22-26:35
+ref n1[63:0] Write Process(0) <fx>/interfaces_modports/ifc.sv:27:28-27:46
+ref n5[1:0] Read Process(0) <fx>/interfaces_modports/ifc.sv:27:32-27:45
+ref n7[15:0] Read Process(0) <fx>/interfaces_modports/ifc.sv:27:50-27:59
+ref n3[0:0] Control Process(0) <fx>/interfaces_modports/ifc.sv:27:9-27:16
+ref n6[0:0] Control Process(0) <fx>/interfaces_modports/ifc.sv:27:20-27:26
 drv n0 Port #0 [0:0]
 drv n1 Process #0 [63:0]
 drv n2 Process #0 [0:0]
@@ -144,7 +192,7 @@ flow n7[15:0] -> n1[63:0] ProcessSeq #0
 REPORT DynamicIndex inst=None port=None line=26 non-constant element select: whole object used
 REPORT DynamicIndex inst=None port=None line=27 non-constant element select: whole object used
 ##### im_mon
-module im_mon (schema v3)
+module im_mon (schema v4)
 key H9
 iface H10
 source <fx>/interfaces_modports/ifc.sv:31-31
@@ -156,6 +204,12 @@ net 0 bus Port ty=0 w=1
 net 1 seen Port ty=1 w=1
 net 2 bus.req Wire ty=1 w=1
 net 3 bus.ack Wire ty=1 w=1
+refs complete
+ref n0[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:31:31-31:34
+ref n1[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:31:49-31:53
+ref n1[0:0] Write Assign(0) <fx>/interfaces_modports/ifc.sv:32:10-32:14
+ref n2[0:0] Read Assign(0) <fx>/interfaces_modports/ifc.sv:32:17-32:24
+ref n3[0:0] Read Assign(0) <fx>/interfaces_modports/ifc.sv:32:27-32:34
 drv n0 Port #0 [0:0]
 drv n1 Assign #0 [0:0]
 flow n2[0:0] -> n1[0:0] Assign #0
