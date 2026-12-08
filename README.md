@@ -9,6 +9,62 @@ synthetic ones, on Linux under WSL2. Large real designs and other desktops are u
 
 ![Main view](docs/handoffs/img/t9b-main-dark.png)
 
+## Features
+
+The clips below were recorded from the real window on the `mini_riscv` fixture with the app's own
+scripted driver (`--script`). Click a clip for the MP4.
+
+### Semantic zoom through the hierarchy
+
+Zoom in until a module's text is readable and keep going to enter it. `Backspace` or the breadcrumb goes
+back up, `F` fits, and `Ctrl+K` opens the search.
+
+[![Zooming into the hierarchy](docs/media/navigate.gif)](docs/media/navigate.mp4)
+
+### Live editing: the diagram follows your saves
+
+Save a source file and the view rebuilds in place. Additions are marked **NEW**, and the **+N items**
+chip frames them. If a half-written edit would remove instances or nets, the update is held back: the
+last good view stays and the problems list points at the errors. Once the file builds, the view jumps
+to the edited place. See [Update on save](#update-on-save) and [Following your edits](#following-your-edits).
+
+[![Live editing](docs/media/live-edit.gif)](docs/media/live-edit.mp4)
+
+### Signal panel: code and trace
+
+Click a wire, pin or net to highlight it through the hierarchy. **Code** lists every declaration,
+driver, reader and pin connection with its source line. **Drivers and loads** is the trace, optionally
+extended downstream through logic. See [The signal panel](#the-signal-panel).
+
+[![Signal trace](docs/media/signal-trace.gif)](docs/media/signal-trace.mp4)
+
+### Issues: unconnected and unused signals
+
+Markers on the canvas flag open, undriven or unread items. The **Issues** tab lists them for the module
+or for the whole design, and clicking one goes to it. See [Unconnected items](#unconnected-items).
+
+[![Issues list](docs/media/issues.gif)](docs/media/issues.mp4)
+
+### Bundles, suggestions and conventions
+
+Related signals are drawn as one thick bundle. The app suggests groupings based on similar port names,
+and you can preview one before accepting it into your workspace or user conventions. The **Conventions**
+window manages your rules and the built-in bus presets (APB, AHB, AXI and others). See
+[Naming conventions](#naming-conventions).
+
+[![Bundles and conventions](docs/media/bundles.gif)](docs/media/bundles.mp4)
+
+### Also
+
+- **Editor integration:** open any source line in VS Code, Neovim or a custom command. The Neovim and
+  VS Code plugins tell the viewer where your cursor is ([Editor plugins](#editor-plugins)).
+- **Movable blocks** with undo, saved per project; the layout stays stable across edits and expanded
+  bundles.
+- **Optional C++ slang helper** for much faster parsing of large designs
+  ([below](#the-faster-slang-helper-optional)).
+- **Incremental, cached builds**, one database per module; the `rtlv` command line tool builds and
+  inspects them.
+
 ## Requirements
 
 - Rust 1.89 or newer (edition 2024)
