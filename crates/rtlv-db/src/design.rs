@@ -46,6 +46,9 @@ pub struct DesignIndex {
     pub schema_version: u32,
     pub slang_version: String,
     pub roots: Vec<RootEntry>,
+    /// Testbench database file next to `index.json` (schema v5), absent without UVM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub testbench: Option<String>,
 }
 
 impl DesignIndex {
@@ -60,7 +63,14 @@ impl DesignIndex {
                     key: k.to_hex(),
                 })
                 .collect(),
+            testbench: None,
         }
+    }
+
+    /// List `testbench.rtlvdb` in the index.
+    pub fn with_testbench(mut self) -> Self {
+        self.testbench = Some(crate::tb::TESTBENCH_FILE.to_owned());
+        self
     }
 
     /// Write atomically (tmp + rename).
@@ -317,6 +327,17 @@ impl Design {
 
     pub fn index(&self) -> &DesignIndex {
         &self.index
+    }
+
+    /// Load the testbench database listed in `index.json`, if any.
+    pub fn testbench(&self) -> Result<Option<crate::tb::TbDb>, DesignError> {
+        let Some(name) = &self.index.testbench else {
+            return Ok(None);
+        };
+        if name.is_empty() || name.contains(['/', '\\']) || name == ".." {
+            return Err(DesignError::Index(format!("bad testbench file `{name}`")));
+        }
+        Ok(Some(crate::tb::TbDb::open(self.dir.join(name))?))
     }
 
     pub fn roots(&self) -> &[(String, ModuleKey)] {

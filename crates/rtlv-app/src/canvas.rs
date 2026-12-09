@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use rtlv_render::{Id, Theme};
 use rtlv_scene::{IdTarget, ModuleScene};
 
+pub use crate::shown::Shown;
 pub use crate::view::Target;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,10 +64,10 @@ pub struct ViewInfo {
 
 pub trait CanvasBackend {
     /// A new focus scene replaces the previous one (the camera flies or stays).
-    fn set_scene(&mut self, scene: Arc<ModuleScene>);
+    fn set_scene(&mut self, scene: Shown);
     /// A new version of what is shown (live update): go to `frame`, or without one keep the
     /// nearest surviving item where it is.
-    fn update_scene(&mut self, scene: Arc<ModuleScene>, _frame: Option<&Target>) {
+    fn update_scene(&mut self, scene: Shown, _frame: Option<&Target>) {
         self.set_scene(scene);
     }
     /// Mark these items of the current scene as new; the marker fades. Empty removes it.
@@ -78,6 +79,10 @@ pub trait CanvasBackend {
     fn set_theme(&mut self, theme: &Theme);
     /// Animate the camera to the item.
     fn fly_to(&mut self, id: Id);
+    /// Show the item within its scene at a readable zoom (the whole scene when readable).
+    fn reveal(&mut self, id: Id) {
+        self.fly_to(id);
+    }
     /// Items drawn with the trace highlight (replaces the previous set; empty clears).
     fn set_highlight(&mut self, ids: HashSet<Id>);
     /// Items drawn as selected besides the single selection (multi-selection, previews).
@@ -90,7 +95,7 @@ pub trait CanvasBackend {
         None
     }
     /// The scene as currently shown (differs from the one set while an item is dragged).
-    fn shown_scene(&self) -> Option<Arc<ModuleScene>> {
+    fn shown_scene(&self) -> Option<Shown> {
         None
     }
     /// The item under the pointer.
@@ -120,6 +125,8 @@ pub struct FakeState {
     pub selection: Option<Id>,
     pub dark: Option<bool>,
     pub flies: Vec<Id>,
+    /// Items revealed in their scene.
+    pub reveals: Vec<Id>,
     pub highlight: HashSet<Id>,
     pub marked: HashSet<Id>,
     pub enterable: HashSet<Id>,
@@ -139,20 +146,23 @@ pub struct FakeState {
     pub commands: Vec<CanvasCmd>,
     /// Events returned by the next `show`.
     pub queued: Vec<CanvasEvent>,
+    /// Focus component of the testbench scene shown (`None`: an RTL module).
+    pub testbench: Option<String>,
 }
 
 #[derive(Clone, Default)]
 pub struct FakeCanvas(pub Arc<Mutex<FakeState>>);
 
 impl CanvasBackend for FakeCanvas {
-    fn set_scene(&mut self, scene: Arc<ModuleScene>) {
+    fn set_scene(&mut self, scene: Shown) {
         let mut s = self.0.lock().unwrap();
         s.scenes += 1;
         // like the real canvas: ids of the old scene mean nothing in the new one
         s.highlight.clear();
-        s.boxes = child_boxes(&scene).into_iter().map(|b| b.1).collect();
+        s.boxes = scene.boxes().into_iter().map(|b| b.1).collect();
+        s.testbench = scene.tb().map(|t| t.path.clone());
     }
-    fn update_scene(&mut self, scene: Arc<ModuleScene>, frame: Option<&Target>) {
+    fn update_scene(&mut self, scene: Shown, frame: Option<&Target>) {
         self.set_scene(scene);
         let mut s = self.0.lock().unwrap();
         s.updates += 1;
@@ -181,6 +191,9 @@ impl CanvasBackend for FakeCanvas {
     }
     fn fly_to(&mut self, id: Id) {
         self.0.lock().unwrap().flies.push(id);
+    }
+    fn reveal(&mut self, id: Id) {
+        self.0.lock().unwrap().reveals.push(id);
     }
     fn set_highlight(&mut self, ids: HashSet<Id>) {
         self.0.lock().unwrap().highlight = ids;
@@ -229,8 +242,8 @@ pub struct ListCanvas {
 }
 
 impl CanvasBackend for ListCanvas {
-    fn set_scene(&mut self, scene: Arc<ModuleScene>) {
-        self.boxes = child_boxes(&scene);
+    fn set_scene(&mut self, scene: Shown) {
+        self.boxes = scene.boxes();
         self.selection = None;
     }
     fn set_selection(&mut self, id: Option<Id>) {
@@ -273,7 +286,7 @@ mod gpu {
     /// Per-frame data handed to the paint callback. The `Renderer` itself lives in egui-wgpu's
     /// callback resources (it needs the device owned by eframe).
     struct Frame {
-        scene: Arc<ModuleScene>,
+        scene: Shown,
         camera: Camera,
         theme: Theme,
         size_px: (u32, u32),
@@ -299,7 +312,7 @@ mod gpu {
                 r.set_selection_set(&self.marked);
                 r.prepare(
                     self.size_px,
-                    &self.scene.render_scene,
+                    self.scene.render_scene(),
                     &self.camera,
                     &self.theme,
                 );
@@ -549,11 +562,11 @@ mod gpu {
     }
 
     impl CanvasBackend for RenderCanvas {
-        fn set_scene(&mut self, scene: Arc<ModuleScene>) {
+        fn set_scene(&mut self, scene: Shown) {
             self.forget_ids();
             self.view.set_scene(scene);
         }
-        fn update_scene(&mut self, scene: Arc<ModuleScene>, frame: Option<&Target>) {
+        fn update_scene(&mut self, scene: Shown, frame: Option<&Target>) {
             self.forget_ids();
             self.view.update_scene(scene, frame);
         }
@@ -570,7 +583,7 @@ mod gpu {
                 if ids.is_empty() {
                     r.clear_new_marker();
                 } else {
-                    r.set_new_marker(&scene.render_scene, &ids);
+                    r.set_new_marker(scene.render_scene(), &ids);
                 }
             }
         }
@@ -601,7 +614,7 @@ mod gpu {
                 at(world[0] + world[2], world[1] + world[3]),
             ))
         }
-        fn shown_scene(&self) -> Option<Arc<ModuleScene>> {
+        fn shown_scene(&self) -> Option<Shown> {
             self.view.scene().cloned()
         }
         fn set_theme(&mut self, theme: &Theme) {
@@ -609,6 +622,9 @@ mod gpu {
         }
         fn fly_to(&mut self, id: Id) {
             self.view.fly_to(id);
+        }
+        fn reveal(&mut self, id: Id) {
+            self.view.reveal(id);
         }
         fn is_dragging(&self) -> bool {
             self.view.is_dragging()
@@ -716,5 +732,113 @@ mod gpu {
         fn hud(&self) -> String {
             self.stats.clone()
         }
+    }
+}
+
+/// The app's canvas: while the testbench view is shown, what the RTL code paths tell the
+/// canvas about their (hidden) module scene is dropped; the testbench view talks to the canvas
+/// itself through [`Gated::tb`]. Camera commands, drawing and queries always pass.
+pub struct Gated {
+    inner: Box<dyn CanvasBackend>,
+    muted: bool,
+}
+
+impl Gated {
+    pub fn new(inner: Box<dyn CanvasBackend>) -> Gated {
+        Gated {
+            inner,
+            muted: false,
+        }
+    }
+    /// Drop RTL scene updates (the testbench view is shown).
+    pub fn mute(&mut self, on: bool) {
+        self.muted = on;
+    }
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+    /// The canvas itself, for the testbench view.
+    pub fn tb(&mut self) -> &mut dyn CanvasBackend {
+        &mut *self.inner
+    }
+}
+
+impl CanvasBackend for Gated {
+    fn set_scene(&mut self, scene: Shown) {
+        if !self.muted {
+            self.inner.set_scene(scene);
+        }
+    }
+    fn update_scene(&mut self, scene: Shown, frame: Option<&Target>) {
+        if !self.muted {
+            self.inner.update_scene(scene, frame);
+        }
+    }
+    fn mark_new(&mut self, ids: HashSet<Id>) {
+        if !self.muted {
+            self.inner.mark_new(ids);
+        }
+    }
+    fn frame(&mut self, target: &Target) {
+        if !self.muted {
+            self.inner.frame(target);
+        }
+    }
+    fn set_selection(&mut self, id: Option<Id>) {
+        if !self.muted {
+            self.inner.set_selection(id);
+        }
+    }
+    fn set_theme(&mut self, theme: &Theme) {
+        self.inner.set_theme(theme);
+    }
+    fn fly_to(&mut self, id: Id) {
+        if !self.muted {
+            self.inner.fly_to(id);
+        }
+    }
+    fn reveal(&mut self, id: Id) {
+        if !self.muted {
+            self.inner.reveal(id);
+        }
+    }
+    fn set_highlight(&mut self, ids: HashSet<Id>) {
+        if !self.muted {
+            self.inner.set_highlight(ids);
+        }
+    }
+    fn set_marked(&mut self, ids: HashSet<Id>) {
+        if !self.muted {
+            self.inner.set_marked(ids);
+        }
+    }
+    fn set_enterable(&mut self, ids: HashSet<Id>) {
+        if !self.muted {
+            self.inner.set_enterable(ids);
+        }
+    }
+    fn screen_rect(&self, world: [f32; 4]) -> Option<egui::Rect> {
+        self.inner.screen_rect(world)
+    }
+    fn shown_scene(&self) -> Option<Shown> {
+        self.inner.shown_scene()
+    }
+    fn hovered(&self) -> Option<Id> {
+        self.inner.hovered()
+    }
+    fn is_dragging(&self) -> bool {
+        self.inner.is_dragging()
+    }
+    fn command(&mut self, cmd: CanvasCmd) {
+        self.inner.command(cmd);
+    }
+    fn show(&mut self, ui: &mut egui::Ui) -> Vec<CanvasEvent> {
+        self.inner.show(ui)
+    }
+    fn hud(&self) -> String {
+        self.inner.hud()
+    }
+    fn view_info(&self) -> Option<ViewInfo> {
+        self.inner.view_info()
     }
 }

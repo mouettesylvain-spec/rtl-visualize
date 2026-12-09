@@ -77,6 +77,13 @@ pub struct Session {
     pub markers: bool,
     /// The signal panel shows drivers and loads rather than the code.
     pub trace_rows: bool,
+    /// The testbench view is shown instead of the RTL one (ADR-0013).
+    pub testbench: bool,
+    /// Focus and selected component of the testbench view (full paths, `uvm_test_top...`).
+    pub tb_focus: String,
+    pub tb_selection: Option<String>,
+    /// The test chosen in the test picker.
+    pub uvm_test: Option<String>,
 }
 
 impl Default for Session {
@@ -99,6 +106,10 @@ impl Default for Session {
             follow: true,
             markers: true,
             trace_rows: false,
+            testbench: false,
+            tb_focus: String::new(),
+            tb_selection: None,
+            uvm_test: None,
         }
     }
 }
@@ -162,6 +173,8 @@ pub struct SearchEntry {
     pub select: bool,
     /// The net (of the module at `path`) a net hit stands for: it is highlighted.
     pub net: Option<u32>,
+    /// A testbench component (full path); `path` is unused then.
+    pub component: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -232,6 +245,8 @@ pub enum Effect {
     Search(String),
     /// Trace and highlight this net of the module at the path.
     HighlightNet(NodePath, u32),
+    /// Show this testbench component (search hit): its parent's view, selected.
+    RevealComponent(String),
     SceneOptions {
         raw: bool,
         show_globals: bool,
@@ -483,6 +498,10 @@ impl AppState {
                 save = false;
                 if let Some(e) = self.search.results.get(self.search.sel).cloned() {
                     self.search.open = false;
+                    if let Some(c) = e.component {
+                        fx.push(Effect::RevealComponent(c));
+                        return fx;
+                    }
                     let sub = if e.select {
                         Action::Reveal(e.path.clone())
                     } else if e.net.is_some() && e.path == *self.focus() {
@@ -657,6 +676,7 @@ mod tests {
             path: path.to_vec(),
             select,
             net: None,
+            component: None,
         }
     }
 

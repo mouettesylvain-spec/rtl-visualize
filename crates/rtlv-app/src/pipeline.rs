@@ -493,6 +493,7 @@ fn hit_entry(h: &Hit) -> SearchEntry {
         path: h.hier.insts.iter().map(|i| i.0).collect(),
         select: matches!(h.kind, HitKind::Instance | HitKind::Module) && !h.hier.insts.is_empty(),
         net: h.net.filter(|_| h.kind == HitKind::Net).map(|n| n.0),
+        component: None,
     }
 }
 

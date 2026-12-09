@@ -16,3 +16,4 @@ rtlv-frontend = { path = "../rtlv-frontend" }
 tempfile = "3"
 png = "=0.17.16"
 glam = "=0.29.3"
+insta = "1"

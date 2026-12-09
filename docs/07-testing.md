@@ -26,3 +26,7 @@
 - `examples/issue_report.rs` dumps the Issues list (`--refs`: with references) of a built design for checks against the sources.
 - Environment-gated tests (`RTLV_CVA6_INDEX`, `RTLV_IBEX_INDEX`, `RTLV_IBEX_SRC`) pass without running when unset.
 - Tests that spawn processes must not assume that a socket or pipe closed in a parallel test is gone at once: a child between fork and exec still holds it.
+
+## UVM (ADR-0013)
+- `tests/fixtures/uvm_apb` (README: expected tree per test). UVM-dependent tests need `RTLV_UVM_HOME` (UVM 1.2) and pass without running when unset, like the slang skip. `scripts/uvm_spike.sh` measures the slang cost.
+- Overlay and dump parsing are tested with committed dump files; a real simulator is never needed in CI. Manual: Questa/VCS run with `uvm/rtlv_uvm_dump.sv` compared with `print_topology`.

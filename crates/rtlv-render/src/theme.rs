@@ -3,6 +3,18 @@
 
 pub type Rgba = [f32; 4];
 
+/// Testbench component kinds in the order of [`Theme::tb_kind`] (and of the badges).
+pub const TB_KINDS: [&str; 10] = [
+    "TEST", "ENV", "AGT", "DRV", "MON", "SQR", "SB", "SUB", "FIFO", "COMP",
+];
+
+/// Fraction of the kind colour in a kind badge's fill (`style::CHIP` with a kind token; the
+/// shader uses the same mix).
+pub fn badge_fill(t: &Theme, c: Rgba) -> Rgba {
+    let k = 0.12 + 0.06 * t.light;
+    std::array::from_fn(|i| t.surface[i] + (c[i] - t.surface[i]) * k)
+}
+
 /// sRGB hex (0xRRGGBB) to a straight-alpha sRGB colour. The renderer outputs sRGB values
 /// directly to a non-sRGB surface, so blending happens in gamma space (predictable).
 pub const fn hex(c: u32) -> Rgba {
@@ -38,6 +50,9 @@ pub struct Theme {
     pub wire_dim: Rgba,
     pub accent: [Rgba; 8],
     pub bundle_accents: [Rgba; 4],
+    /// Testbench component kinds (ADR-0013), indexed like [`TB_KINDS`]: card accent, badge
+    /// text and swatch. AA (4.5:1) as text on the surface, the background and a badge.
+    pub tb_kind: [Rgba; 10],
     pub select: Rgba,
     pub hover: Rgba,
     /// Glow colour of trace-result highlight sets (distinct from select and hover).
@@ -73,6 +88,18 @@ impl Theme {
                 hex(0xf48fc4),
             ],
             bundle_accents: [hex(0xf9a03f), hex(0x4cc2ff), hex(0x4fdc9a), hex(0xb79bff)],
+            tb_kind: [
+                hex(0xc4a7ff),
+                hex(0x8fa0ff),
+                hex(0x2dd4bf),
+                hex(0xfb923c),
+                hex(0x4cc2ff),
+                hex(0xf5c451),
+                hex(0x6ee7a0),
+                hex(0xf48fc4),
+                hex(0xbef264),
+                hex(0xb4bccc),
+            ],
             select: hex(0x8b9cff),
             hover: hex(0xbcc6ff),
             highlight: hex(0xff4fd0),
@@ -107,6 +134,18 @@ impl Theme {
                 hex(0xbb2d79),
             ],
             bundle_accents: [hex(0xc25e08), hex(0x0477b8), hex(0x118a55), hex(0x7449d6)],
+            tb_kind: [
+                hex(0x6d28d9),
+                hex(0x3f4fc4),
+                hex(0x0d6b63),
+                hex(0xa5420a),
+                hex(0x0b5f8f),
+                hex(0x7f5408),
+                hex(0x13703a),
+                hex(0xa82869),
+                hex(0x47700d),
+                hex(0x4f5767),
+            ],
             select: hex(0x4f46e5),
             hover: hex(0x6a6ee8),
             highlight: hex(0xc4127f),
@@ -150,6 +189,7 @@ impl Theme {
             wire_dim: l(a.wire_dim, b.wire_dim),
             accent: std::array::from_fn(|i| l(a.accent[i], b.accent[i])),
             bundle_accents: std::array::from_fn(|i| l(a.bundle_accents[i], b.bundle_accents[i])),
+            tb_kind: std::array::from_fn(|i| l(a.tb_kind[i], b.tb_kind[i])),
             select: l(a.select, b.select),
             hover: l(a.hover, b.hover),
             highlight: l(a.highlight, b.highlight),
@@ -302,6 +342,13 @@ mod tests {
         }
         // the "!" of the warning marker is cut out in the surface colour
         assert!(contrast_ratio(t.warn_marker(), t.surface) >= 3.0);
+        // testbench kinds: badge text on its tinted chip, name-sized text on cards and frame
+        for (i, c) in t.tb_kind.iter().enumerate() {
+            let k = TB_KINDS[i];
+            for under in [t.bg, t.surface, t.surface_alt, t.frame, badge_fill(t, *c)] {
+                assert!(contrast_ratio(*c, under) >= 4.5, "{} tb_kind {k}", t.name);
+            }
+        }
         // "new" marker: outline against bg, tag text (bg colour) on it
         assert!(
             contrast_ratio(t.new_marker(), t.bg) >= 4.5,

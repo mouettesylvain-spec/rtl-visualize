@@ -1,6 +1,7 @@
 // rtlv-slang: the AST-JSON subset of slang's own driver (tools/driver/slang_main.cpp,
 // MIT, Michael Popoloski) with the same flow, diagnostics and exit codes, writing
 // compact JSON. Wide integers are elided by elide.cpp (ADR-0010).
+#include <algorithm>
 #include <fmt/format.h>
 #include <fstream>
 #include <iostream>
@@ -8,6 +9,8 @@
 #include "slang/analysis/AnalysisManager.h"
 #include "slang/ast/ASTSerializer.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/Expression.h"
+#include "slang/ast/symbols/AttributeSymbol.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
 #include "slang/driver/Driver.h"
 #include "slang/text/Json.h"
@@ -21,7 +24,8 @@ using namespace slang::driver;
 namespace {
 
 /// Bump when the command line or the JSON the frontend relies on changes.
-constexpr int RtlvProtocol = 1;
+/// 2 (T33): `--rtlv-skip-package NAME`; package names in `--ast-json-scope`.
+constexpr int RtlvProtocol = 2;
 
 std::ostream& openOutput(const std::string& fileName, std::ofstream& file) {
     if (fileName == "-")
@@ -31,9 +35,64 @@ std::ostream& openOutput(const std::string& fileName, std::ofstream& file) {
     return file;
 }
 
+using SkipSet = std::vector<std::string>;
+
+bool skipped(const Symbol& member, const SkipSet& skip) {
+    return member.kind == SymbolKind::Package &&
+           std::find(skip.begin(), skip.end(), member.name) != skip.end();
+}
+
+/// The root or a compilation unit as ASTSerializer writes it (ASTSerializer.cpp, the
+/// symbol branch of `visit`), with the packages in `skip` left out of `members`.
+void serializeFiltered(ASTSerializer& serializer, Compilation& compilation, const Symbol& symbol,
+                       const SkipSet& skip, bool includeSourceInfo) {
+    serializer.startObject();
+    serializer.write("name", symbol.name);
+    serializer.write("kind", toString(symbol.kind));
+    if (includeSourceInfo && symbol.location && symbol.location != SourceLocation::NoLocation) {
+        if (auto sm = compilation.getSourceManager()) {
+            serializer.write("source_file", sm->getFileName(symbol.location));
+            serializer.write("source_line", sm->getLineNumber(symbol.location));
+            serializer.write("source_column", sm->getColumnNumber(symbol.location));
+        }
+    }
+    serializer.write("addr", uintptr_t(&symbol));
+
+    auto attributes = compilation.getAttributes(symbol);
+    if (!attributes.empty()) {
+        serializer.startArray("attributes");
+        for (auto attr : attributes)
+            serializer.serialize(*attr);
+        serializer.endArray();
+    }
+
+    auto& scope = *symbol.as_if<Scope>();
+    if (!scope.empty()) {
+        serializer.startArray("members");
+        for (auto& member : scope.members()) {
+            if (skipped(member, skip))
+                continue;
+            if (member.kind == SymbolKind::CompilationUnit)
+                serializeFiltered(serializer, compilation, member, skip, includeSourceInfo);
+            else
+                serializer.serialize(member, /* inMembersArray */ true);
+        }
+
+        auto& ddm = compilation.getDefaultDisableMap();
+        if (auto it = ddm.find(&scope); it != ddm.end()) {
+            serializer.startObject();
+            serializer.write("kind", "defaultDisable"sv);
+            serializer.write("expr", *it->second);
+            serializer.endObject();
+        }
+        serializer.endArray();
+    }
+    serializer.endObject();
+}
+
 void printASTJson(Compilation& compilation, const std::string& fileName,
-                  const std::vector<std::string>& scopes, bool includeSourceInfo,
-                  bool detailedTypes) {
+                  const std::vector<std::string>& scopes, const SkipSet& skip,
+                  bool includeSourceInfo, bool detailedTypes) {
     std::ofstream fileStream;
     std::ostream& out = openOutput(fileName, fileStream);
 
@@ -49,7 +108,11 @@ void printASTJson(Compilation& compilation, const std::string& fileName,
     if (scopes.empty()) {
         serializer.startObject();
         serializer.writeProperty("design");
-        serializer.serialize(compilation.getRoot());
+        if (skip.empty())
+            serializer.serialize(compilation.getRoot());
+        else
+            serializeFiltered(serializer, compilation, compilation.getRoot(), skip,
+                              includeSourceInfo);
         writer.flushTo(out);
 
         serializer.writeProperty("definitions");
@@ -63,7 +126,11 @@ void printASTJson(Compilation& compilation, const std::string& fileName,
     }
     else {
         for (auto& scopeName : scopes) {
-            if (auto sym = compilation.getRoot().lookupName(scopeName)) {
+            const Symbol* sym = compilation.getRoot().lookupName(scopeName);
+            // stock slang resolves instance paths only; a package is looked up by name
+            if (!sym)
+                sym = compilation.getPackage(scopeName);
+            if (sym) {
                 serializer.serialize(*sym);
                 writer.flushTo(out);
             }
@@ -126,6 +193,11 @@ int driverMain(int argc, char** argv) {
                            "given hierarchical paths",
                            "<path>");
 
+        std::vector<std::string> skipPackages;
+        driver.cmdLine.add("--rtlv-skip-package", skipPackages,
+                           "Leave the package with this name out of the AST JSON (rtlv)",
+                           "<name>");
+
         std::optional<bool> includeSourceInfo;
         driver.cmdLine.add("--ast-json-source-info", includeSourceInfo,
                            "When dumping AST to JSON, include source line and file information");
@@ -186,8 +258,8 @@ int driverMain(int argc, char** argv) {
 
             if (astJsonFile) {
                 TimeTraceScope timeScope("astSerialization"sv, ""sv);
-                printASTJson(*compilation, *astJsonFile, astJsonScopes, includeSourceInfo == true,
-                             detailedTypes == true);
+                printASTJson(*compilation, *astJsonFile, astJsonScopes, skipPackages,
+                             includeSourceInfo == true, detailedTypes == true);
             }
             return ok;
         };

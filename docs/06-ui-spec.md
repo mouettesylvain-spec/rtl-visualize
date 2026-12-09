@@ -32,3 +32,7 @@ Update on save with non-blocking status/error banner; last good view kept per AD
 Dive-on-zoom needs readable text; tall blocks need extra scroll (hint); leaf modules never auto-dive.
 Panels never blank to "loading" while refreshing content they already show. Conventions window per ADR-0012.
 Signal panel (ADR-0011): tabs Code (default) and Drivers and loads. Right panel has an Issues tab (module or design); View toggles unconnected markers.
+
+## Testbench view (ADR-0013)
+Tree: a "Testbench" root with a test picker (remembered) next to the RTL tops; breadcrumb from `uvm_test_top`. Info panel for a component: class (declared and effective), kind, base chain, override, condition, source + Open in editor, ports with connections (click: go there), vif binding with "Show in RTL"; RTL interface instances bound to components list them with jump back. Search (Ctrl+K) includes components. Flags `--uvm DIR`, `--uvm-test NAME`, `--uvm-topology FILE` (watched; status strip says source, time and number of differences). Live editing, follow edits and moved blocks work as for modules (keyed by path).
+Tests: test switch, vif jump both ways, overlay load/reload/remove, search a component, live edit adds an agent (NEW marker).

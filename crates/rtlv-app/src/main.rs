@@ -88,8 +88,13 @@ fn main() -> eframe::Result {
             app.custom_frame = own_frame;
             app.set_watch(!opts.no_watch);
             app.set_notify_dir(rtlv_cli::ipc::default_dir());
+            app.set_uvm(opts.uvm.clone());
+            app.set_uvm_test(opts.uvm_test.clone());
             if let Some(src) = source {
                 app.start(&cc.egui_ctx, src);
+            }
+            if opts.uvm_topology.is_some() {
+                app.set_uvm_topology(opts.uvm_topology.clone());
             }
             Ok(match script {
                 Some(steps) => Box::new(Driven::new(app, steps)) as Box<dyn eframe::App>,

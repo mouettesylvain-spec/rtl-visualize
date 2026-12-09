@@ -11,6 +11,7 @@ mod panels;
 mod search;
 mod select;
 mod suggest;
+mod testbench;
 mod trace;
 mod window;
 
@@ -119,6 +120,8 @@ enum Cmd {
     IssueScope(bool),
     Issue(Arc<Issue>),
     ClearIssue,
+    /// The testbench view's panels.
+    Tb(testbench::TbCmd),
 }
 
 /// Form state of the rule editor (strings as typed).
@@ -263,7 +266,7 @@ struct Out {
 
 pub struct App {
     pub state: AppState,
-    canvas: Box<dyn CanvasBackend>,
+    canvas: crate::canvas::Gated,
     service: Option<Service>,
     build_rx: Option<Receiver<BuildMsg>>,
     cache: Cache,
@@ -335,6 +338,8 @@ pub struct App {
     issues: issues::IssueView,
     /// A code entry whose item is to be framed once its module is shown.
     pending_jump: Option<Jump>,
+    /// The testbench view (ADR-0013).
+    tb: testbench::Tb,
 }
 
 impl App {
@@ -345,7 +350,7 @@ impl App {
     ) -> App {
         App {
             state: AppState::new(session),
-            canvas,
+            canvas: crate::canvas::Gated::new(canvas),
             service: None,
             build_rx: None,
             cache: Cache::default(),
@@ -395,6 +400,7 @@ impl App {
             sources: SourceContext::default(),
             issues: Default::default(),
             pending_jump: None,
+            tb: Default::default(),
         }
     }
 
@@ -664,6 +670,9 @@ impl App {
     /// Scene item named `port` (of the focus module) or `instance.port`; an instance name alone
     /// gives its box.
     pub fn find_item(&self, name: &str) -> Option<Id> {
+        if self.testbench_shown() {
+            return self.tb_find_item(name);
+        }
         let (_, sc) = self.cache.scene.as_ref()?;
         let design = self.design()?;
         let key = design.module_chain(&sc.hier).ok()?.last().copied()??;
@@ -739,13 +748,17 @@ impl App {
 
     /// A scene is on screen and no background work is outstanding.
     pub fn is_ready(&self) -> bool {
-        self.build_rx.is_none()
-            && !self.live_pending()
-            && self
-                .cache
+        let shown = if self.testbench_shown() {
+            self.tb_scene().is_some()
+        } else {
+            self.cache
                 .scene
                 .as_ref()
                 .is_some_and(|(p, _)| p == self.state.focus())
+        };
+        self.build_rx.is_none()
+            && !self.live_pending()
+            && shown
             && self.service.as_ref().is_some_and(Service::is_idle)
     }
 
@@ -862,6 +875,7 @@ impl App {
         self.marked = None;
         let conv = self.editor.effective();
         self.conventions = Some(conv.clone());
+        let tb_of = design.clone();
         let mut svc = Service::spawn(design, self.state.session.root, conv, Some(ctx.clone()));
         svc.send(Req::Expanded(self.expand_set()));
         svc.send(Req::Arrangement(self.layout.arrangement.clone()));
@@ -872,6 +886,7 @@ impl App {
             .state
             .update(Action::BuildDone("design attached".into()));
         self.apply(fx);
+        self.tb_load(&tb_of, None);
     }
 
     pub fn service_mut(&mut self) -> Option<&mut Service> {
@@ -898,6 +913,24 @@ impl App {
     // ------------------------------------------------------------ dispatch
 
     pub fn dispatch(&mut self, a: Action) {
+        if self.testbench_shown() {
+            match &a {
+                Action::Up => return self.tb_up(),
+                Action::Select(None) => return self.tb_select(None),
+                Action::Reveal(_)
+                | Action::Dive(_)
+                | Action::Breadcrumb(_)
+                | Action::SwitchRoot(_)
+                | Action::Select(Some(_)) => self.leave_testbench(),
+                Action::SearchAccept => {
+                    let s = &self.state.search;
+                    if s.results.get(s.sel).is_some_and(|e| e.component.is_none()) {
+                        self.leave_testbench();
+                    }
+                }
+                _ => {}
+            }
+        }
         if matches!(
             a,
             Action::Select(_)
@@ -988,6 +1021,7 @@ impl App {
                         self.send(Req::Scene(f));
                     }
                 }
+                Effect::RevealComponent(p) => self.tb_reveal(&p),
                 Effect::HighlightNet(p, net) => {
                     self.close_trace();
                     self.pending_net = Some((p, net));
@@ -1056,6 +1090,7 @@ impl App {
         self.handle_responses(resps);
         self.pump_live();
         self.poll_launches();
+        self.poll_overlay();
     }
 
     /// Apply a message from the build thread (public so tests can inject failures).
@@ -1156,7 +1191,16 @@ impl App {
                         self.canvas.set_highlight(ids);
                     }
                 }
-                Resp::Search(q, hits) => self.dispatch(Action::SearchResults(q, hits)),
+                Resp::Search(q, hits) => {
+                    let mut tb = self.tb_hits(&q);
+                    let hits = if self.testbench_shown() {
+                        tb.extend(hits);
+                        tb
+                    } else {
+                        hits.into_iter().chain(tb).collect()
+                    };
+                    self.dispatch(Action::SearchResults(q, hits))
+                }
                 Resp::Suggest(p, d) => {
                     self.cache.suggestions.insert(p, d);
                 }
@@ -1233,7 +1277,7 @@ impl App {
         if self.cache.scene.as_ref().is_some_and(|s| s.0 != p) {
             self.clear_new();
         }
-        self.canvas.set_scene(sc.clone());
+        self.canvas.set_scene(sc.clone().into());
         let enterable = self.enterable(&sc);
         self.canvas.set_enterable(enterable);
         let lit = if self.trace.is_none() {
@@ -1350,6 +1394,9 @@ impl App {
     }
 
     fn canvas_event(&mut self, ev: CanvasEvent) {
+        if self.testbench_shown() {
+            return self.tb_canvas_event(ev);
+        }
         let Some((fp, sc)) = self.cache.scene.clone() else {
             return;
         };
@@ -1501,6 +1548,7 @@ impl App {
         self.info_rect = Some(info.response.rect);
         // between the side panels, under the canvas
         self.live_panels(ctx, &mut out);
+        self.tb_strip(ctx, &mut out);
         if self.trace.is_some() {
             egui::TopBottomPanel::bottom("trace")
                 .frame(panels::side_frame(&t))
@@ -1602,6 +1650,7 @@ impl App {
             Cmd::IssueScope(design) => self.set_issue_scope(design),
             Cmd::Issue(i) => self.focus_issue((*i).clone()),
             Cmd::ClearIssue => self.clear_issue(),
+            Cmd::Tb(c) => self.tb_cmd(c),
             Cmd::OpenSource(file, line, col) => self.open_in_editor(&file, line, col),
             Cmd::ChooseEditor(k) => self.choose_editor(k),
             Cmd::PreviewSuggestion(s) => self.preview_suggestion(s),
@@ -1647,10 +1696,15 @@ impl App {
     /// [`App::find_item`]), as the canvas last showed it.
     pub fn item_screen_rect(&self, name: &str) -> Option<egui::Rect> {
         let id = self.find_item(name)?;
+        self.id_screen_rect(id)
+    }
+
+    /// Screen rectangle of item `id` of the scene on screen.
+    pub fn id_screen_rect(&self, id: Id) -> Option<egui::Rect> {
         let sc = self
             .canvas
             .shown_scene()
-            .or_else(|| Some(self.cache.scene.as_ref()?.1.clone()))?;
+            .or_else(|| Some(self.cache.scene.as_ref()?.1.clone().into()))?;
         let world = sc
             .movable()
             .iter()
@@ -1658,7 +1712,7 @@ impl App {
             .map(|m| m.2)
             .or_else(|| {
                 let mut b: Option<[f32; 4]> = None;
-                for q in sc.render_scene.rects.iter().filter(|q| q.id == id.0) {
+                for q in sc.render_scene().rects.iter().filter(|q| q.id == id.0) {
                     let [x, y, w, h] = q.rect;
                     let u = b.map_or([x, y, x + w, y + h], |b| {
                         [b[0].min(x), b[1].min(y), b[2].max(x + w), b[3].max(y + h)]
@@ -1675,7 +1729,9 @@ impl App {
         let wants_kb = ctx.wants_keyboard_input();
         let tracing = self.trace.is_some();
         let issue = self.has_issue_focus();
-        let selection = self.state.selection().cloned();
+        let tb = self.testbench_shown();
+        let tb_sel = tb && self.tb_selection().is_some();
+        let selection = self.state.selection().cloned().filter(|_| !tb);
         let dialog = self.dialog.is_some();
         let picked = !self.picked.is_empty() || self.previews.pinned.is_some();
         ctx.input_mut(|i| {
@@ -1719,14 +1775,16 @@ impl App {
                     out.close_trace = true;
                 } else if issue {
                     out.cmds.push(Cmd::ClearIssue);
-                } else if selection.is_some() {
+                } else if selection.is_some() || tb_sel {
                     out.actions.push(Action::Select(None));
                 }
             }
-            if i.consume_key(Modifiers::NONE, Key::Enter)
-                && let Some(s) = &selection
-            {
-                out.actions.push(Action::Dive(s.clone()));
+            if i.consume_key(Modifiers::NONE, Key::Enter) {
+                if let Some(s) = &selection {
+                    out.actions.push(Action::Dive(s.clone()));
+                } else if tb_sel {
+                    out.cmds.push(Cmd::Tb(testbench::TbCmd::DiveSelected));
+                }
             }
             for (key, cmd) in [
                 (Key::F, CanvasCmd::Fit),

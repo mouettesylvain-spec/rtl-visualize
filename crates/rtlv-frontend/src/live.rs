@@ -10,18 +10,19 @@
 
 use crate::ast::{AstJson, Body, Member};
 use crate::build::{Built, ChildInfo, Shared};
+use crate::design::testbench_bytes;
 use crate::diag::{Diagnostic, Severity};
 use crate::guard::{Breach, Limits};
 use crate::incremental::{content_hash, frontend_tag, unique_tmp, write_atomic};
 use crate::inputs::{Inputs, Plan, Request};
 use crate::proc::{CancelToken, RunError, run_limited};
-use crate::runner::{SlangConfig, run_diagnostics, stopped_message};
+use crate::runner::{SlangConfig, helper_args, run_diagnostics, stopped_message};
 use crate::sanitize::sanitize;
 use crate::toolchain::{LocateError, Toolchain, crash, failed_notice, info};
 use crate::utf8;
 use crate::watch::{Scan, Snapshot, WatchSet, scan};
 use rayon::prelude::*;
-use rtlv_db::{DesignIndex, ModuleKey, SCHEMA_VERSION, module_file};
+use rtlv_db::{DesignIndex, ModuleKey, SCHEMA_VERSION, TESTBENCH_FILE, module_file};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -110,6 +111,8 @@ pub struct LiveBuild {
     pub dropped_tops: Vec<String>,
     pub watch: WatchSet,
     pub slang: SlangInfo,
+    /// `testbench.rtlvdb` of the generation, when the design has a UVM testbench.
+    pub testbench: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +193,9 @@ struct Summary {
     diagnostics: Vec<Diagnostic>,
     dropped_tops: Vec<String>,
     slang: SlangInfo,
+    /// Content hash of `testbench.rtlvdb`, if there is one.
+    #[serde(default)]
+    testbench: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -233,6 +239,8 @@ struct Computed {
     summary: Summary,
     /// File content per entry of `summary.modules`.
     bytes: Vec<Vec<u8>>,
+    /// Content of `testbench.rtlvdb`.
+    testbench: Option<Vec<u8>>,
     quality: Quality,
     stale: bool,
     inputs: Option<Inputs>,
@@ -401,7 +409,7 @@ impl LiveBuilder {
     }
 
     fn rescan(&mut self) {
-        let s = scan(&self.opts.config);
+        let s = scan(&self.opts.config.with_uvm());
         let headers = s.headers();
         self.watch = s.watch_set(
             headers
@@ -544,6 +552,7 @@ impl LiveBuilder {
             .collect::<Result<Vec<_>, Fail>>()?;
         Ok(LiveBuild {
             generation,
+            testbench: s.testbench.as_ref().map(|_| dir.join(TESTBENCH_FILE)),
             index_path: dir.join("index.json"),
             dir,
             quality,
@@ -599,7 +608,12 @@ impl LiveBuilder {
             .iter()
             .filter_map(|(n, k)| Some((n.as_str(), ModuleKey::from_hex(k)?)))
             .collect();
-        DesignIndex::new(&c.summary.slang.version, &roots)
+        let mut index = DesignIndex::new(&c.summary.slang.version, &roots);
+        if let Some(tb) = &c.testbench {
+            std::fs::write(tmp.path().join(TESTBENCH_FILE), tb)?;
+            index = index.with_testbench();
+        }
+        index
             .write_to(tmp.path().join("index.json"))
             .map_err(|e| Fail::new(FailureKind::Io, e.to_string()))?;
         #[cfg(unix)]
@@ -661,6 +675,10 @@ fn unchanged(root: &Path, m: &Manifest, request: &Request) -> bool {
     let dir = generation_dir(root, m.generation);
     m.inputs.verify(request).is_ok()
         && dir.join("index.json").is_file()
+        && std::fs::read(dir.join(TESTBENCH_FILE))
+            .ok()
+            .map(|b| content_hash(&b))
+            == m.summary.testbench
         && m.summary.modules.par_iter().all(|r| {
             std::fs::read(dir.join(format!("{}.rtlvdb", r.key)))
                 .is_ok_and(|b| content_hash(&b) == r.file_hash)
@@ -684,7 +702,8 @@ fn run_slang(slang: &Path, config: &SlangConfig, cancel: &CancelToken) -> Result
     let mut config = config.clone();
     config.extra_args.push("--Mall".into());
     config.extra_args.push(mall.to_string_lossy().into_owned());
-    let args = config.argv(&json);
+    let mut args = helper_args(slang, &config);
+    args.extend(config.argv(&json));
     let out = run_limited(slang, &args, cancel, Limits::from_env(), true).map_err(|e| match e {
         RunError::Cancelled => Fail::cancelled(),
         RunError::Spawn(e) => Fail::new(
@@ -851,7 +870,7 @@ fn parse_utf8(json: &[u8]) -> Result<AstJson, ParseError> {
 /// write into the cache.
 fn compute(job: Job) -> Result<Outcome, Fail> {
     let cancel = &job.cancel;
-    let mut config = job.config.clone();
+    let mut config = job.config.with_uvm();
     let mut base = scan(&config);
     if !base.allows_use_before_declare {
         config.extra_args.push(ALLOW_USE.into());
@@ -1116,6 +1135,8 @@ fn compute(job: Job) -> Result<Outcome, Fail> {
     let mut seen = HashSet::new();
     diagnostics.retain(|d| seen.insert((d.file.clone(), d.line, d.col, d.msg.clone())));
     let (modules, bytes) = design.modules.into_iter().unzip();
+    // a half-edited testbench keeps what could be read
+    let testbench = testbench_bytes(&ast).unwrap_or(None);
     Ok(Outcome::Built(Box::new(Computed {
         summary: Summary {
             modules,
@@ -1123,8 +1144,10 @@ fn compute(job: Job) -> Result<Outcome, Fail> {
             diagnostics,
             dropped_tops: dropped,
             slang,
+            testbench: testbench.as_deref().map(content_hash),
         },
         bytes,
+        testbench,
         quality,
         stale,
         inputs,

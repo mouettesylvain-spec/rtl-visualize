@@ -16,9 +16,15 @@ usage: rtlv <command> [args]
 
 commands:
   build <FILE>... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP --cache DIR [--gc]
-        incremental build into DIR (prints build statistics)
+        [--uvm DIR]
+        incremental build into DIR (prints build statistics); --uvm: UVM sources (default
+        $RTLV_UVM_HOME), added when the sources use UVM
   inspect <DIR|index.json> [PATH]
         print module info, parameters and ports (PATH: dotted instance path, default: roots)
+  uvm-tree <DIR|index.json> [--test NAME] [--topology FILE]
+        print the UVM component tree of the testbench built into DIR (default test: the
+        run_test(\"NAME\") literal, else the first concrete test class), with a simulator topology dump
+        laid over it
   notify --file FILE [--line N] [--nvim-server ADDR] [--show]
         tell the running viewer that watches FILE where you are (for editor plugins; does
         nothing and succeeds when there is none)
@@ -61,6 +67,7 @@ fn run(args: &[OsString]) -> Result<(), Fail> {
         }
         "build" => build(&strings(rest)?),
         "inspect" => inspect(&strings(rest)?),
+        "uvm-tree" => uvm_tree(&strings(rest)?),
         "notify" => notify(&strings(rest)?),
         "view" => view(rest),
         other => Err(Fail::Usage(format!("unknown command `{other}`"))),
@@ -88,7 +95,7 @@ struct BuildArgs {
 fn parse_build(args: &[String]) -> Result<BuildArgs, Fail> {
     let (mut files, mut filelists, mut incdirs, mut defines) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    let (mut top, mut cache, mut gc) = (None, None, false);
+    let (mut top, mut cache, mut gc, mut uvm) = (None, None, false, None);
     let mut it = args.iter();
     let need = |it: &mut std::slice::Iter<String>, f: &str| {
         it.next()
@@ -109,6 +116,7 @@ fn parse_build(args: &[String]) -> Result<BuildArgs, Fail> {
             "--top" => top = Some(need(&mut it, "--top")?),
             "--cache" => cache = Some(PathBuf::from(need(&mut it, "--cache")?)),
             "--gc" => gc = true,
+            "--uvm" => uvm = Some(PathBuf::from(need(&mut it, "--uvm")?)),
             s if s.starts_with('-') => return Err(Fail::Usage(format!("unknown option `{s}`"))),
             _ => files.push(PathBuf::from(a)),
         }
@@ -127,6 +135,7 @@ fn parse_build(args: &[String]) -> Result<BuildArgs, Fail> {
             incdirs,
             defines,
             top: Some(top),
+            uvm,
             ..Default::default()
         },
         cache,
@@ -303,6 +312,71 @@ fn print_module(d: &Design, key: &rtlv_db::ModuleKey, path: &str) -> Result<(), 
     Ok(())
 }
 
+// ------------------------------------------------------------------ uvm-tree
+
+fn uvm_tree(args: &[String]) -> Result<(), Fail> {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let (mut dir, mut test, mut topology) = (None, None, None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut need = |f: &str| {
+            it.next()
+                .cloned()
+                .ok_or_else(|| Fail::Usage(format!("{f} needs a value")))
+        };
+        match a.as_str() {
+            "--test" => test = Some(need("--test")?),
+            "--topology" => topology = Some(PathBuf::from(need("--topology")?)),
+            s if s.starts_with('-') => return Err(Fail::Usage(format!("unknown option `{s}`"))),
+            _ => {
+                if dir.replace(PathBuf::from(a)).is_some() {
+                    return Err(Fail::Usage("too many arguments".into()));
+                }
+            }
+        }
+    }
+    let dir = dir.ok_or_else(|| Fail::Usage("uvm-tree needs a design directory".into()))?;
+    let index = if dir.is_dir() {
+        dir.join("index.json")
+    } else {
+        dir
+    };
+    if !index.exists() {
+        return Err(Fail::Run(format!(
+            "no design at {} (index.json not found)",
+            index.display()
+        )));
+    }
+    let d = Design::open(&index)
+        .map_err(|e| Fail::Run(format!("cannot open design {}: {e}", index.display())))?;
+    let tb = d
+        .testbench()
+        .map_err(|e| Fail::Run(format!("cannot read the testbench: {e}")))?;
+    let dump = match &topology {
+        Some(f) => Some(
+            rtlv_db::TopologyDump::read(f)
+                .map_err(|e| Fail::Run(format!("{}: {e}", f.display())))?,
+        ),
+        None => None,
+    };
+    if tb.is_none() && dump.is_none() {
+        return Err(Fail::Run(format!(
+            "no UVM testbench in {} (build with UVM sources, or give --topology)",
+            index.display()
+        )));
+    }
+    let (tree, src) =
+        rtlv_cli::uvm::load_tree(tb.as_ref(), test.as_deref(), dump.as_ref()).map_err(Fail::Run)?;
+    let shown = topology
+        .as_deref()
+        .zip(dump.as_ref().map(|d| d.test.as_str()));
+    print!("{}", rtlv_cli::uvm::tree_text(&tree, src, shown));
+    Ok(())
+}
+
 // ------------------------------------------------------------------ notify
 
 fn parse_notify(args: &[String]) -> Result<Notice, Fail> {
@@ -436,6 +510,13 @@ mod tests {
         assert_eq!(a.cfg.top.as_deref(), Some("t"));
         assert!(a.gc);
         assert_eq!(a.cfg.defines.len(), 2);
+        assert_eq!(a.cfg.uvm, None);
+        let u = parse_build(&s("a.sv --top t --cache c --uvm /opt/uvm")).unwrap();
+        assert_eq!(u.cfg.uvm, Some(PathBuf::from("/opt/uvm")));
+        assert!(matches!(
+            parse_build(&s("a.sv --top t --cache c --uvm")),
+            Err(Fail::Usage(_))
+        ));
         assert!(matches!(
             parse_build(&s("a.sv --cache c")),
             Err(Fail::Usage(_))

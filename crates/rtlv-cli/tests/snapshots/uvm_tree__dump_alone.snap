@@ -1,0 +1,40 @@
+---
+source: crates/rtlv-cli/tests/uvm_tree.rs
+expression: t
+---
+test override_test (simulator dump)
+overlay topology_override_test.json: test override_test, no static testbench to compare
+uvm_test_top  override_test  TEST  [sim only]
+  env  apb_env  COMP  [sim only]
+    master  apb_agent  COMP  [sim only]
+      drv  apb_err_driver  COMP  [sim only]
+        .seq_item_port  SeqItem Port  [sim only]
+      mon  apb_monitor  COMP  [sim only]
+        .ap  Analysis Port  [sim only]
+      sqr  apb_sequencer  COMP  [sim only]
+        .seq_item_export  SeqItem Imp  [sim only]
+    sb  apb_scoreboard  COMP  [sim only]
+      .item_imp  Analysis Imp  [sim only]
+    slave_0  apb_agent  COMP  [sim only]
+      drv  apb_err_driver  COMP  [sim only]
+        .seq_item_port  SeqItem Port  [sim only]
+      mon  apb_monitor  COMP  [sim only]
+        .ap  Analysis Port  [sim only]
+      sqr  apb_sequencer  COMP  [sim only]
+        .seq_item_export  SeqItem Imp  [sim only]
+    slave_1  apb_agent  COMP  [sim only]
+      drv  apb_err_driver  COMP  [sim only]
+        .seq_item_port  SeqItem Port  [sim only]
+      mon  apb_monitor  COMP  [sim only]
+        .ap  Analysis Port  [sim only]
+      sqr  apb_sequencer  COMP  [sim only]
+        .seq_item_export  SeqItem Imp  [sim only]
+    snoop  apb_agent  COMP  [sim only]
+      mon  apb_monitor  COMP  [sim only]
+        .ap  Analysis Port  [sim only]
+connections:
+  uvm_test_top.env.master.drv.seq_item_port -> uvm_test_top.env.master.sqr.seq_item_export  SeqItem (data flows back)  [sim only]
+  uvm_test_top.env.master.mon.ap -> uvm_test_top.env.sb.item_imp  Analysis  [sim only]
+  uvm_test_top.env.slave_0.drv.seq_item_port -> uvm_test_top.env.slave_0.sqr.seq_item_export  SeqItem (data flows back)  [sim only]
+  uvm_test_top.env.slave_1.drv.seq_item_port -> uvm_test_top.env.slave_1.sqr.seq_item_export  SeqItem (data flows back)  [sim only]
+  uvm_test_top.env.snoop.mon.ap -> uvm_test_top.env.sb.item_imp  Analysis  [sim only]

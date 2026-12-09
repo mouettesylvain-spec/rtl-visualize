@@ -102,6 +102,53 @@ impl LayoutHint {
         out
     }
 
+    /// The order of a layout whose nodes are named `names` (by layout node id); `pin(node,
+    /// output port)` names the source pin of a long wire.
+    pub(crate) fn of_named(
+        names: &[String],
+        pin: impl Fn(u32, u32) -> Option<String>,
+        order: &OrderHint,
+    ) -> LayoutHint {
+        LayoutHint {
+            nodes: order
+                .nodes
+                .iter()
+                .filter_map(|(&i, &o)| Some((names.get(i as usize)?.clone(), o)))
+                .collect(),
+            wires: order
+                .wires
+                .iter()
+                .filter_map(|(&(n, port, k), &y)| {
+                    Some(((names.get(n as usize)?.clone(), pin(n, port)?, k), y))
+                })
+                .collect(),
+        }
+    }
+
+    /// The hint for a layout of nodes named `names`; `pins` lists `(node, output port, name)`.
+    pub(crate) fn resolve_named(&self, names: &[String], pins: &[(u32, u32, String)]) -> OrderHint {
+        let mut out = OrderHint::default();
+        for (ni, name) in names.iter().enumerate() {
+            if let Some(&o) = self.nodes.get(name) {
+                out.nodes.insert(ni as u32, o);
+            }
+        }
+        let mut by_name: HashMap<(&str, &str), (u32, u32)> = HashMap::new();
+        for (n, port, pin) in pins {
+            if let Some(name) = names.get(*n as usize) {
+                by_name
+                    .entry((name.as_str(), pin.as_str()))
+                    .or_insert((*n, *port));
+            }
+        }
+        for ((node, pin, k), &y) in &self.wires {
+            if let Some(&(n, port)) = by_name.get(&(node.as_str(), pin.as_str())) {
+                out.wires.insert((n, port, *k), y);
+            }
+        }
+        out
+    }
+
     /// Content hash (part of the layout cache key).
     pub(crate) fn digest(&self) -> [u8; 16] {
         blake3::hash(format!("{self:?}").as_bytes()).as_bytes()[..16]

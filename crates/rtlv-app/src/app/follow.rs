@@ -15,7 +15,7 @@ use rtlv_render::Id;
 use rtlv_scene::SceneChanges;
 
 use super::{App, Cmd, Out, live::Live, live::LiveAction};
-use crate::canvas::{CanvasCmd, Target};
+use crate::canvas::{CanvasBackend, CanvasCmd, Target};
 use crate::follow::{Hint, ModSource, Texts, definition_at, first_in, locate, texts};
 use crate::live::{Built, Tops};
 use crate::pipeline::{Service, Update};

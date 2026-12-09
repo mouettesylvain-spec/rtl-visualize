@@ -11,7 +11,7 @@ use rtlv_render::{Id, Theme};
 use rtlv_scene::{DesignIssues, Issue, ModuleIssues, ModuleScene, Severity};
 
 use super::{App, Cmd, Out};
-use crate::canvas::Target;
+use crate::canvas::{CanvasBackend, Target};
 use crate::state::{Action, NodePath};
 use crate::theme::color;
 use crate::widgets::{clipped_text, dim, row};

@@ -8,6 +8,9 @@ mod hash;
 mod io;
 mod model;
 mod refs;
+mod tb;
+mod tb_resolve;
+mod topology;
 mod trace;
 
 pub use builder::ModuleDbBuilder;
@@ -22,7 +25,16 @@ pub use refs::{
     Connectivity, ConnectivityReport, DriverSource, InstanceRefs, NetIssue, NetIssueKind, OpenPin,
     SignalNet, SignalRefs,
 };
+pub use tb::*;
+pub use tb_resolve::{
+    ComponentTree, NodeStatus, OverrideInfo, Presence, ResolveError, SrcLoc, TEST_TOP, TreeEdge,
+    TreeIssue, TreeNode, TreePort, VifBinding, resolve_testbench, uvm_glob_match,
+};
+pub use topology::{
+    DumpComponent, DumpPort, DumpRole, TOPOLOGY_FORMAT, TOPOLOGY_VERSION, TopologyDump,
+    TopologyError, overlay, runtime_port_name, tree_from_dump,
+};
 pub use trace::{EndpointKind, Trace, TraceEndpoint, TraceNet, TraceOptions};
 
 /// On-disk schema version; bump on any layout change.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 6;

@@ -150,7 +150,7 @@ pub fn place(
         *b = Some(b.map_or(r.rect, |b| union(b, r.rect)));
     }
     for e in edges.iter().filter(|e| is_on(e.id) && is_wire(e.id)) {
-        if e.shape != seg::ARC {
+        if e.shape & seg::MASK != seg::ARC {
             wires[e.id as usize].push(segment_box(e));
         }
     }

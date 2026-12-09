@@ -251,7 +251,7 @@ impl Em {
     }
 }
 
-fn key(parts: &[&str]) -> u64 {
+pub(crate) fn key(parts: &[&str]) -> u64 {
     let mut h = blake3::Hasher::new();
     for p in parts {
         h.update(p.as_bytes());

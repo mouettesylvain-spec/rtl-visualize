@@ -3,12 +3,11 @@
 //! to repaint) is testable headless.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
+use crate::shown::{ItemClass, Shown};
 use glam::Vec2;
 use rtlv_render::camera::{DIVE_IN_FRAC, FIT_FILL, GO_UP_FRAC};
 use rtlv_render::{Camera, Id, Transition};
-use rtlv_scene::{IdTarget, ModuleScene};
 
 use crate::canvas::{CanvasCmd, CanvasEvent, ViewInfo};
 
@@ -85,8 +84,8 @@ pub struct Target {
 /// The world rectangle to frame: the whole module if its text is comfortably readable as a whole
 /// ([`DIVE_MIN_ZOOM`]; the new items in their context), else the new items with their surroundings if that is readable, else as many
 /// of the new items as fit readably, boxes first.
-fn readable_rect(cam: &Camera, scene: &ModuleScene, target: &Target) -> Option<[f32; 4]> {
-    let rs = &scene.render_scene;
+fn readable_rect(cam: &Camera, scene: &Shown, target: &Target) -> Option<[f32; 4]> {
+    let rs = scene.render_scene();
     // a hair of tolerance: the zoom is clamped to exactly this value
     let least = rs.legible_zoom * cam.pixels_per_point() * 0.999;
     let readable = |r: [f32; 4]| cam.frame_zoom(rs, r) >= least;
@@ -101,9 +100,9 @@ fn readable_rect(cam: &Camera, scene: &ModuleScene, target: &Target) -> Option<[
         .items
         .iter()
         .filter_map(|id| {
-            let class = match scene.ids.get(*id) {
-                Some(IdTarget::Module { .. }) => 0,
-                Some(IdTarget::Port { .. } | IdTarget::Bundle { .. }) => 1,
+            let class = match scene.class(*id) {
+                ItemClass::Box => 0,
+                ItemClass::Pin => 1,
                 _ => 2,
             };
             Some((class, rs.bounds_of(&HashSet::from([*id]))?))
@@ -133,8 +132,8 @@ fn readable_rect(cam: &Camera, scene: &ModuleScene, target: &Target) -> Option<[
 }
 
 /// The child box of the focus module under the screen position `px`.
-fn child_at(scene: &ModuleScene, cam: &Camera, px: Vec2) -> Option<(Id, [f32; 4])> {
-    let rs = &scene.render_scene;
+fn child_at(scene: &Shown, cam: &Camera, px: Vec2) -> Option<(Id, [f32; 4])> {
+    let rs = scene.render_scene();
     let p = cam.unproject(px);
     rs.modules[rs.root()]
         .children
@@ -202,7 +201,7 @@ impl HoverGate {
 /// Camera and input state of one canvas.
 #[derive(Default)]
 pub struct View {
-    scene: Option<Arc<ModuleScene>>,
+    scene: Option<Shown>,
     camera: Option<Camera>,
     size_px: [u32; 2],
     ppp: f32,
@@ -211,6 +210,8 @@ pub struct View {
     /// The module was too large to open readably as a whole.
     cropped: bool,
     pending_fly: Option<Id>,
+    /// A reveal asked for before the camera existed.
+    pending_reveal: Option<Id>,
     /// Sign of the wheel / pinch gesture still being applied (zoom-driven dive and up).
     zoom_dir: i8,
     zoom_cursor: Vec2,
@@ -241,8 +242,8 @@ enum Follow {
 
 /// Fit for the first view of a module. A module too large to read as a whole is shown at its
 /// readable zoom with the inputs (left) side in view; returns `true` in that case.
-fn open_view(cam: &mut Camera, scene: &ModuleScene) -> bool {
-    let rs = &scene.render_scene;
+fn open_view(cam: &mut Camera, scene: &Shown) -> bool {
+    let rs = scene.render_scene();
     if cam.fit_legible(rs) {
         return false;
     }
@@ -273,7 +274,7 @@ enum Drag {
     Pan,
     /// A box or boundary tag follows the pointer; the shown scene is a live copy of `base`.
     Item {
-        base: Arc<ModuleScene>,
+        base: Shown,
         key: String,
         start: [f32; 2],
         grab: Vec2,
@@ -287,7 +288,7 @@ enum Drag {
 }
 
 /// The draggable item (box or boundary tag) under the world point `p`.
-pub fn movable_at(scene: &ModuleScene, p: Vec2) -> Option<(&str, Id, [f32; 4])> {
+pub fn movable_at(scene: &Shown, p: Vec2) -> Option<(&str, Id, [f32; 4])> {
     scene
         .movable()
         .iter()
@@ -298,14 +299,12 @@ pub fn movable_at(scene: &ModuleScene, p: Vec2) -> Option<(&str, Id, [f32; 4])> 
 
 /// CPU hit test (used when there is no GPU picking): a port or wire within `slack` world units,
 /// otherwise the box or tag containing the point.
-pub fn pick_at(scene: &ModuleScene, p: Vec2, slack: f32) -> Option<Id> {
+pub fn pick_at(scene: &Shown, p: Vec2, slack: f32) -> Option<Id> {
     let near = scene.select_in_rect([p.x - slack, p.y - slack, 2.0 * slack, 2.0 * slack]);
-    let pin = near.iter().copied().find(|id| {
-        !matches!(
-            scene.ids.get(*id),
-            Some(rtlv_scene::IdTarget::Net { .. } | rtlv_scene::IdTarget::Edge { .. })
-        )
-    });
+    let pin = near
+        .iter()
+        .copied()
+        .find(|id| scene.class(*id) != ItemClass::Wire);
     pin.or_else(|| movable_at(scene, p).map(|m| m.1))
         .or_else(|| near.first().copied())
 }
@@ -319,7 +318,7 @@ fn rect_centre(r: [f32; 4]) -> Vec2 {
 }
 
 impl View {
-    pub fn scene(&self) -> Option<&Arc<ModuleScene>> {
+    pub fn scene(&self) -> Option<&Shown> {
         self.scene.as_ref()
     }
 
@@ -342,7 +341,7 @@ impl View {
             zoom: c.zoom / c.pixels_per_point(),
             target: c.target.into(),
             fit_zoom: self.scene.as_ref().map_or(0.0, |s| {
-                let s = &s.render_scene;
+                let s = s.render_scene();
                 c.fit_zoom(s.modules[s.root()].rect) / c.pixels_per_point()
             }),
             animating: c.is_animating(),
@@ -356,7 +355,7 @@ impl View {
         let c = self.camera.as_ref()?;
         let s = self.scene.as_ref()?;
         Some(ViewKey {
-            scene: Arc::as_ptr(s) as usize,
+            scene: s.ptr(),
             target: [c.target.x.to_bits(), c.target.y.to_bits()],
             zoom: c.zoom.to_bits(),
             size: self.size_px,
@@ -365,11 +364,12 @@ impl View {
 
     /// A new focus scene: the camera flies there from the current view (dive / rise), stays put
     /// when only the layout of the same module changed, and fades in otherwise.
-    pub fn set_scene(&mut self, scene: Arc<ModuleScene>) {
+    pub fn set_scene(&mut self, scene: Shown) {
         let old = self.scene.replace(scene.clone());
         self.nav_since = None;
         self.zoom_dir = 0;
         self.pending_fly = None;
+        self.pending_reveal = None;
         self.enterable.clear();
         self.armed = None;
         let zoomed_up = std::mem::take(&mut self.zooming_up);
@@ -379,7 +379,7 @@ impl View {
         let (Some(cam), Some(old)) = (self.camera.as_mut(), old) else {
             return;
         };
-        let how = cam.transition(&old.render_scene, &scene.render_scene);
+        let how = cam.transition(old.render_scene(), scene.render_scene());
         match how {
             Transition::Reshape => {}
             _ => self.came_up = zoomed_up,
@@ -397,7 +397,7 @@ impl View {
             Transition::Reshape => match self.follow {
                 Follow::Free => {}
                 Follow::Open => self.cropped = open_view(cam, &scene),
-                Follow::Full => cam.fit(&scene.render_scene),
+                Follow::Full => cam.fit(scene.render_scene()),
             },
         }
     }
@@ -409,7 +409,7 @@ impl View {
 
     /// A new version of what is shown (live update). With a `frame` target the camera goes
     /// there; without one the surviving item nearest the centre stays where it is on screen.
-    pub fn update_scene(&mut self, scene: Arc<ModuleScene>, frame: Option<&Target>) {
+    pub fn update_scene(&mut self, scene: Shown, frame: Option<&Target>) {
         let (Some(cam), Some(old)) = (self.camera.as_mut(), self.scene.clone()) else {
             self.set_scene(scene);
             return;
@@ -418,13 +418,14 @@ impl View {
         self.nav_since = None;
         self.zoom_dir = 0;
         self.pending_fly = None;
+        self.pending_reveal = None;
         self.enterable.clear();
         self.armed = None;
         self.zooming_up = false;
         if matches!(self.drag, Drag::Item { .. }) {
             self.drag = Drag::None;
         }
-        let (old, new) = (&old.render_scene, &scene.render_scene);
+        let (old, new) = (old.render_scene(), scene.render_scene());
         let hold = match frame {
             None => cam.nearest_survivor(old, new),
             Some(_) => None,
@@ -459,11 +460,57 @@ impl View {
         let Some(rect) = readable_rect(cam, sc, target) else {
             return;
         };
-        if cam.frame_rect(&sc.render_scene, rect) {
+        if cam.frame_rect(sc.render_scene(), rect) {
             self.follow = Follow::Free;
             self.zoom_dir = 0;
             self.armed = None;
         }
+    }
+
+    /// Show the item in the context of its scene: the whole scene when it is readable as a
+    /// whole, else the readable zoom centred on the item as far as the scene's edges allow (so
+    /// its title shows when the item is near it). Never a close-up of the item.
+    pub fn reveal(&mut self, id: Id) {
+        let (Some(cam), Some(sc)) = (self.camera.as_mut(), self.scene.as_ref()) else {
+            self.pending_reveal = Some(id);
+            return;
+        };
+        let rs = sc.render_scene();
+        let Some(r) = rs.bounds_of(&HashSet::from([id])) else {
+            return;
+        };
+        self.zoom_dir = 0;
+        self.armed = None;
+        if cam.fit_legible(rs) {
+            self.cropped = false;
+            self.follow = Follow::Free;
+            return;
+        }
+        let whole = rs.modules[rs.root()].rect;
+        let zoom = rs.legible_zoom * cam.pixels_per_point();
+        let visible = cam.viewport / zoom;
+        let axis = |lo: f32, len: f32, item: f32, vis: f32| {
+            if len <= vis {
+                lo + len * 0.5
+            } else {
+                item.clamp(lo + vis * 0.5, lo + len - vis * 0.5)
+            }
+        };
+        let c = rect_centre(r);
+        let centre = Vec2::new(
+            axis(whole[0], whole[2], c.x, visible.x),
+            axis(whole[1], whole[3], c.y, visible.y),
+        );
+        // a rectangle whose fit is exactly the readable zoom
+        let size = cam.viewport * (FIT_FILL / zoom);
+        cam.fit_rect([
+            centre.x - size.x * 0.5,
+            centre.y - size.y * 0.5,
+            size.x,
+            size.y,
+        ]);
+        self.cropped = true;
+        self.follow = Follow::Free;
     }
 
     pub fn fly_to(&mut self, id: Id) {
@@ -471,7 +518,7 @@ impl View {
             self.pending_fly = Some(id);
             return;
         };
-        let rs = &sc.render_scene;
+        let rs = sc.render_scene();
         let Some(m) = rs.module_of(id).filter(|m| *m != rs.root()) else {
             return;
         };
@@ -493,7 +540,7 @@ impl View {
         let view = [size_px[0] as f32, size_px[1] as f32];
         match self.camera.as_mut() {
             None => {
-                let mut cam = Camera::with_pixels_per_point(&scene.render_scene, view, ppp);
+                let mut cam = Camera::with_pixels_per_point(scene.render_scene(), view, ppp);
                 // entrance: settle into the fitted view
                 cam.zoom *= 0.9;
                 self.cropped = open_view(&mut cam, &scene);
@@ -501,6 +548,9 @@ impl View {
                 self.follow = Follow::Open;
                 if let Some(id) = self.pending_fly.take() {
                     self.fly_to(id);
+                }
+                if let Some(id) = self.pending_reveal.take() {
+                    self.reveal(id);
                 }
             }
             Some(cam) if changed => {
@@ -511,7 +561,7 @@ impl View {
                     if still {
                         // nothing in flight: the picture tracks the window edge exactly
                         let mut fresh =
-                            Camera::with_pixels_per_point(&scene.render_scene, view, ppp);
+                            Camera::with_pixels_per_point(scene.render_scene(), view, ppp);
                         fresh.rebase(cam.origin);
                         *cam = fresh;
                     }
@@ -521,7 +571,7 @@ impl View {
                             cam.update(0.1);
                         }
                     } else if !still {
-                        cam.fit(&scene.render_scene);
+                        cam.fit(scene.render_scene());
                     }
                 }
             }
@@ -555,7 +605,7 @@ impl View {
         let ppp = cam.pixels_per_point();
         match cmd {
             CanvasCmd::Fit => {
-                cam.fit(&sc.render_scene);
+                cam.fit(sc.render_scene());
                 self.follow = Follow::Full;
                 return;
             }
@@ -693,7 +743,7 @@ impl View {
                         let new = [(start[0] + d.x).round(), (start[1] + d.y).round()];
                         if new != *at {
                             *at = new;
-                            self.scene = Some(Arc::new(base.moved(key, new)));
+                            self.scene = Some(base.moved(key, new));
                         }
                     }
                     ui.ctx().request_repaint();
@@ -725,7 +775,7 @@ impl View {
                 } => {
                     if (at[0] - start[0]).abs() > 0.5 || (at[1] - start[1]).abs() > 0.5 {
                         events.push(CanvasEvent::Moved {
-                            def_name: base.def_name().to_owned(),
+                            def_name: base.arrangement_key().to_owned(),
                             key,
                             pos: at,
                         });
@@ -766,7 +816,7 @@ impl View {
             && cam.scene_link().is_none()
             && !cam.is_programmatic()
         {
-            let rs = &scene.render_scene;
+            let rs = scene.render_scene();
             if self.zoom_dir > 0 {
                 if let Some((id, r)) = child_at(&scene, cam, self.zoom_cursor) {
                     let extra = self.armed.filter(|a| a.0 == id).map_or(0.0, |a| a.1);
@@ -796,7 +846,7 @@ impl View {
         }
         // the offer to enter lasts while its box still qualifies and is in view
         if let Some((id, extra)) = self.armed {
-            let rs = &scene.render_scene;
+            let rs = scene.render_scene();
             let kept = rs.modules[rs.root()]
                 .children
                 .iter()

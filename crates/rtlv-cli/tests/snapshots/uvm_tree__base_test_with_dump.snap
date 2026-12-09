@@ -1,0 +1,48 @@
+---
+source: crates/rtlv-cli/tests/uvm_tree.rs
+expression: t
+---
+test base_test (first concrete test class)
+overlay topology_base_test.json: test base_test, 0 difference(s)
+uvm_test_top  base_test  TEST
+  env  apb_env  ENV
+    master  apb_agent  AGT
+      drv  apb_driver  DRV
+        .seq_item_port  SeqItem Port #(apb_item)
+      mon  apb_monitor  MON
+        .ap  Analysis Port #(apb_item)
+      sqr  apb_sequencer  SQR
+        .seq_item_export  SeqItem Export #(apb_item)
+    sb  apb_scoreboard  SB
+      .item_imp  Analysis Imp #(apb_item)
+    slave_0  apb_agent  AGT
+      drv  apb_driver  DRV
+        .seq_item_port  SeqItem Port #(apb_item)
+      mon  apb_monitor  MON
+        .ap  Analysis Port #(apb_item)
+      sqr  apb_sequencer  SQR
+        .seq_item_export  SeqItem Export #(apb_item)
+    slave_1  apb_agent  AGT
+      drv  apb_driver  DRV
+        .seq_item_port  SeqItem Port #(apb_item)
+      mon  apb_monitor  MON
+        .ap  Analysis Port #(apb_item)
+      sqr  apb_sequencer  SQR
+        .seq_item_export  SeqItem Export #(apb_item)
+    snoop  apb_agent  AGT
+      mon  apb_monitor  MON
+        .ap  Analysis Port #(apb_item)
+connections:
+  uvm_test_top.env.master.mon.ap -> uvm_test_top.env.sb.item_imp  Analysis
+  uvm_test_top.env.snoop.mon.ap -> uvm_test_top.env.sb.item_imp  Analysis
+  uvm_test_top.env.master.drv.seq_item_port -> uvm_test_top.env.master.sqr.seq_item_export  SeqItem (data flows back)
+  uvm_test_top.env.slave_0.drv.seq_item_port -> uvm_test_top.env.slave_0.sqr.seq_item_export  SeqItem (data flows back)
+  uvm_test_top.env.slave_1.drv.seq_item_port -> uvm_test_top.env.slave_1.sqr.seq_item_export  SeqItem (data flows back)
+virtual interfaces:
+  uvm_test_top.env.master.drv.vif = tb_top.bus  (set in a module)
+  uvm_test_top.env.master.mon.vif = tb_top.bus  (set in a module)
+  uvm_test_top.env.slave_0.drv.vif = tb_top.bus  (set in a module)
+  uvm_test_top.env.slave_0.mon.vif = tb_top.bus  (set in a module)
+  uvm_test_top.env.slave_1.drv.vif = tb_top.bus  (set in a module)
+  uvm_test_top.env.slave_1.mon.vif = tb_top.bus  (set in a module)
+  uvm_test_top.env.snoop.mon.vif = tb_top.bus  (set in a module)

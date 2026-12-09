@@ -155,12 +155,15 @@ class Suite:
     def run(self, which, args):
         return subprocess.run([self.bins[which], *args], capture_output=True, cwd=self.tmp)
 
-    def case(self, name, args, expect=None, ast=True):
-        """Same exit code, same stdout/stderr, same JSON (and depfile) from both."""
+    def case(self, name, args, expect=None, ast=True, helper_only=()):
+        """Same exit code, same stdout/stderr, same JSON (and depfile) from both.
+        `helper_only`: options passed to the helper alone."""
         res = {}
         out, dep = self.tmp / "ast.json", self.tmp / "deps.d"
         for which in self.bins:
             argv = list(args)
+            if which == "helper":
+                argv += helper_only
             if ast:
                 argv += ["--ast-json", str(out), "--ast-json-source-info"]
             r = self.run(which, argv)
@@ -205,6 +208,48 @@ def sources(d):
     return [str(p) for p in sorted(d.glob("*.sv"))]
 
 
+SKIP_UVM = ["--rtlv-skip-package", "uvm_pkg"]
+PACKAGE = re.compile(r"^\s*package\s+(?:(?:static|automatic)\s+)?(\w+)\s*;", re.M)
+
+
+def packages(d):
+    """Package names the fixture's own sources declare."""
+    return sorted({m[1] for f in sources(d) for m in PACKAGE.finditer(Path(f).read_text())})
+
+
+def uvm_case(s, d, top, extra, base):
+    """A fixture that needs UVM (ADR-0013); skipped without RTLV_UVM_HOME."""
+    home = os.environ.get("RTLV_UVM_HOME", "")
+    if not home or not Path(home, "src", "uvm_pkg.sv").is_file():
+        print(f"SKIP {d.name}: needs RTLV_UVM_HOME")
+        return
+    extra = [os.path.expandvars(x) for x in extra]
+    args = [*extra, *sources(d), "--top", top, *base]
+    # the whole dump is large: compare the testbench top only
+    s.case(f"{d.name} (scope {top})", [*args, "--ast-json-scope", top], expect=0)
+    out = s.tmp / "uvm.json"
+
+    def helper_json(*more):
+        r = s.run("helper", [*args, "--ast-json", str(out), "-q", *more])
+        text = out.read_text() if r.returncode == 0 and out.exists() else ""
+        data = json.loads(text) if text.strip() else None
+        out.unlink(missing_ok=True)
+        return data
+
+    data = helper_json(*SKIP_UVM)
+    pkgs = [m.get("name") for cu in (data or {}).get("design", {}).get("members", [])
+            if cu.get("kind") == "CompilationUnit"
+            for m in cu.get("members", []) if m.get("kind") == "Package"]
+    own = packages(d)
+    s.check(f"{d.name}: uvm_pkg left out", data is not None and "uvm_pkg" not in pkgs
+            and all(p in pkgs for p in own), f"{pkgs} (sources declare {own})")
+    for pkg in own:
+        scoped = helper_json("--ast-json-scope", pkg)
+        s.check(f"{d.name}: package scope {pkg}", isinstance(scoped, dict)
+                and scoped.get("kind") == "Package" and scoped.get("name") == pkg,
+                str(scoped)[:200])
+
+
 def run_suite(s):
     base = ["--ignore-unknown-modules", "--allow-use-before-declare"]
 
@@ -214,8 +259,14 @@ def run_suite(s):
         top = re.search(r"^\*\*Top:\*\* `(\w+)`", readme, re.M)[1]
         extra = re.search(r"\*\*Extra slang flags:\*\* `([^`]*)`", readme)
         extra = extra[1].split() if extra else []
+        if any("RTLV_UVM_HOME" in x for x in extra):
+            uvm_case(s, d, top, extra, base)
+            continue
         s.case(d.name, [*sources(d), "--top", top, *dict.fromkeys([*extra, *base])], expect=0)
         s.case(f"{d.name} (bare)", [*sources(d), "--top", top, *extra])
+        # without the package, the root and compilation units are written as stock does
+        s.case(f"{d.name} (--rtlv-skip-package)", [*sources(d), "--top", top,
+               *dict.fromkeys([*extra, *base])], expect=0, helper_only=SKIP_UVM)
     for f in sources(FIXTURES / "errors"):
         name = Path(f).name
         s.case(f"errors/{name}", [f], expect=5)
@@ -313,7 +364,7 @@ def run_suite(s):
     stock_v = s.run("stock", ["--version"])
     helper_v = s.run("helper", ["--version"])
     s.check("--version", helper_v.returncode == 0
-            and helper_v.stdout == stock_v.stdout + b"rtlv protocol 1\n",
+            and helper_v.stdout == stock_v.stdout + b"rtlv protocol 2\n",
             f"{helper_v.stdout!r} vs {stock_v.stdout!r}")
 
     print(f"elided constants by key: {dict(s.elided)}")

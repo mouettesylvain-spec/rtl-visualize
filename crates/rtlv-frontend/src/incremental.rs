@@ -13,6 +13,7 @@
 
 use crate::ast::AstJson;
 use crate::build::{ChildInfo, Shared};
+use crate::design::write_testbench;
 use crate::error::FrontendError;
 use crate::inputs::{Inputs, Plan, Request};
 use crate::live::SlangInfo;
@@ -20,7 +21,7 @@ use crate::proc::CancelToken;
 use crate::runner::SlangConfig;
 use crate::toolchain::Toolchain;
 use rayon::prelude::*;
-use rtlv_db::{DesignIndex, ModuleKey, SCHEMA_VERSION, module_file};
+use rtlv_db::{DesignIndex, ModuleKey, SCHEMA_VERSION, TESTBENCH_FILE, module_file};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -69,6 +70,8 @@ pub struct BuildStats {
     /// The slang binary that produced the result, with a notice if the helper was found
     /// but not used or failed. `None` for builds from an already parsed AST.
     pub slang: Option<SlangInfo>,
+    /// `testbench.rtlvdb`, when the design has a UVM testbench (ADR-0013).
+    pub testbench: Option<PathBuf>,
 }
 
 /// What [`build_design_incremental_reported`] did about slang.
@@ -105,6 +108,7 @@ pub(crate) fn frontend_tag() -> String {
         include_str!("watch.rs"),
         include_str!("runner.rs"),
         include_str!("types.rs"),
+        include_str!("uvm.rs"),
     ] {
         h.update(src.as_bytes());
         h.update(&[0]);
@@ -123,6 +127,9 @@ struct Manifest {
     /// What ran, when it was not the binary the manifest is keyed by.
     #[serde(default)]
     fallback: Option<SlangInfo>,
+    /// Content hash of `testbench.rtlvdb`, if there is one.
+    #[serde(default)]
+    testbench: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -158,6 +165,7 @@ pub fn build_design_incremental_reported(
     gc: bool,
 ) -> Result<(BuildStats, SlangUse), FrontendError> {
     let t0 = Instant::now();
+    let config = &config.with_uvm();
     let tools = Toolchain::from_env(&CancelToken::new())?;
     std::fs::create_dir_all(cache_dir)?;
     let request = Request::new(&tools.primary, config);
@@ -168,6 +176,7 @@ pub fn build_design_incremental_reported(
         (Ok(r), Some(m)) => match m
             .inputs
             .verify(r)
+            .and_then(|()| check_testbench(cache_dir, m))
             .and_then(|()| check_modules(cache_dir, m))
         {
             Ok(timings) => {
@@ -197,7 +206,7 @@ pub fn build_design_incremental_reported(
         gc,
         ..Default::default()
     };
-    let (mut stats, hashes) = build_from_ast(&ast, cache_dir, &opts)?;
+    let (mut stats, hashes, tb_hash) = build_from_ast(&ast, cache_dir, &opts)?;
     let fallback = (slang.path != tools.primary.path).then(|| slang.clone());
     stats.slang = Some(slang);
 
@@ -211,7 +220,7 @@ pub fn build_design_incremental_reported(
     });
     let not_cached = match inputs {
         Ok(inputs) => {
-            write_manifest(cache_dir, inputs, &stats, &hashes, fallback)?;
+            write_manifest(cache_dir, inputs, &stats, &hashes, fallback, tb_hash)?;
             None
         }
         Err(e) => Some(e),
@@ -225,9 +234,11 @@ fn write_manifest(
     stats: &BuildStats,
     hashes: &[String],
     fallback: Option<SlangInfo>,
+    testbench: Option<String>,
 ) -> Result<(), FrontendError> {
     let m = Manifest {
         fallback,
+        testbench,
         tag: frontend_tag(),
         schema_version: SCHEMA_VERSION,
         inputs,
@@ -257,6 +268,18 @@ pub(crate) fn content_hash(bytes: &[u8]) -> String {
 
 fn parse_key(s: &str) -> Result<ModuleKey, String> {
     ModuleKey::from_hex(s).ok_or_else(|| "damaged manifest".into())
+}
+
+/// The testbench file is as recorded (absent if there was none).
+fn check_testbench(dir: &Path, m: &Manifest) -> Result<(), String> {
+    let now = std::fs::read(dir.join(TESTBENCH_FILE))
+        .ok()
+        .map(|b| content_hash(&b));
+    if now == m.testbench {
+        Ok(())
+    } else {
+        Err("cached testbench missing or altered".into())
+    }
 }
 
 /// Every module file of the manifest is present with the recorded content.
@@ -294,7 +317,13 @@ fn from_manifest(
         .iter()
         .map(|(n, k)| Ok((n.clone(), parse_key(k).map_err(FrontendError::Build)?)))
         .collect::<Result<Vec<_>, FrontendError>>()?;
-    let index_path = write_index(dir, &m.inputs.request.slang_version, &roots)?;
+    let testbench = m.testbench.is_some().then(|| dir.join(TESTBENCH_FILE));
+    let index_path = write_index(
+        dir,
+        &m.inputs.request.slang_version,
+        &roots,
+        testbench.is_some(),
+    )?;
     let gc_removed = if gc {
         collect_garbage(dir, &timings)?
     } else {
@@ -309,6 +338,7 @@ fn from_manifest(
         gc_removed,
         total: t0.elapsed(),
         slang: None,
+        testbench,
     })
 }
 
@@ -316,11 +346,16 @@ fn write_index(
     dir: &Path,
     slang_version: &str,
     roots: &[(String, ModuleKey)],
+    testbench: bool,
 ) -> Result<PathBuf, FrontendError> {
     let rr: Vec<(&str, ModuleKey)> = roots.iter().map(|(n, k)| (n.as_str(), *k)).collect();
     let path = dir.join("index.json");
     let tmp = unique_tmp(&path);
-    DesignIndex::new(slang_version, &rr)
+    let mut index = DesignIndex::new(slang_version, &rr);
+    if testbench {
+        index = index.with_testbench();
+    }
+    index
         .write_to(&tmp)
         .map_err(|e| FrontendError::Db(e.to_string()))?;
     std::fs::rename(&tmp, &path)?;
@@ -334,6 +369,7 @@ fn collect_garbage(dir: &Path, live: &[ModuleTiming]) -> Result<usize, FrontendE
     for e in std::fs::read_dir(dir)?.flatten() {
         let p = e.path();
         if p.extension().is_some_and(|x| x == "rtlvdb")
+            && p.file_name().is_none_or(|n| n != TESTBENCH_FILE)
             && p.file_stem()
                 .and_then(|s| s.to_str())
                 .is_some_and(|s| !live.contains(s))
@@ -382,12 +418,16 @@ pub fn build_design_incremental_from_ast(
     build_from_ast(ast, cache_dir, opts).map(|r| r.0)
 }
 
+/// Built: the stats, the content hash of each module file in `timings` order, and that of
+/// the testbench file.
+type Outcome = (BuildStats, Vec<String>, Option<String>);
+
 /// Also returns the content hash of each module file, in `timings` order.
 fn build_from_ast(
     ast: &AstJson,
     cache_dir: &Path,
     opts: &IncrOptions,
-) -> Result<(BuildStats, Vec<String>), FrontendError> {
+) -> Result<Outcome, FrontendError> {
     let t0 = Instant::now();
     std::fs::create_dir_all(cache_dir)?;
     match opts.threads {
@@ -407,7 +447,7 @@ fn run(
     dir: &Path,
     opts: &IncrOptions,
     t0: Instant,
-) -> Result<(BuildStats, Vec<String>), FrontendError> {
+) -> Result<Outcome, FrontendError> {
     let sh = Shared::new(ast);
     let n = sh.disc.modules.len();
     let kids: Vec<Vec<usize>> = (0..n).map(|i| sh.kids(i)).collect();
@@ -489,7 +529,9 @@ fn run(
         .into_iter()
         .map(|(name, i)| (name, done[i].info.key))
         .collect();
-    let index_path = write_index(dir, &ast.slang_version, &roots)?;
+    let tb_hash = write_testbench(ast, dir)?;
+    let testbench = tb_hash.as_ref().map(|_| dir.join(TESTBENCH_FILE));
+    let index_path = write_index(dir, &ast.slang_version, &roots, testbench.is_some())?;
     let _ = std::fs::remove_file(dir.join(OLD_SIDECAR));
 
     let timings: Vec<ModuleTiming> = done
@@ -519,6 +561,7 @@ fn run(
         gc_removed,
         total: t0.elapsed(),
         slang: None,
+        testbench,
     };
-    Ok((stats, hashes))
+    Ok((stats, hashes, tb_hash))
 }

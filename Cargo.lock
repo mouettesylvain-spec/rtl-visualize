@@ -3270,6 +3270,7 @@ dependencies = [
  "rtlv-frontend",
  "rtlv-heur",
  "rtlv-layout",
+ "rtlv-render",
  "rtlv-scene",
  "tempfile",
 ]
@@ -3279,6 +3280,7 @@ name = "rtlv-cli"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
+ "insta",
  "libc",
  "predicates",
  "rtlv-db",
@@ -3359,6 +3361,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "glam",
+ "insta",
  "png 0.17.16",
  "rtlv-db",
  "rtlv-frontend",

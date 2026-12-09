@@ -238,6 +238,10 @@ pub fn map_hit(
     new: (&Design, ModuleKey),
     hit: &SearchEntry,
 ) -> Option<SearchEntry> {
+    if hit.component.is_some() {
+        // testbench components are found by path again
+        return Some(hit.clone());
+    }
     let path = map_whole(old, new, &hit.path)?;
     let net = match hit.net {
         None => None,

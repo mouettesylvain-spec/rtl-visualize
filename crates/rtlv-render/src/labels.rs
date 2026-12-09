@@ -285,7 +285,10 @@ pub fn place_runs(
             occ.add(l.area(), view);
         }
         for r in rects {
-            if !matches!(r.style, style::CARD | style::GHOST | style::TAG) {
+            if !matches!(
+                r.style,
+                style::CARD | style::GHOST | style::TAG | style::DASHED | style::DOTTED
+            ) {
                 continue;
             }
             let p = params.get(r.owner as usize).copied().unwrap_or([0.0; 4]);

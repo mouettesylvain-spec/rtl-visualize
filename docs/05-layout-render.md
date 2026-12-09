@@ -36,3 +36,7 @@ A new scene of the same module morphs; a surviving item can be held fixed on scr
 
 ## Unconnected markers (ADR-0011)
 Triangle = warning (open/undriven), diamond = info (unread/unused), hollow = part of the item. Nets nothing else shows are stubs in rows below the layout (nothing else moves), merged above 6. One scene option toggles markers and stubs.
+
+## Testbench view (ADR-0013)
+`rtlv-scene` builds a scene for a component of a `ComponentTree` like for a module: child components as boxes with kind badge and kind accent (theme tokens `tb_kind[TEST, ENV, AGT, DRV, MON, SQR, SB, SUB, FIFO, COMP]`, AA contrast both themes), TLM ports as pins (left: data in; right: data out, using edge flow), connections as wires in data-flow direction coloured by family; deeper connections lifted to the child box (pin label `mon.ap`); boundary tags for connections leaving the focus component. Conditional = dashed outline, Unknown name italic, unknown-count loop = stacked box `name[*]`; overlay StaticOnly faded+dashed, RuntimeOnly dotted + "sim" badge, class chip when run-time class differs. Same layout, LOD, motion, "new" markers and stable-layout hints as modules (keyed by component path).
+Tests: golden placement for `uvm_apb` env/agent levels, flow direction, lifted connections, status styles in both themes (snapshot).

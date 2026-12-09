@@ -1,0 +1,1 @@
+{"format":"rtlv-uvm-topology","version":1,"test":"t","uvm_version":"UVM-1.2","components":[{"path":"uvm_test_top","type":"t"}],"ports":[{"path":"uvm_test_top.p","type":"uvm_analysis_port","role":"socket","connected_to":[]}]}

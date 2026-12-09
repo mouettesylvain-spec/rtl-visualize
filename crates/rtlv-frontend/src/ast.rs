@@ -87,6 +87,8 @@ pub enum Via {
     Target,
     /// `lvalue` (release/deassign) and `arrayRef` (foreach): not understood.
     Unclear,
+    /// `thisClass`: the object a method is called on.
+    ThisClass,
 }
 
 /// One generic slang AST node: symbols (members), expressions and statements share this
@@ -114,6 +116,8 @@ pub struct Member {
     pub construct_index: Option<u64>,
     /// Nets slang declared implicitly.
     pub is_implicit: bool,
+    /// `virtual class` (slang `isAbstract`).
+    pub is_abstract: bool,
     /// What slang kept of an `Invalid` node.
     pub child: Option<Val>,
     /// Set by live builds: something below this member was `Invalid`.
@@ -183,9 +187,15 @@ pub struct Member {
     /// Expressions of a case item.
     pub expressions: Vec<Member>,
     pub default_case: Option<Box<Member>>,
+    /// `ClassType`: `"<addr> <base>"` of the base class.
+    pub base_class: Option<String>,
+    /// `StringLiteral` text.
+    pub literal: Option<String>,
     /// Nodes under every other key.
     pub extra: Vec<Member>,
     pub via: Via,
+    /// A package left out while parsing (ADR-0013: `uvm_pkg` never becomes data).
+    pub(crate) skipped: bool,
 }
 
 /// A destination for one JSON value. Shapes a slot does not hold are searched for nodes,
@@ -323,9 +333,21 @@ impl Slot for Vec<Member> {
 struct Element<'a>(&'a mut Vec<Member>);
 impl Slot for Element<'_> {
     fn map<'de, A: MapAccess<'de>>(&mut self, m: A, _: &mut Vec<Member>) -> Result<(), A::Error> {
-        self.0.push(node(m)?);
+        let n = node(m)?;
+        if !n.skipped {
+            self.0.push(n);
+        }
         Ok(())
     }
+}
+
+/// Packages that are never turned into data (ADR-0013). The helper leaves them out of
+/// its output (`--rtlv-skip-package`); stock output is skipped here without building a
+/// tree for it.
+pub(crate) const SKIPPED_PACKAGES: &[&str] = &["uvm_pkg"];
+
+fn skipped_package(m: &Member) -> bool {
+    m.kind == "Package" && SKIPPED_PACKAGES.contains(&m.name.as_str())
 }
 
 impl Slot for Option<Val> {
@@ -389,6 +411,7 @@ macro_rules! member_keys {
                     $($json => Tag::$variant,)*
                     "iff" | "cond" | "stopExpr" | "condition" => Tag::Unknown(Via::Condition),
                     "lvalue" | "arrayRef" => Tag::Unknown(Via::Unclear),
+                    "thisClass" => Tag::Unknown(Via::ThisClass),
                     _ => Tag::Unknown(Via::Other),
                 }
             }
@@ -443,6 +466,7 @@ member_keys! {
     "isUninstantiated" => IsUninstantiated: is_uninstantiated,
     "constructIndex" => ConstructIndex: construct_index,
     "isImplicit" => IsImplicit: is_implicit,
+    "isAbstract" => IsAbstract: is_abstract,
     "child" => Child: child,
     "definitionName" => DefinitionName: definition_name,
     "definition" => Definition: definition,
@@ -494,6 +518,8 @@ member_keys! {
     "items" => Items: items,
     "expressions" => Expressions: expressions,
     "defaultCase" => DefaultCase: default_case,
+    "baseClass" => BaseClass: base_class,
+    "literal" => Literal: literal,
 }
 
 /// A field slang prints from a constant: wide literals take the canonical form of
@@ -535,6 +561,11 @@ impl<'de> Deserialize<'de> for Member {
                 let mut m = Member::default();
                 while let Some(k) = a.next_key_seed(KeySeed)? {
                     fill(&mut m, k, &mut a)?;
+                    if skipped_package(&m) {
+                        while a.next_entry::<de::IgnoredAny, de::IgnoredAny>()?.is_some() {}
+                        m.skipped = true;
+                        break;
+                    }
                 }
                 Ok(m)
             }
@@ -651,6 +682,28 @@ mod tests {
         assert_eq!(parse_sv_int("8'hFF"), Some(255));
         assert_eq!(parse_sv_int("2'b10"), Some(2));
         assert_eq!(parse_sv_int("x"), None);
+    }
+
+    /// `uvm_pkg` is skipped while parsing: no member is built for it, the rest stays.
+    #[test]
+    fn uvm_pkg_is_skipped() {
+        let json = r#"{"design":{"name":"$root","kind":"Root","members":[
+          {"name":"","kind":"CompilationUnit","members":[
+            {"name":"uvm_pkg","kind":"Package","members":[{"name":"x","kind":"ClassType",
+              "members":[{"kind":"Deep","left":{"left":{"left":{}}}}]}]}]},
+          {"name":"","kind":"CompilationUnit","members":[
+            {"kind":"Package","name":"uvm_pkg"},
+            {"name":"p","kind":"Package","members":[{"name":"c","kind":"ClassType",
+              "baseClass":"12 uvm_component","members":[]}]}]},
+          {"name":"t","kind":"Instance"}]},"definitions":[]}"#;
+        let a: AstJson = serde_json::from_str(json).unwrap();
+        let m = &a.design.members;
+        assert_eq!(m.len(), 3);
+        assert!(m[0].members.is_empty());
+        assert_eq!(m[1].members.len(), 1);
+        assert_eq!(m[1].members[0].name, "p");
+        let c = &m[1].members[0].members[0];
+        assert_eq!(c.base_class.as_deref(), Some("12 uvm_component"));
     }
 
     #[test]

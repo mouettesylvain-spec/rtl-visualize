@@ -1,0 +1,44 @@
+---
+source: crates/rtlv-db/tests/t32_tb.rs
+expression: apb_tb().debug_dump()
+---
+testbench (schema v6)
+class apb_pkg::apb_sequencer Sequencer bases [uvm_sequencer#(apb_item), uvm_component] @apb_pkg.sv:32:3
+  build inherited connect inherited
+  port seq_item_export SeqItem Export item "apb_item" builtin
+class apb_pkg::apb_driver Driver bases [uvm_driver#(apb_item), uvm_component] @apb_pkg.sv:39:3
+  build super connect inherited
+  port seq_item_port SeqItem Port item "apb_item" builtin
+  get(this, "", "vif", vif) type "virtual apb_if" @apb_pkg.sv:47:3
+class apb_pkg::apb_err_driver Driver bases [apb_driver, uvm_driver#(apb_item), uvm_component] @apb_pkg.sv:68:3
+  build inherited connect inherited
+  port seq_item_port SeqItem Port item "apb_item" builtin
+class apb_pkg::apb_monitor Monitor bases [uvm_monitor, uvm_component] @apb_pkg.sv:75:3
+  build super connect inherited
+  port ap Analysis Port item "apb_item"
+  get(this, "", "vif", vif) type "virtual apb_if" @apb_pkg.sv:85:3
+class apb_pkg::apb_agent Agent bases [uvm_agent, uvm_component] @apb_pkg.sv:102:3
+  build super connect no-super
+  child mon = apb_monitor "mon" @apb_pkg.sv:112:3
+  child sqr = apb_sequencer "sqr" if active @apb_pkg.sv:114:3
+  child drv = apb_driver "drv" if active @apb_pkg.sv:115:3
+  connect drv.seq_item_port -> sqr.seq_item_export if active @apb_pkg.sv:120:3
+class apb_pkg::apb_scoreboard Scoreboard bases [uvm_scoreboard, uvm_component] @apb_pkg.sv:124:3
+  build no-super connect inherited
+  port item_imp Analysis Imp item "apb_item"
+class apb_pkg::apb_env Env bases [uvm_env, uvm_component] @apb_pkg.sv:138:3
+  build super connect no-super
+  child master = apb_agent "master" @apb_pkg.sv:150:3
+  child snoop = apb_agent "snoop" @apb_pkg.sv:152:3
+  child slaves[i] = apb_agent fmt("slave_%0d", i) for i<2 @apb_pkg.sv:154:3
+  child sb = apb_scoreboard "sb" @apb_pkg.sv:155:3
+  connect master.mon.ap -> sb.item_imp @apb_pkg.sv:158:3
+  connect snoop.mon.ap -> sb.item_imp @apb_pkg.sv:159:3
+  set(this, "snoop", "is_active", "UVM_PASSIVE") type "uvm_active_passive_enum" @apb_pkg.sv:151:3
+class apb_pkg::base_test Test bases [uvm_test, uvm_component] @apb_pkg.sv:163:3
+  build super connect inherited
+  child env = apb_env "env" @apb_pkg.sv:171:3
+class apb_pkg::override_test Test bases [base_test, uvm_test, uvm_component] @apb_pkg.sv:185:3
+  build super connect inherited
+  override type apb_driver -> apb_err_driver @apb_pkg.sv:191:3
+module tb_top set(null, "uvm_test_top.env.*", "vif", "tb_top.bus") type "virtual apb_if" @tb_top.sv:12:5

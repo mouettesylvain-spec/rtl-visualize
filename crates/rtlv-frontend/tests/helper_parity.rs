@@ -56,7 +56,16 @@ fn readme_field(readme: &str, label: &str) -> Option<String> {
     Some(line.split('`').nth(1)?.to_owned())
 }
 
-/// Every good fixture and `wide.sv`.
+/// The UVM installation for fixtures that need it (`RTLV_UVM_HOME`), if any.
+fn uvm_home() -> Option<PathBuf> {
+    std::env::var_os("RTLV_UVM_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .filter(|h| h.join("src/uvm_pkg.sv").is_file())
+}
+
+/// Every good fixture and `wide.sv`. Fixtures that need UVM (their README flags name
+/// `RTLV_UVM_HOME`) are covered with `RTLV_UVM_HOME` and skipped without it.
 fn designs() -> Vec<(String, SlangConfig)> {
     let fixtures = root().join("tests/fixtures");
     let config = |files, top: &str, extra: &str| SlangConfig {
@@ -106,7 +115,30 @@ fn designs() -> Vec<(String, SlangConfig)> {
         let top = readme_field(&readme, "**Top:**").expect("top");
         let extra = readme_field(&readme, "**Extra slang flags:**").unwrap_or_default();
         let name = d.file_name().unwrap().to_string_lossy().into_owned();
-        v.push((name, config(sources(&d), &top, &extra)));
+        if !extra.contains("RTLV_UVM_HOME") {
+            v.push((name, config(sources(&d), &top, &extra)));
+            continue;
+        }
+        let Some(home) = uvm_home() else {
+            eprintln!("SKIP {name}: needs RTLV_UVM_HOME");
+            continue;
+        };
+        // UVM is added by the frontend (ADR-0013), not by the README flags
+        let uvm = |files, top: &str| SlangConfig {
+            uvm: Some(home.clone()),
+            ..config(files, top, "")
+        };
+        v.push((name.clone(), uvm(sources(&d), &top)));
+        let unknown = d.join("unknown");
+        if unknown.is_dir() {
+            v.push((format!("{name}-unknown"), uvm(sources(&unknown), "unk_top")));
+        }
+    }
+    if uvm_home().is_some() {
+        // both UVM fixtures (T33 `uvm_apb`, T37 review `uvm_adv`) are part of the parity
+        for n in ["uvm_apb", "uvm_apb-unknown", "uvm_adv"] {
+            assert!(v.iter().any(|(name, _)| name == n), "{n} not covered");
+        }
     }
     v
 }
@@ -156,6 +188,12 @@ fn batch_databases_are_identical() {
         let (a, da) = build(&stock, "stock");
         let (b, db) = build(&helper, "helper");
         same_files(&name, &a, &b);
+        // the testbench database is part of the parity
+        assert_eq!(
+            cfg.uvm.is_some(),
+            a.join("testbench.rtlvdb").is_file(),
+            "{name}"
+        );
         assert_eq!(da, db, "{name}");
     }
 }
@@ -190,6 +228,7 @@ fn live_generations_are_identical_also_for_broken_sources() {
         match (build(&stock, "stock"), build(&helper, "helper")) {
             (Ok(a), Ok(b)) => {
                 same_files(&name, &a.dir, &b.dir);
+                assert_eq!(cfg.uvm.is_some(), a.testbench.is_some(), "{name}");
                 assert_eq!(a.quality, b.quality, "{name}");
                 assert_eq!(a.modules, b.modules, "{name}");
                 assert_eq!(a.diagnostics, b.diagnostics, "{name}");

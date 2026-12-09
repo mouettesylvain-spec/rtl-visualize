@@ -20,6 +20,7 @@ mod metrics;
 mod model;
 mod params;
 mod select;
+mod tb;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -41,6 +42,10 @@ pub use marks::{Mark, Severity};
 pub use model::*;
 pub use params::summarize_param;
 pub use select::{Merge, ModulePorts, PortDesc, PortRefs};
+pub use tb::{
+    TbChanges, TbError, TbScene, TbSceneBuilder, TbTarget, TbWire, diff_tree, family_paint,
+    tb_kind_index,
+};
 
 use build::{Ctx, compute_layout};
 use marks::ConnCache;

@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### rv_top
-module rv_top (schema v4)
+module rv_top (schema v6)
 key H0
 iface H1
 source <fx>/mini_riscv/rv_top.sv:2-2
@@ -339,7 +339,7 @@ REPORT DynamicIndex inst=None port=None line=33 non-constant element select: who
 REPORT DynamicIndex inst=None port=None line=34 non-constant element select: whole object used
 REPORT ComplexExpr inst=Some("u_bridge") port=Some("req_valid") line=49 unsupported expression `BinaryOp` (BinaryAnd)
 ##### rv_core
-module rv_core (schema v4)
+module rv_core (schema v6)
 key H2
 iface H3
 source <fx>/mini_riscv/rv_core.sv:2-2
@@ -1000,7 +1000,7 @@ REPORT ComplexExpr inst=Some("u_rf") port=Some("we") line=57 unsupported express
 REPORT ComplexExpr inst=Some("u_csr") port=Some("op") line=132 unsupported expression `ConditionalOp`
 REPORT ComplexExpr inst=Some("u_csr") port=Some("trap_cause") line=135 unsupported expression `ConditionalOp`
 ##### rv_decode
-module rv_decode (schema v4)
+module rv_decode (schema v6)
 key H12
 iface H13
 source <fx>/mini_riscv/rv_decode.sv:1-1
@@ -1246,7 +1246,7 @@ flow n12[31:0] -> n4[31:0] ProcessComb #12
 flow n13[31:0] -> n4[31:0] ProcessComb #12
 flow n14[31:0] -> n4[31:0] ProcessComb #12
 ##### rv_regfile
-module rv_regfile (schema v4)
+module rv_regfile (schema v6)
 key H14
 iface H15
 source <fx>/mini_riscv/rv_regfile.sv:2-2
@@ -1340,7 +1340,7 @@ REPORT DynamicIndex inst=None port=None line=21 non-constant element select: who
 REPORT DynamicIndex inst=None port=None line=26 non-constant element select: whole object used
 REPORT DynamicIndex inst=None port=None line=27 non-constant element select: whole object used
 ##### ext_custom
-module ext_custom (schema v4)
+module ext_custom (schema v6)
 key H16
 iface H17
 source <fx>/mini_riscv/rv_ext_custom.sv:4-4
@@ -1482,7 +1482,7 @@ flow n11[31:0] -> n10[31:0] ProcessSeq #1
 REPORT DynamicIndex inst=None port=None line=16 non-constant element select: whole object used
 REPORT DynamicIndex inst=None port=None line=17 non-constant element select: whole object used
 ##### rv_alu
-module rv_alu (schema v4)
+module rv_alu (schema v6)
 key H18
 iface H19
 source <fx>/mini_riscv/rv_alu.sv:1-1
@@ -1587,7 +1587,7 @@ flow n6[0:0] -> n4[31:0] ProcessComb #4
 flow n7[0:0] -> n4[31:0] ProcessComb #4
 flow n8[4:0] -> n4[31:0] ProcessComb #4
 ##### rv_csr
-module rv_csr (schema v4)
+module rv_csr (schema v6)
 key H20
 iface H21
 source <fx>/mini_riscv/rv_csr.sv:2-2
@@ -1836,7 +1836,7 @@ flow n24[31:0] -> n18[31:0] ProcessSeq #7
 flow n24[31:0] -> n19[31:0] ProcessSeq #7
 flow n24[31:0] -> n20[31:0] ProcessSeq #7
 ##### rv_apb_bridge
-module rv_apb_bridge (schema v4)
+module rv_apb_bridge (schema v6)
 key H4
 iface H5
 source <fx>/mini_riscv/rv_apb.sv:2-2
@@ -1974,7 +1974,7 @@ flow n16[1:0] -> n9[0:0] ProcessSeq #0
 flow n16[1:0] -> n7[31:0] ProcessSeq #0
 flow n16[1:0] -> n6[0:0] Assign #1
 ##### rv_apb_xbar
-module rv_apb_xbar (schema v4)
+module rv_apb_xbar (schema v6)
 key H6
 iface H7
 source <fx>/mini_riscv/rv_apb.sv:48-48
@@ -2151,7 +2151,7 @@ flow n25[0:0] -> n7[0:0] Assign #12
 flow n25[0:0] -> n8[31:0] Assign #13
 flow n25[0:0] -> n9[0:0] Assign #14
 ##### rv_apb_timer
-module rv_apb_timer (schema v4)
+module rv_apb_timer (schema v6)
 key H8
 iface H9
 source <fx>/mini_riscv/rv_apb.sv:87-87
@@ -2246,7 +2246,7 @@ flow n10[31:0] -> n9[0:0] Assign #3
 flow n11[31:0] -> n8[31:0] Assign #2
 flow n11[31:0] -> n9[0:0] Assign #3
 ##### rv_apb_gpio
-module rv_apb_gpio (schema v4)
+module rv_apb_gpio (schema v6)
 key H10
 iface H11
 source <fx>/mini_riscv/rv_apb.sv:115-115

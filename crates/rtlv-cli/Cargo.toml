@@ -24,4 +24,5 @@ libc = "0.2"
 assert_cmd = "2"
 predicates = "3"
 tempfile = "3"
+insta = "1"
 rtlv-frontend = { path = "../rtlv-frontend" }

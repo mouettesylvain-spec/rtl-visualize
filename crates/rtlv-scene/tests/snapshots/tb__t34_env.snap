@@ -1,0 +1,16 @@
+---
+source: crates/rtlv-scene/tests/tb.rs
+expression: placement(&env)
+---
+focus uvm_test_top.env
+frame 500x440
+box master [34 78 184 85]
+  pin mon.ap @218,144
+box sb [282 78 184 85]
+  pin item_imp @282,144
+box slave_0 [34 332 184 62]
+box slave_1 [274 332 184 62]
+box snoop [34 191 184 85]
+  pin mon.ap @218,257
+wire master:mon.ap -> sb:item_imp Analysis x1 lifted [218,144 282,144]
+wire snoop:mon.ap -> sb:item_imp Analysis x1 lifted [218,257 250,257 250,144 282,144]

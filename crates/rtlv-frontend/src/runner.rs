@@ -1,10 +1,11 @@
-use crate::ast::AstJson;
+use crate::ast::{AstJson, SKIPPED_PACKAGES};
 use crate::diag::{Diagnostic, Severity, parse_diagnostics};
 use crate::error::FrontendError;
 use crate::guard::{Breach, Limits};
 use crate::proc::{CancelToken, Output, RunError, run_killable, run_limited};
-use crate::toolchain::{crash, first_line};
+use crate::toolchain::{crash, first_line, is_helper};
 use crate::utf8;
+use crate::watch::scan;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
@@ -28,12 +29,22 @@ pub struct SlangConfig {
     /// `-G NAME=VALUE` top-level parameter overrides.
     pub param_overrides: Vec<(String, String)>,
     pub extra_args: Vec<String>,
+    /// UVM installation (`--uvm DIR`, ADR-0013); `None`: `RTLV_UVM_HOME`. The build
+    /// entry points keep it only when the sources need UVM (see [`SlangConfig::with_uvm`]);
+    /// [`SlangConfig::argv`] then puts `-I DIR/src DIR/src/uvm_pkg.sv` first.
+    pub uvm: Option<PathBuf>,
 }
 
 impl SlangConfig {
     /// Build the argv (excluding the program) for an AST-JSON run writing to `json_out`.
     pub fn argv(&self, json_out: &Path) -> Vec<OsString> {
         let mut a: Vec<OsString> = Vec::new();
+        if let Some(dir) = &self.uvm {
+            let src = dir.join("src");
+            a.push("-I".into());
+            a.push(src.as_os_str().to_owned());
+            a.push(src.join(UVM_PKG_FILE).into());
+        }
         for f in &self.filelists {
             a.push("-f".into());
             a.push(f.into());
@@ -65,6 +76,61 @@ impl SlangConfig {
         a.extend(self.files.iter().map(|f| f.as_os_str().to_owned()));
         a
     }
+
+    /// The configuration to run (ADR-0013): `uvm` (else `RTLV_UVM_HOME`) is kept only if
+    /// no source is named `uvm_pkg.sv` and some source text mentions `uvm_pkg` or
+    /// `uvm_macros.svh`; otherwise it is cleared. Idempotent.
+    pub fn with_uvm(&self) -> SlangConfig {
+        let env = std::env::var_os(UVM_HOME_ENV).filter(|v| !v.is_empty());
+        self.with_uvm_from(env.map(PathBuf::from))
+    }
+
+    pub(crate) fn with_uvm_from(&self, env: Option<PathBuf>) -> SlangConfig {
+        let mut c = self.clone();
+        let dir = c.uvm.take().or(env);
+        let Some(dir) = dir else {
+            return c;
+        };
+        let s = scan(&c);
+        if s.sources.iter().any(|p| is_uvm_pkg(p)) {
+            return c;
+        }
+        let needs = s.sources.iter().any(|p| {
+            std::fs::read(p)
+                .is_ok_and(|b| contains(&b, b"uvm_pkg") || contains(&b, b"uvm_macros.svh"))
+        });
+        if needs {
+            c.uvm = Some(dir);
+        }
+        c
+    }
+
+    /// The sources include UVM (added or given): the helper may leave `uvm_pkg` out.
+    pub(crate) fn has_uvm(&self) -> bool {
+        self.uvm.is_some() || scan(self).sources.iter().any(|p| is_uvm_pkg(p))
+    }
+}
+
+pub(crate) const UVM_HOME_ENV: &str = "RTLV_UVM_HOME";
+const UVM_PKG_FILE: &str = "uvm_pkg.sv";
+
+fn is_uvm_pkg(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| n == UVM_PKG_FILE)
+}
+
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Arguments that make the `rtlv-slang` helper leave the never-used packages out.
+pub(crate) fn helper_args(slang: &Path, config: &SlangConfig) -> Vec<OsString> {
+    if !config.has_uvm() || !is_helper(slang) {
+        return Vec::new();
+    }
+    SKIPPED_PACKAGES
+        .iter()
+        .flat_map(|p| [OsString::from("--rtlv-skip-package"), OsString::from(p)])
+        .collect()
 }
 
 /// Resolve the slang binary. Order: explicit `env_value` (RTLV_SLANG), `default_path`, then `path_var` search.
@@ -152,20 +218,17 @@ impl SlangRunner {
     ) -> Result<SlangRun, FrontendError> {
         let dir = tempfile::Builder::new().prefix("rtlv-slang-").tempdir()?;
         let json_path = dir.path().join("ast.json");
-        let out = run_limited(
-            &self.path,
-            &config.argv(&json_path),
-            &CancelToken::new(),
-            limits,
-            false,
-        )
-        .map_err(|e| match e {
-            RunError::Spawn(source) => FrontendError::Spawn {
-                path: self.path.clone(),
-                source,
+        let mut args = helper_args(&self.path, config);
+        args.extend(config.argv(&json_path));
+        let out = run_limited(&self.path, &args, &CancelToken::new(), limits, false).map_err(
+            |e| match e {
+                RunError::Spawn(source) => FrontendError::Spawn {
+                    path: self.path.clone(),
+                    source,
+                },
+                RunError::Cancelled => FrontendError::Build("cancelled".into()),
             },
-            RunError::Cancelled => FrontendError::Build("cancelled".into()),
-        })?;
+        )?;
         let diagnostics = run_diagnostics(&out);
         let ast = out.status.success().then(|| {
             let bytes = std::fs::read(&json_path)?;
@@ -312,6 +375,7 @@ mod tests {
             top: Some("top".into()),
             param_overrides: vec![("N".into(), "5".into())],
             extra_args: vec!["--timescale".into(), "1ns/1ps".into()],
+            uvm: None,
         };
         assert_eq!(
             s(&c.argv(Path::new("o.json"))),
@@ -340,6 +404,61 @@ mod tests {
                 "b.sv"
             ]
         );
+    }
+
+    #[test]
+    fn uvm_is_added_only_when_needed() {
+        let d = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &str| {
+            let p = d.path().join(name);
+            std::fs::write(&p, text).unwrap();
+            p
+        };
+        let tb = file("tb.sv", "module t; import uvm_pkg::*; endmodule");
+        let mac = file("m.sv", "`include \"uvm_macros.svh\"\nmodule m; endmodule");
+        let rtl = file("rtl.sv", "module r; endmodule");
+        let own = file("uvm_pkg.sv", "package uvm_pkg; endpackage");
+        let lst = file("l.f", &format!("{}\n", tb.display()));
+        let uvm = d.path().join("uvm");
+        let cfg = |files: Vec<PathBuf>, filelists: Vec<PathBuf>| SlangConfig {
+            files,
+            filelists,
+            ..Default::default()
+        };
+        let got =
+            |c: SlangConfig, env: Option<&Path>| c.with_uvm_from(env.map(Path::to_path_buf)).uvm;
+        // from the environment or the option
+        assert_eq!(
+            got(cfg(vec![tb.clone()], vec![]), Some(&uvm)),
+            Some(uvm.clone())
+        );
+        let mut c = cfg(vec![mac.clone()], vec![]);
+        c.uvm = Some(uvm.clone());
+        assert_eq!(got(c.clone(), None), Some(uvm.clone()));
+        // the option wins over the environment
+        assert_eq!(got(c, Some(Path::new("/other"))), Some(uvm.clone()));
+        // sources reached through a filelist count
+        assert_eq!(got(cfg(vec![], vec![lst]), Some(&uvm)), Some(uvm.clone()));
+        // not needed, already given, or nowhere to take it from
+        assert_eq!(got(cfg(vec![rtl.clone()], vec![]), Some(&uvm)), None);
+        assert_eq!(got(cfg(vec![own, tb.clone()], vec![]), Some(&uvm)), None);
+        assert_eq!(got(cfg(vec![tb.clone()], vec![]), None), None);
+        // idempotent, and first on the command line, once
+        let r = cfg(vec![tb.clone()], vec![]).with_uvm_from(Some(uvm.clone()));
+        let r2 = r.with_uvm_from(None);
+        assert_eq!(r2.uvm, r.uvm);
+        let a = s(&r2.argv(Path::new("o.json")));
+        let src = uvm.join("src");
+        assert_eq!(
+            a[..3],
+            [
+                "-I".to_owned(),
+                src.display().to_string(),
+                src.join("uvm_pkg.sv").display().to_string()
+            ]
+        );
+        assert_eq!(a.iter().filter(|x| x.ends_with("uvm_pkg.sv")).count(), 1);
+        assert!(r2.has_uvm() && !cfg(vec![rtl], vec![]).has_uvm());
     }
 
     fn touch(dir: &Path, name: &str) -> PathBuf {

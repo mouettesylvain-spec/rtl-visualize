@@ -65,6 +65,10 @@ pub mod style {
     /// Quiet marker of something unused: a diamond in the dim text colour, `param` as for
     /// [`WARN_MARK`].
     pub const DIM_MARK: u32 = 13;
+    /// Card with a dashed border (testbench component created only under a condition).
+    pub const DASHED: u32 = 14;
+    /// Card with a dotted border (testbench component seen only in the simulator dump).
+    pub const DOTTED: u32 = 15;
     /// Added to a style: `rect` is given in physical screen pixels (renderer overlays).
     pub const SCREEN: u32 = 100;
 }
@@ -79,7 +83,13 @@ pub mod paint {
     pub const HOLLOW: u32 = 3;
     pub const BUNDLE: u32 = 16;
     pub const ACCENT: u32 = 32;
+    /// Testbench component kinds (`Theme::tb_kind`, order of `theme::TB_KINDS`). On a card
+    /// (`style::CARD`, `DASHED`, `DOTTED`, `GHOST`) it is the card accent.
+    pub const TB_KIND: u32 = 48;
 
+    pub fn tb_kind(i: u32) -> u32 {
+        TB_KIND + i % 10
+    }
     pub fn bundle(i: u32) -> u32 {
         BUNDLE + i % 4
     }
@@ -118,6 +128,12 @@ pub mod seg {
     pub const BUTT: u32 = 1;
     /// Quarter circle from `p[0..2]` to `p[2..4]`; `ctr` is the circle centre.
     pub const ARC: u32 = 2;
+    /// Bits of the shape proper; the others are pattern flags.
+    pub const MASK: u32 = 3;
+    /// Flag: dashed stroke (pattern runs along the wire).
+    pub const DASHED: u32 = 4;
+    /// Flag: dotted stroke.
+    pub const DOTTED: u32 = 8;
 }
 
 /// One wire segment. 56 bytes.
@@ -196,6 +212,8 @@ pub struct TextRun {
     pub min_px: f32,
     /// Draw a pill behind the text, bordered in the text colour.
     pub pill: bool,
+    /// Slanted glyphs (synthetic italic).
+    pub italic: bool,
     /// Item the label belongs to (pill hover state, swap animation). 0 = none.
     pub id: u32,
     pub layer: u32,
@@ -221,6 +239,7 @@ impl Default for TextRun {
             far: None,
             min_px: 0.0,
             pill: false,
+            italic: false,
             id: 0,
             layer: 0,
             kind: kind::NAME_TEXT,
@@ -395,12 +414,13 @@ impl Scene {
     }
 
     /// Adds a polyline as a wire with corners rounded to `radius`. `style` supplies width,
-    /// layer, kind, accent, id and owner.
+    /// layer, kind, accent, id, owner and the pattern flags of `shape` (`seg::DASHED`, ...).
     pub fn push_wire(&mut self, pts: &[(f32, f32)], radius: f32, style: EdgeInst) {
+        let flags = style.shape & !seg::MASK;
         for s in round_corners(pts, radius) {
             self.push_edge(EdgeInst {
                 p: s.p,
-                shape: s.shape,
+                shape: s.shape | flags,
                 dist: s.dist,
                 ctr: s.ctr,
                 ..style

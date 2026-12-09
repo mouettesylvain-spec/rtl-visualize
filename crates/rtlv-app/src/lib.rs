@@ -15,6 +15,7 @@ pub mod pipeline;
 pub mod platform;
 pub mod remap;
 pub mod scratch;
+pub mod shown;
 pub mod state;
 pub mod theme;
 pub mod view;

@@ -83,6 +83,11 @@ pub enum Step {
     ShowNew,
     /// Show the top with this name.
     Top(String),
+    /// The testbench view; the test picker; show a component (full path); back to RTL.
+    Testbench,
+    Test(String),
+    Component(String),
+    Rtl,
     /// Add the first file that is not in the filelist.
     AddFile,
     Problems,
@@ -257,6 +262,10 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
             "follow" => Step::Follow(need()? == "on"),
             "chip" => Step::ShowNew,
             "top" => Step::Top(need()?),
+            "testbench" => Step::Testbench,
+            "test" => Step::Test(need()?),
+            "component" => Step::Component(need()?),
+            "rtl" => Step::Rtl,
             "addfile" => Step::AddFile,
             "problems" => Step::Problems,
             "fullscreen" => Step::Fullscreen(true),
@@ -681,6 +690,10 @@ impl Driven {
                             None => eprintln!("rtlv: script: no top `{name}`"),
                         }
                     }
+                    Step::Testbench => self.app.show_testbench(),
+                    Step::Test(t) => self.app.choose_test(&t),
+                    Step::Component(p) => self.app.tb_reveal(&p),
+                    Step::Rtl => self.app.leave_testbench(),
                     Step::Fullscreen(b) => {
                         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(b));
                     }

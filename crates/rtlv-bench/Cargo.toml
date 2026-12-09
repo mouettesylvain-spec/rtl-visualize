@@ -15,6 +15,8 @@ tempfile = "3"
 # live_scenarios.rs drives the app end to end (T28); issue_report example reads the scene issues.
 rtlv-app = { path = "../rtlv-app" }
 rtlv-scene = { path = "../rtlv-scene" }
+# uvm_review.rs walks testbench scene ids (T37).
+rtlv-render = { path = "../rtlv-render" }
 egui = "0.31"
 egui_kittest = { version = "0.31", default-features = false }
 criterion = { version = "0.8", default-features = false }

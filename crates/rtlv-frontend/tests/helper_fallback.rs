@@ -38,7 +38,7 @@ impl Work {
         self.script(
             n,
             &format!(
-                "if [ \"$1\" = --version ]; then echo '{}'; echo 'rtlv protocol 1'; exit 0; fi\n\
+                "if [ \"$1\" = --version ]; then echo '{}'; echo 'rtlv protocol 2'; exit 0; fi\n\
                  echo run >> \"$LOG\"\n{run}",
                 self.real.version
             ),
@@ -219,7 +219,7 @@ fn discovery_and_fallback() {
     // incompatible helpers never run
     let old = w.script(
         "old",
-        "if [ \"$1\" = --version ]; then echo 'slang version 1.0'; echo 'rtlv protocol 1'; exit 0; fi\n\
+        "if [ \"$1\" = --version ]; then echo 'slang version 1.0'; echo 'rtlv protocol 2'; exit 0; fi\n\
          echo run >> \"$LOG\"",
     );
     set("RTLV_SLANG_HELPER", &old);

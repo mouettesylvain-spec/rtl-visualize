@@ -1,0 +1,44 @@
+---
+source: crates/rtlv-frontend/tests/uvm.rs
+expression: tb.debug_dump()
+---
+testbench (schema v6)
+class apb_pkg::apb_sequencer Sequencer bases [uvm_sequencer#(apb_item), uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:32:9
+  build inherited connect inherited
+  port seq_item_export SeqItem Export item "apb_item" builtin
+class apb_pkg::apb_driver Driver bases [uvm_driver#(apb_item), uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:39:9
+  build super connect inherited
+  port seq_item_port SeqItem Port item "apb_item" builtin
+  get(this, "", "vif", vif) type "virtual apb_if" @tests/fixtures/uvm_apb/apb_pkg.sv:47:12
+class apb_pkg::apb_err_driver Driver bases [apb_driver, uvm_driver#(apb_item), uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:69:9
+  build inherited connect inherited
+  port seq_item_port SeqItem Port item "apb_item" builtin
+class apb_pkg::apb_monitor Monitor bases [uvm_monitor, uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:76:9
+  build super connect inherited
+  port ap Analysis Port item "apb_item"
+  get(this, "", "vif", vif) type "virtual apb_if" @tests/fixtures/uvm_apb/apb_pkg.sv:86:13
+class apb_pkg::apb_agent Agent bases [uvm_agent, uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:103:9
+  build super connect no-super
+  child mon = apb_monitor "mon" @tests/fixtures/uvm_apb/apb_pkg.sv:113:7
+  child sqr = apb_sequencer "sqr" if active @tests/fixtures/uvm_apb/apb_pkg.sv:115:9
+  child drv = apb_driver "drv" if active @tests/fixtures/uvm_apb/apb_pkg.sv:116:9
+  connect drv.seq_item_port -> sqr.seq_item_export if active @tests/fixtures/uvm_apb/apb_pkg.sv:121:9
+class apb_pkg::apb_scoreboard Scoreboard bases [uvm_scoreboard, uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:125:9
+  build no-super connect inherited
+  port item_imp Analysis Imp item "apb_item"
+class apb_pkg::apb_env Env bases [uvm_env, uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:140:9
+  build super connect no-super
+  child master = apb_agent "master" @tests/fixtures/uvm_apb/apb_pkg.sv:152:7
+  child snoop = apb_agent "snoop" @tests/fixtures/uvm_apb/apb_pkg.sv:154:7
+  child slaves[i] = apb_agent fmt("slave_%0d", i) for i<2 @tests/fixtures/uvm_apb/apb_pkg.sv:156:9
+  child sb = apb_scoreboard "sb" @tests/fixtures/uvm_apb/apb_pkg.sv:157:7
+  connect master.mon.ap -> sb.item_imp @tests/fixtures/uvm_apb/apb_pkg.sv:160:7
+  connect snoop.mon.ap -> sb.item_imp @tests/fixtures/uvm_apb/apb_pkg.sv:161:7
+  set(this, "snoop", "is_active", "UVM_PASSIVE") type "uvm_active_passive_enum" @tests/fixtures/uvm_apb/apb_pkg.sv:153:7
+class apb_pkg::base_test Test bases [uvm_test, uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:165:9
+  build super connect inherited
+  child env = apb_env "env" @tests/fixtures/uvm_apb/apb_pkg.sv:173:7
+class apb_pkg::override_test Test bases [base_test, uvm_test, uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:187:9
+  build super connect inherited
+  override type apb_driver -> apb_err_driver @tests/fixtures/uvm_apb/apb_pkg.sv:193:7
+module tb_top set(null, "uvm_test_top.env.*", "vif", "tb_top.bus") type "virtual apb_if" @tests/fixtures/uvm_apb/tb_top.sv:11:5

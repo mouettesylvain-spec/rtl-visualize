@@ -29,3 +29,7 @@ Per-construct fixtures with golden ModuleDb dumps; slang-missing skip path; erro
 Live builds: cancellable; non-zero slang exit with usable JSON = partial result with diagnostics; generation directories; watch set available even after failures; extra tops. Optional helper binary replaces stock slang with identical databases; wide literals (>1024 bits) take the canonical elided form.
 Tests: mid-edit corpus (never panics, keeps what slang kept), cancel kills the child, published generation never modified, helper/stock parity on all fixtures (skips when helper absent).
 The slang child is bounded: memory (half of RAM, 1-16 GB, Linux; `RTLV_SLANG_MAX_MEMORY_MB`) and time (600 s; `RTLV_SLANG_TIMEOUT_SECS`); `0`/`off` disables. Non-UTF-8 source bytes are read as Latin-1.
+
+## UVM testbench (ADR-0013)
+UVM sources added per ADR-0013 (`--uvm DIR` / `RTLV_UVM_HOME`, only when needed). `uvm_pkg` is never turned into data: helper package scopes + skip option; stock slang: skip it while parsing. Extraction rules in ADR-0013 (T31 handoff gives JSON paths). The RTL databases are identical with and without UVM sources; `TbDb` is written in batch and live builds; helper/stock parity covers it.
+Tests: `uvm_apb` golden `TbDb` dump; Unknown cases (computed names, non-literal overrides) recorded with text; mid-edit testbench never panics; skip without `RTLV_UVM_HOME`.

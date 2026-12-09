@@ -43,6 +43,7 @@ struct Globals {
     fog: [f32; 4],
     accent: [[f32; 4]; 8],
     bundle: [[f32; 4]; 4],
+    tb: [[f32; 4]; 10],
 }
 
 #[repr(C)]
@@ -51,7 +52,12 @@ struct GlyphGpu {
     rect: [f32; 4],
     uv: [f32; 4],
     color: [f32; 4],
+    /// x: slant (px of shift per px above the baseline, 0 = upright), y: baseline y.
+    slant: [f32; 4],
 }
+
+/// Shear of synthetic italics.
+const ITALIC_SLANT: f32 = 0.2;
 
 const PICK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
 /// Hover / selection fade, seconds.
@@ -192,6 +198,7 @@ fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
 /// sRGB colour of a text / paint token.
 fn token_color(theme: &Theme, token: u32) -> Rgba {
     match token {
+        t if t >= paint::TB_KIND => theme.tb_kind[((t - paint::TB_KIND) % 10) as usize],
         t if t >= paint::ACCENT => theme.accent[((t - paint::ACCENT) % 8) as usize],
         t if t >= paint::BUNDLE => theme.bundle_accents[((t - paint::BUNDLE) % 4) as usize],
         paint::TEXT_DIM => theme.text_dim,
@@ -236,10 +243,12 @@ fn overlay(
                 return None;
             }
             let c = color(t, l.fog);
+            let slant = if t.italic { ITALIC_SLANT } else { 0.0 };
             o.glyphs.extend(quads.iter().map(|q| GlyphGpu {
                 rect: q.rect,
                 uv: q.uv,
                 color: [c[0], c[1], c[2], c[3] * l.alpha],
+                slant: [slant, l.origin[1].round(), 0.0, 0.0],
             }));
         }
         o.pill_ranges.push(p0..o.pills.len() as u32);
@@ -396,8 +405,9 @@ fn edge_layout() -> wgpu::VertexBufferLayout<'static> {
 }
 
 fn glyph_layout() -> wgpu::VertexBufferLayout<'static> {
-    const A: [wgpu::VertexAttribute; 3] =
-        wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4];
+    const A: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4
+    ];
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<GlyphGpu>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
@@ -1085,6 +1095,7 @@ impl Renderer {
             fog: c(theme.fog),
             accent: theme.accent.map(c),
             bundle: theme.bundle_accents.map(c),
+            tb: theme.tb_kind.map(c),
         }
     }
 
@@ -1211,6 +1222,7 @@ impl Renderer {
                 rect: q.rect,
                 uv: q.uv,
                 color,
+                slant: [0.0; 4],
             }));
             view.hud = start..o.glyphs.len() as u32;
         }
@@ -1457,6 +1469,7 @@ impl Renderer {
                 rect: q.rect,
                 uv: q.uv,
                 color: [c[0], c[1], c[2], a],
+                slant: [0.0; 4],
             }));
         self.main.mark_glyphs = first..main_overlay.glyphs.len() as u32;
         self.main

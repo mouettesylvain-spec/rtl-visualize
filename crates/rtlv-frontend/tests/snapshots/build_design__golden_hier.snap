@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### top
-module top (schema v4)
+module top (schema v6)
 key H0
 iface H1
 source <fx>/hier.sv:12-12
@@ -30,7 +30,7 @@ drv n0 Port #0 [0:0]
 drv n1 Port #1 [15:0]
 drv n2 InstanceOutput #0 [15:0]
 ##### mid
-module mid (schema v4)
+module mid (schema v6)
 key H2
 iface H3
 source <fx>/hier.sv:4-4
@@ -87,7 +87,7 @@ drv n3 InstanceOutput #2 [15:0]
 flow n1[15:0] -> n3[63:48] Assign #0
 flow n3[15:0] -> n2[15:0] Assign #1
 ##### leaf
-module leaf (schema v4)
+module leaf (schema v6)
 key H4
 iface H5
 source <fx>/hier.sv:1-1

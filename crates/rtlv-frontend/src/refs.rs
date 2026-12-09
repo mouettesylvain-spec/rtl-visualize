@@ -831,7 +831,7 @@ fn via(ctx: Ctx<'_>, v: Via) -> Ctx<'_> {
         Via::Condition => ctx.with(RefRole::Control),
         Via::Target => ctx.with(RefRole::Write),
         Via::Unclear => ctx.opaque(),
-        Via::Other => ctx,
+        Via::Other | Via::ThisClass => ctx,
     }
 }
 

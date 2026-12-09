@@ -21,6 +21,7 @@ mod source;
 mod toolchain;
 mod types;
 mod utf8;
+mod uvm;
 mod watch;
 
 pub use ast::{AstJson, Body, Member, Val, Via};
@@ -44,4 +45,5 @@ pub use proc::CancelToken;
 pub use runner::{
     DEFAULT_SLANG_PATH, SlangConfig, SlangRunner, resolve_slang, resolve_slang_from_env,
 };
+pub use uvm::extract_testbench;
 pub use watch::{WatchSet, module_names, module_names_in_file};

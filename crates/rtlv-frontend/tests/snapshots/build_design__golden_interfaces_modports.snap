@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### im_top
-module im_top (schema v4)
+module im_top (schema v6)
 key H0
 iface H1
 source <fx>/interfaces_modports/ifc.sv:35-35
@@ -54,7 +54,7 @@ REPORT InterfaceConnection inst=Some("u_mon") port=Some("bus") line=40 interface
 REPORT InterfaceConnection inst=Some("u_m1") port=Some("bus") line=41 interface instance `b1` modport `master`
 REPORT InterfaceConnection inst=Some("u_s1") port=Some("bus") line=42 interface instance `b1` modport `slave`
 ##### im_bus
-module im_bus (schema v4)
+module im_bus (schema v6)
 key H2
 iface H3
 source <fx>/interfaces_modports/ifc.sv:1-1
@@ -81,7 +81,7 @@ ref n5[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:6:18-6:21
 ref n6[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:7:18-7:21
 drv n0 Port #0 [0:0]
 ##### im_bus
-module im_bus (schema v4)
+module im_bus (schema v6)
 key H4
 iface H3
 source <fx>/interfaces_modports/ifc.sv:1-1
@@ -108,7 +108,7 @@ ref n5[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:6:18-6:21
 ref n6[0:0] Decl Decl <fx>/interfaces_modports/ifc.sv:7:18-7:21
 drv n0 Port #0 [0:0]
 ##### im_master
-module im_master (schema v4)
+module im_master (schema v6)
 key H5
 iface H6
 source <fx>/interfaces_modports/ifc.sv:13-13
@@ -146,7 +146,7 @@ flow n1[0:0] -> n2[0:0] ProcessSeq #0
 flow n4[7:0] -> n4[7:0] ProcessSeq #0
 flow n6[15:0] -> n5[15:0] ProcessSeq #0
 ##### im_slave
-module im_slave (schema v4)
+module im_slave (schema v6)
 key H7
 iface H8
 source <fx>/interfaces_modports/ifc.sv:22-22
@@ -192,7 +192,7 @@ flow n7[15:0] -> n1[63:0] ProcessSeq #0
 REPORT DynamicIndex inst=None port=None line=26 non-constant element select: whole object used
 REPORT DynamicIndex inst=None port=None line=27 non-constant element select: whole object used
 ##### im_mon
-module im_mon (schema v4)
+module im_mon (schema v6)
 key H9
 iface H10
 source <fx>/interfaces_modports/ifc.sv:31-31

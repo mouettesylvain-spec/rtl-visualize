@@ -10,7 +10,7 @@ use rtlv_render::Theme;
 use rtlv_scene::{InfoKind, Severity, summarize_param};
 
 use super::{App, Cmd, Out, live::LiveAction};
-use crate::canvas::{CanvasCmd, CanvasEvent};
+use crate::canvas::{CanvasBackend, CanvasCmd, CanvasEvent};
 use crate::launch::EditorKind;
 use crate::state::{Action, BuildState, NodePath, ThemePref, filter_matches};
 use crate::theme::{color, semibold};
@@ -67,7 +67,15 @@ impl App {
                     egui::ScrollArea::horizontal()
                         .id_salt("crumbs")
                         .stick_to_right(true)
-                        .show(ui, |ui| ui.horizontal(|ui| self.breadcrumbs(ui, out)));
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if self.testbench_shown() {
+                                    self.tb_breadcrumbs(ui, out)
+                                } else {
+                                    self.breadcrumbs(ui, out)
+                                }
+                            })
+                        });
                 });
             });
         });
@@ -348,11 +356,18 @@ impl App {
             }
             BuildState::Ready(_) => {
                 let events = self.canvas.show(ui);
-                self.mark_tooltip(ui);
+                let tb = self.testbench_shown();
+                if tb {
+                    self.tb_tooltip(ui);
+                } else {
+                    self.mark_tooltip(ui);
+                }
                 self.canvas_controls(ui, area, out);
                 self.layout_controls(ui, area, out);
-                self.new_chip(ui, area, out);
-                if self.dialog.is_none() {
+                if !tb {
+                    self.new_chip(ui, area, out);
+                }
+                if self.dialog.is_none() && !tb {
                     self.selection_bar(ui, area, out);
                 }
                 events
@@ -459,6 +474,8 @@ impl App {
             let cropped = self.canvas.view_info().is_some_and(|v| v.cropped);
             let hint = if cropped {
                 "Large module, shown at readable size: drag to pan  ·  F shows all"
+            } else if self.testbench_shown() {
+                "Drag a block to move it  ·  double-click enters a component  ·  F fit"
             } else {
                 "Drag a block to move it  ·  Shift-drag selects signals  ·  F fit"
             };
@@ -534,6 +551,7 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 self.tree(ui, out);
+                self.tb_tree_section(ui, out);
             });
     }
 
@@ -643,10 +661,13 @@ impl App {
         let expanded = path.is_empty()
             || self.state.is_expanded(path)
             || (filtering && self.subtree_matches(path));
-        let selected = self.state.selection() == Some(path)
-            || (path.is_empty()
-                && self.state.selection().is_none()
-                && self.state.focus().is_empty());
+        let rtl = !self.testbench_shown();
+        let selected = rtl
+            && (self.state.selection() == Some(path)
+                || (path.is_empty()
+                    && self.state.selection().is_none()
+                    && self.state.focus().is_empty()));
+        let is_focus = rtl && path == self.state.focus();
         let unresolved = if path.is_empty() {
             None
         } else {
@@ -691,7 +712,7 @@ impl App {
         } else {
             color(t.accent[depth % t.accent.len()])
         };
-        if path == self.state.focus() {
+        if is_focus {
             ui.painter().rect_filled(m, CornerRadius::same(2), mc);
         } else {
             ui.painter().rect_stroke(
@@ -701,7 +722,7 @@ impl App {
                 StrokeKind::Inside,
             );
         }
-        let font = if path == self.state.focus() {
+        let font = if is_focus {
             FontId::new(13.5, semibold(ui.ctx()))
         } else {
             FontId::proportional(13.5)
@@ -859,6 +880,9 @@ impl App {
     pub(super) fn right_panel(&self, ui: &mut Ui, out: &mut Out) {
         let t = &self.theme;
         ui.set_min_width(ui.available_width());
+        if self.testbench_shown() {
+            return self.tb_right_panel(ui, out);
+        }
         let open = self.issues_shown();
         if self.state.session.markers {
             let n = self.module_issues().map_or(0, |m| m.issues.len());
@@ -931,6 +955,7 @@ impl App {
                     true,
                 );
                 ui.add_space(4.0);
+                self.tb_bound_section(ui, out, &info.instance_path);
                 self.suggestions_section(ui, out);
                 if !info.source_file.is_empty() {
                     let loc = format!("{}:{}", info.source_file, info.line);

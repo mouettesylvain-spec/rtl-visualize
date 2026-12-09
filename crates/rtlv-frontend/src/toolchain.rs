@@ -20,7 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 
 /// Second line of the helper's `--version`.
-const PROTOCOL_LINE: &str = "rtlv protocol 1";
+/// Protocol 2 (T33): `--rtlv-skip-package NAME`, package names in `--ast-json-scope`.
+const PROTOCOL_LINE: &str = "rtlv protocol 2";
 const HELPER: &str = "rtlv-slang";
 
 #[derive(Debug)]
@@ -85,6 +86,12 @@ fn find_helper(env: Option<&OsStr>, exe: Option<&Path>) -> Result<Option<PathBuf
         }
         None => Ok(exe.and_then(|e| candidates(e).into_iter().find(|p| p.is_file()))),
     }
+}
+
+/// `path` is an `rtlv-slang` helper of this protocol (its `--version` is cached).
+pub(crate) fn is_helper(path: &Path) -> bool {
+    query_version(path, &CancelToken::new())
+        .is_ok_and(|(ok, text)| ok && text.lines().nth(1).map(str::trim) == Some(PROTOCOL_LINE))
 }
 
 /// The helper's slang version, or why it cannot be used.
@@ -423,7 +430,7 @@ mod tests {
                 d.helper("v", "slang version 10.0.0", PROTOCOL_LINE),
                 "version mismatch",
             ),
-            (d.helper("p", V, "rtlv protocol 2"), "unsupported protocol"),
+            (d.helper("p", V, "rtlv protocol 1"), "unsupported protocol"),
             (
                 d.script("n", &format!("echo '{V}'")),
                 "unsupported protocol",

@@ -1,0 +1,24 @@
+---
+source: crates/rtlv-frontend/tests/uvm.rs
+expression: dump
+---
+testbench (schema v6)
+run_test "unk_test"
+class unk_pkg::unk_comp#(8) spec "#(8)" Component bases [uvm_component] @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:14:9
+  build no-super connect inherited
+  port ap Analysis Port item "unk_item"
+class unk_pkg::unk_comp#(4) spec "#(4)" Component bases [uvm_component] @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:14:9
+  build no-super connect inherited
+  port ap Analysis Port item "unk_item"
+class unk_pkg::unk_env Env bases [uvm_env, uvm_component] @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:28:9
+  build super connect no-super
+  child a = unk_comp#(8) unknown("{prefix, \"_a\"}") @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:45:7
+  child b = unk_comp#(8) unknown("pick()") @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:46:7
+  child c[i] = unk_comp#(4) fmt("c_%0d", i) for i<3 @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:47:22
+  child fifo = uvm_tlm_analysis_fifo#(unk_item) "fifo" @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:48:7
+  connect unknown("a.get_ap().connect(fifo.analysis_export)") @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:56:7
+  connect b.ap -> fifo.analysis_export @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:57:7
+  override unknown("set_type_override(other, \"unk_comp\")") @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:50:7
+class unk_pkg::unk_test Test bases [uvm_test, uvm_component] @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:61:9
+  build super connect inherited
+  child env = unk_env "env" @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:69:7

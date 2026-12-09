@@ -20,9 +20,14 @@ pub struct Opts {
     pub project: Option<PathBuf>,
     /// Do not rebuild when sources are saved.
     pub no_watch: bool,
+    /// UVM sources (`--uvm DIR`, default `RTLV_UVM_HOME`), the test shown and a simulator
+    /// topology dump laid over it (ADR-0013).
+    pub uvm: Option<PathBuf>,
+    pub uvm_test: Option<String>,
+    pub uvm_topology: Option<PathBuf>,
 }
 
-pub const USAGE: &str = "usage: rtlv-app <design_dir|index.json> [--session FILE]\n       rtlv-app --sv FILE... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP [--cache DIR] [--no-watch] [--session FILE]\n       either form: [--project DIR] [--size WxH] [--ui-scale F] [--screenshot PNG] [--script STEPS]";
+pub const USAGE: &str = "usage: rtlv-app <design_dir|index.json> [--session FILE]\n       rtlv-app --sv FILE... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP [--cache DIR] [--no-watch] [--session FILE]\n       either form: [--uvm DIR] [--uvm-test NAME] [--uvm-topology FILE] [--project DIR] [--size WxH] [--ui-scale F] [--screenshot PNG] [--script STEPS]";
 
 fn default_cache(args: &[String]) -> PathBuf {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -64,6 +69,7 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
     let (mut screenshot, mut script, mut size, mut ui_scale) = (None, None, None, None);
     let mut project = None;
     let mut no_watch = false;
+    let (mut uvm, mut uvm_test, mut uvm_topology) = (None, None, None);
     let mut it = args.iter().peekable();
     let need = |it: &mut std::iter::Peekable<std::slice::Iter<String>>, f: &str| {
         it.next()
@@ -93,6 +99,11 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
             "--top" => top = Some(need(&mut it, "--top")?),
             "--cache" => cache = Some(PathBuf::from(need(&mut it, "--cache")?)),
             "--no-watch" => no_watch = true,
+            "--uvm" => uvm = Some(PathBuf::from(need(&mut it, "--uvm")?)),
+            "--uvm-test" => uvm_test = Some(need(&mut it, "--uvm-test")?),
+            "--uvm-topology" => {
+                uvm_topology = Some(PathBuf::from(need(&mut it, "--uvm-topology")?))
+            }
             "--project" => project = Some(PathBuf::from(need(&mut it, "--project")?)),
             "--session" => session = Some(PathBuf::from(need(&mut it, "--session")?)),
             "--screenshot" => screenshot = Some(PathBuf::from(need(&mut it, "--screenshot")?)),
@@ -148,6 +159,9 @@ pub fn parse(args: &[String]) -> Result<Opts, String> {
         ui_scale,
         project,
         no_watch,
+        uvm,
+        uvm_test,
+        uvm_topology,
     })
 }
 
@@ -222,6 +236,18 @@ mod tests {
         assert_eq!((o.size, o.ui_scale), (Some([800, 600]), Some(2.0)));
         assert!(p("d --size big").is_err());
         assert!(p("d --ui-scale 40").is_err());
+    }
+
+    #[test]
+    fn uvm_options() {
+        let o = p("--sv a.sv --top t --uvm /u --uvm-test base_test --uvm-topology d.json").unwrap();
+        assert_eq!(o.uvm, Some("/u".into()));
+        assert_eq!(o.uvm_test.as_deref(), Some("base_test"));
+        assert_eq!(o.uvm_topology, Some("d.json".into()));
+        let o = p("dir").unwrap();
+        assert_eq!((o.uvm, o.uvm_test, o.uvm_topology), (None, None, None));
+        assert!(p("dir --uvm-test").is_err());
+        assert!(p("dir --uvm-topology").is_err());
     }
 
     #[test]

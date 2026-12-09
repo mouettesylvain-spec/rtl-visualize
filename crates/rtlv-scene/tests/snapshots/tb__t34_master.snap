@@ -1,0 +1,15 @@
+---
+source: crates/rtlv-scene/tests/tb.rs
+expression: placement(&master)
+---
+focus uvm_test_top.env.master
+frame 898x209
+tag out sb.item_imp [770 134 94 20]
+box drv [282 78 184 85]
+  pin seq_item_port @282,144
+box mon [522 78 184 85]
+  pin ap @706,144
+box sqr [34 78 184 85]
+  pin seq_item_export @218,144
+wire mon:ap -> <out>:sb.item_imp Analysis x1 [706,144 770,144]
+wire sqr:seq_item_export -> drv:seq_item_port SeqItem x1 [218,144 282,144]

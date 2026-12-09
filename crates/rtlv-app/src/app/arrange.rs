@@ -61,21 +61,31 @@ impl App {
         !self.layout.undo.is_empty()
     }
 
+    /// Key of the arrangement of what is on screen: the module's definition name, or the
+    /// focus component's path in the testbench view.
+    fn arranged_key(&self) -> Option<String> {
+        if self.testbench_shown() {
+            return self.tb_scene().map(|s| s.path.clone());
+        }
+        self.current_scene().map(|(_, sc)| sc.def_name().to_owned())
+    }
+
     /// Would undo change what is on screen?
     fn undo_shows_here(&self) -> bool {
-        self.current_scene().is_some_and(|(_, sc)| {
-            self.layout.undo.last().is_some_and(|a| {
-                a.positions(sc.def_name()) != self.layout.arrangement.positions(sc.def_name())
-            })
+        self.arranged_key().is_some_and(|k| {
+            self.layout
+                .undo
+                .last()
+                .is_some_and(|a| a.positions(&k) != self.layout.arrangement.positions(&k))
         })
     }
 
     /// Does the module on screen have moved items?
     pub fn is_arranged(&self) -> bool {
-        self.current_scene().is_some_and(|(_, sc)| {
+        self.arranged_key().is_some_and(|k| {
             self.layout
                 .arrangement
-                .positions(sc.def_name())
+                .positions(&k)
                 .is_some_and(|p| !p.is_empty())
         })
     }
@@ -97,10 +107,14 @@ impl App {
 
     /// Back to the automatic layout for the module on screen.
     pub fn reset_layout(&mut self) {
-        let Some(def) = self.current_scene().map(|(_, s)| s.def_name().to_owned()) else {
+        let Some(def) = self.arranged_key() else {
             return;
         };
-        let hinted = self.service.as_ref().is_some_and(|s| s.has_hint(&def));
+        let hinted = if self.testbench_shown() {
+            self.tb_forget_order()
+        } else {
+            self.service.as_ref().is_some_and(|s| s.has_hint(&def))
+        };
         if hinted && let Some(s) = self.service.as_mut() {
             s.forget_hint(&def);
         }
@@ -117,11 +131,12 @@ impl App {
     /// order kept from an earlier drawing?
     pub fn can_reset_layout(&self) -> bool {
         self.is_arranged()
-            || self.current_scene().is_some_and(|(_, sc)| {
-                self.service
-                    .as_ref()
-                    .is_some_and(|s| s.has_hint(sc.def_name()))
-            })
+            || (!self.testbench_shown()
+                && self.current_scene().is_some_and(|(_, sc)| {
+                    self.service
+                        .as_ref()
+                        .is_some_and(|s| s.has_hint(sc.def_name()))
+                }))
     }
 
     fn remember(&mut self, before: Arrangement) {
@@ -150,6 +165,7 @@ impl App {
 
     pub(super) fn push_arrangement(&mut self) {
         self.view_epoch += 1;
+        self.tb_arrangement();
         if self.service.is_none() {
             return;
         }

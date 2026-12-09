@@ -25,6 +25,7 @@ struct Globals {
     fog: vec4<f32>,
     accent: array<vec4<f32>, 8>,
     bundle: array<vec4<f32>, 4>,
+    tb: array<vec4<f32>, 10>,
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -49,6 +50,8 @@ const NEW_OUTLINE: u32 = 10u;
 const NEW_TAG: u32 = 11u;
 const WARN_MARK: u32 = 12u;
 const DIM_MARK: u32 = 13u;
+const DASHED: u32 = 14u;
+const DOTTED: u32 = 15u;
 const SCREEN: u32 = 100u;
 
 fn corner(vi: u32) -> vec2<f32> {
@@ -91,6 +94,7 @@ fn to_clip(p: vec2<f32>) -> vec4<f32> {
 }
 
 fn paint(token: u32) -> vec3<f32> {
+    if (token >= 48u) { return g.tb[(token - 48u) % 10u].rgb; }
     if (token >= 32u) { return g.accent[(token - 32u) % 8u].rgb; }
     if (token >= 16u) { return g.bundle[(token - 16u) % 4u].rgb; }
     if (token == 1u) { return g.text_dim.rgb; }
@@ -183,7 +187,8 @@ fn vs_rect(
     if (!screen) {
         p0 = to_screen(p0);
         p1 = to_screen(p1);
-        if (g.cam.w > 0.5 && (st == CARD || st == FRAME || st == GHOST || st == CHIP || st == TAG)) {
+        if (g.cam.w > 0.5 && (st == CARD || st == FRAME || st == GHOST || st == CHIP || st == TAG
+            || st == DASHED || st == DOTTED)) {
             p0 = floor(p0 + vec2<f32>(0.5, 0.5));
             p1 = floor(p1 + vec2<f32>(0.5, 0.5));
         }
@@ -198,7 +203,7 @@ fn vs_rect(
     }
     var m = 2.0;
     let hl = states(ids.x);
-    if (st == CARD) { m = clamp(26.0 * z, 6.0 * ppp, 44.0 * ppp); }
+    if (st == CARD || st == DASHED || st == DOTTED) { m = clamp(26.0 * z, 6.0 * ppp, 44.0 * ppp); }
     else if (st == TAG) { m = clamp(12.0 * z, 4.0 * ppp, 20.0 * ppp); }
     else if (st == PORT || st == SOCKET || st == SWATCH || st == WARN_MARK || st == DIM_MARK) {
         m = 4.0 * ppp;
@@ -225,6 +230,8 @@ fn card(v: RectOut, d: f32, r: f32, hl: vec3<f32>) -> vec4<f32> {
     let tag = st == TAG;
     let ghost = st == GHOST;
     var acc = g.accent[v.kinds.y % 8u].rgb;
+    // testbench cards carry a kind token as their accent
+    if (v.kinds.y >= 48u) { acc = paint(v.kinds.y); }
     var far = g.anim.w;
     var body = g.surface.rgb;
     var edge = g.border.rgb;
@@ -250,7 +257,19 @@ fn card(v: RectOut, d: f32, r: f32, hl: vec3<f32>) -> vec4<f32> {
         body = mix(body, mix(g.surface.rgb, acc, 0.13), far);
         edge = mix(edge, acc, 0.55 * far);
     }
+    // the outline pattern of testbench states: dashes (conditional) or dots (run time only)
+    var pattern = 1.0;
+    if (st == DASHED || st == DOTTED) {
+        let along = select(v.lp.x, v.lp.y, v.hs.x - abs(v.lp.x) < v.hs.y - abs(v.lp.y));
+        if (st == DASHED) {
+            pattern = clamp((0.3 - abs(fract(along / (11.0 * ppp)) - 0.5)) * 11.0 * ppp + 0.5, 0.0, 1.0);
+        } else {
+            pattern = clamp((0.22 - abs(fract(along / (6.0 * ppp)) - 0.5)) * 6.0 * ppp + 0.5, 0.0, 1.0);
+        }
+        edge = mix(edge, mix(g.text_dim.rgb, acc, 0.5), 0.8);
+    }
     var bw = ppp;
+    if (st == DASHED || st == DOTTED) { bw = 1.6 * ppp; }
     edge = mix(edge, g.hover.rgb, hl.x);
     bw = bw + 0.4 * ppp * hl.x;
     if (hl.z > 0.0) { edge = g.hilite.rgb; bw = 2.0 * ppp; }
@@ -264,7 +283,11 @@ fn card(v: RectOut, d: f32, r: f32, hl: vec3<f32>) -> vec4<f32> {
         edge = mix(body, g.text_dim.rgb, dash);
         if (hl.x + hl.y + hl.z > 0.0) { edge = mix(g.hover.rgb, g.select.rgb, step(0.5, hl.y)); }
     }
-    let shape = vec4<f32>(mix(body, edge, inner), mix(fa, 1.0, inner) * cov);
+    var shape = vec4<f32>(mix(body, edge, inner), mix(fa, 1.0, inner) * cov);
+    if (pattern < 1.0 && hl.x + hl.y + hl.z == 0.0) {
+        // gaps of the outline show the body
+        shape = vec4<f32>(mix(body, edge, inner * pattern), cov);
+    }
 
     var out = vec4<f32>(0.0, 0.0, 0.0, 0.0);
     if (!ghost && d > -r - 2.0) {
@@ -370,7 +393,7 @@ fn fs_rect(v: RectOut) -> @location(0) vec4<f32> {
     } else if (st == NEW_TAG) {
         let rim = clamp(0.5 - (d - 1.2 * ppp), 0.0, 1.0);
         col = over(vec4<f32>(g.accent[2].rgb, cov), vec4<f32>(g.bg.rgb, rim));
-    } else if (st == CARD || st == GHOST || st == TAG) {
+    } else if (st == CARD || st == GHOST || st == TAG || st == DASHED || st == DOTTED) {
         col = card(v, d, r, hl);
     } else if (st == WARN_MARK || st == DIM_MARK) {
         col = marker(v, hl, hot, heat);
@@ -474,6 +497,7 @@ fn vs_edge(
     o.pos = DEAD;
     o.lp = vec2<f32>(0.0, 0.0);
     o.geom = vec4<f32>(1.0, 1.0, 0.0, 0.0);
+    let shape = ids.z & 3u;
     o.kinds = vec4<u32>(kind, 0u, 0u, ids.z);
     o.dist = 0.0;
     if (w < 0.01) { return o; }
@@ -490,7 +514,7 @@ fn vs_edge(
     let c = corner(vi);
     var wp: vec2<f32>;
     var len: f32;
-    if (ids.z == 2u) {
+    if (shape == 2u) {
         let ctr = to_screen(ex.yz);
         let u = a - ctr;
         let v = b - ctr;
@@ -507,7 +531,7 @@ fn vs_edge(
         if (len > 1e-4) { dir = (b - a) / len; }
         let n = vec2<f32>(-dir.y, dir.x);
         var ext = 0.0;
-        if (ids.z == 0u) { ext = hw + m; }
+        if (shape == 0u) { ext = hw + m; }
         let s = mix(-ext, len + ext, c.x);
         let t = mix(-(hw + m), hw + m, c.y);
         o.lp = vec2<f32>(s, t);
@@ -522,7 +546,7 @@ fn vs_edge(
 
 // (signed distance to the stroke, position along the segment)
 fn edge_dist(v: EdgeOut) -> vec2<f32> {
-    if (v.kinds.w == 2u) {
+    if ((v.kinds.w & 3u) == 2u) {
         let d = abs(length(v.lp) - v.geom.x) - v.geom.y;
         return vec2<f32>(d, atan2(v.lp.y, v.lp.x) * v.geom.x);
     }
@@ -536,7 +560,7 @@ fn fs_edge(v: EdgeOut) -> @location(0) vec4<f32> {
     let ds = edge_dist(v);
     let d = ds.x;
     let ppp = g.cam.z;
-    let cov = clamp(0.5 - d, 0.0, 1.0);
+    var cov = clamp(0.5 - d, 0.0, 1.0);
     let hl = states(v.kinds.z);
     let bundle = v.kinds.x == 5u;
     var col = g.wire.rgb;
@@ -558,6 +582,18 @@ fn fs_edge(v: EdgeOut) -> @location(0) vec4<f32> {
         let ph = fract((v.dist + ds.y - g.viewport.w * 34.0 * ppp) / period);
         let dash = smoothstep(0.0, 0.15, ph) * (1.0 - smoothstep(0.35, 0.5, ph));
         col = mix(col, mix(vec3<f32>(1.0, 1.0, 1.0), g.bg.rgb, g.layer.y), 0.7 * dash);
+    }
+    // stroke pattern flags (seg::DASHED / seg::DOTTED), along the whole wire
+    if ((v.kinds.w & 12u) != 0u && hl.x + hl.y + hl.z == 0.0) {
+        let along = v.dist + ds.y;
+        var on = 1.0;
+        if ((v.kinds.w & 4u) != 0u) {
+            on = clamp((0.3 - abs(fract(along / (12.0 * ppp)) - 0.5)) * 12.0 * ppp + 0.5, 0.0, 1.0);
+        } else {
+            let period = max(4.0 * v.geom.y, 5.0 * ppp);
+            on = clamp((0.25 - abs(fract(along / period) - 0.5)) * period + 0.5, 0.0, 1.0);
+        }
+        cov = cov * on;
     }
     var out = vec4<f32>(col, cov);
     if (ga > 0.0) {
@@ -589,10 +625,13 @@ fn vs_glyph(
     @location(0) rect: vec4<f32>,
     @location(1) uv: vec4<f32>,
     @location(2) color: vec4<f32>,
+    @location(3) slant: vec4<f32>,  // slant, baseline y
 ) -> GlyphOut {
     var o: GlyphOut;
     let c = corner(vi);
-    o.pos = to_clip(rect.xy + c * rect.zw);
+    var p = rect.xy + c * rect.zw;
+    p.x = p.x + slant.x * (slant.y - p.y);
+    o.pos = to_clip(p);
     o.uv = mix(uv.xy, uv.zw, c);
     o.color = color;
     return o;

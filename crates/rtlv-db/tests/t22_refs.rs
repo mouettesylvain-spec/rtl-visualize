@@ -621,7 +621,7 @@ fn dump_prints_references_and_ties() {
     m.r(a, 1, 1, RefRole::Control, RefOwner::Process(2));
     let d = m.build().debug_dump();
     for line in [
-        "(schema v4)",
+        "(schema v6)",
         "tie i0.i ''0'",
         "refs complete",
         "ref n0[3:0] PinOut pin(i0.o) f.sv:1:1-1:5",
@@ -633,7 +633,7 @@ fn dump_prints_references_and_ties() {
 
 #[test]
 fn schema_v3_rejected() {
-    assert_eq!(SCHEMA_VERSION, 4);
+    assert_eq!(SCHEMA_VERSION, 6);
     let l = leaf();
     let mut bytes = l.to_bytes().unwrap();
     bytes[8..12].copy_from_slice(&3u32.to_le_bytes());
@@ -641,7 +641,7 @@ fn schema_v3_rejected() {
         ModuleDb::from_bytes(&bytes),
         Err(DbError::SchemaMismatch {
             found: 3,
-            expected: 4
+            expected: 6
         })
     ));
     let dir = tempfile::tempdir().unwrap();

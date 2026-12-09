@@ -15,7 +15,7 @@ use rtlv_scene::ModuleScene;
 
 use super::follow::{Chip, Follower, fresh_items};
 use super::{App, Cache, Cmd, Out, TraceView, panels, path_key};
-use crate::canvas::Target;
+use crate::canvas::{CanvasBackend, Target};
 use crate::follow::{choose, locate};
 use crate::live::{Built, Cmd as Send, Event, Session, Setup, held_back};
 use crate::pipeline::{Req, Resp, Retraced, Service, Source, Update, hier_label, highlight_in};
@@ -316,6 +316,7 @@ impl App {
                 incdirs: incdirs.clone(),
                 defines: defines.clone(),
                 top: Some(top.clone()),
+                uvm: self.tb.uvm.clone(),
                 ..Default::default()
             },
             cache: cache.clone(),
@@ -914,7 +915,8 @@ impl App {
             items: items.clone(),
             around,
         });
-        self.canvas.update_scene(scene.clone(), frame.as_ref());
+        self.canvas
+            .update_scene(scene.clone().into(), frame.as_ref());
         let enterable = self.enterable(&scene);
         self.canvas.set_enterable(enterable);
         self.canvas.set_highlight(lit);
@@ -959,6 +961,8 @@ impl App {
         if live.note.is_some() {
             self.notice = live.note.clone();
         }
+        // the testbench of the new version: re-resolved, what is new marked
+        self.tb_load(&built.design, Some(needs.may_move));
         if let Some(p) = &self.session_path {
             let _ = self.state.session.save(p);
         }

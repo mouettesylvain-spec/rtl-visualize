@@ -1,0 +1,175 @@
+{
+ "format": "rtlv-uvm-topology",
+ "version": 1,
+ "test": "base_test",
+ "uvm_version": "UVM-1.2",
+ "components": [
+  {
+   "path": "uvm_test_top",
+   "type": "base_test"
+  },
+  {
+   "path": "uvm_test_top.env",
+   "type": "apb_env"
+  },
+  {
+   "path": "uvm_test_top.env.master",
+   "type": "apb_agent"
+  },
+  {
+   "path": "uvm_test_top.env.master.drv",
+   "type": "apb_driver"
+  },
+  {
+   "path": "uvm_test_top.env.master.mon",
+   "type": "apb_monitor"
+  },
+  {
+   "path": "uvm_test_top.env.master.sqr",
+   "type": "apb_sequencer"
+  },
+  {
+   "path": "uvm_test_top.env.sb",
+   "type": "apb_scoreboard"
+  },
+  {
+   "path": "uvm_test_top.env.slave_0",
+   "type": "apb_agent"
+  },
+  {
+   "path": "uvm_test_top.env.slave_0.drv",
+   "type": "apb_driver"
+  },
+  {
+   "path": "uvm_test_top.env.slave_0.mon",
+   "type": "apb_monitor"
+  },
+  {
+   "path": "uvm_test_top.env.slave_0.sqr",
+   "type": "apb_sequencer"
+  },
+  {
+   "path": "uvm_test_top.env.slave_1",
+   "type": "apb_agent"
+  },
+  {
+   "path": "uvm_test_top.env.slave_1.drv",
+   "type": "apb_driver"
+  },
+  {
+   "path": "uvm_test_top.env.slave_1.mon",
+   "type": "apb_monitor"
+  },
+  {
+   "path": "uvm_test_top.env.slave_1.sqr",
+   "type": "apb_sequencer"
+  },
+  {
+   "path": "uvm_test_top.env.snoop",
+   "type": "apb_agent"
+  },
+  {
+   "path": "uvm_test_top.env.snoop.mon",
+   "type": "apb_monitor"
+  },
+  {
+   "path": "uvm_test_top.env.cov",
+   "type": "apb_coverage"
+  },
+  {
+   "path": "uvm_test_top.env.cov.fifo",
+   "type": "uvm_tlm_analysis_fifo #(T)"
+  }
+ ],
+ "ports": [
+  {
+   "path": "uvm_test_top.env.master.drv.seq_item_port",
+   "type": "uvm_seq_item_pull_port",
+   "role": "port",
+   "connected_to": [
+    "uvm_test_top.env.master.sqr.seq_item_export"
+   ]
+  },
+  {
+   "path": "uvm_test_top.env.master.mon.ap",
+   "type": "uvm_analysis_port",
+   "role": "port",
+   "connected_to": [
+    "uvm_test_top.env.sb.item_imp",
+    "uvm_test_top.env.cov.analysis_export"
+   ]
+  },
+  {
+   "path": "uvm_test_top.env.master.sqr.seq_item_export",
+   "type": "uvm_seq_item_pull_imp",
+   "role": "imp",
+   "connected_to": []
+  },
+  {
+   "path": "uvm_test_top.env.sb.item_imp",
+   "type": "uvm_analysis_imp",
+   "role": "imp",
+   "connected_to": []
+  },
+  {
+   "path": "uvm_test_top.env.slave_0.drv.seq_item_port",
+   "type": "uvm_seq_item_pull_port",
+   "role": "port",
+   "connected_to": [
+    "uvm_test_top.env.slave_0.sqr.seq_item_export"
+   ]
+  },
+  {
+   "path": "uvm_test_top.env.slave_0.mon.ap",
+   "type": "uvm_analysis_port",
+   "role": "port",
+   "connected_to": []
+  },
+  {
+   "path": "uvm_test_top.env.slave_0.sqr.seq_item_export",
+   "type": "uvm_seq_item_pull_imp",
+   "role": "imp",
+   "connected_to": []
+  },
+  {
+   "path": "uvm_test_top.env.slave_1.drv.seq_item_port",
+   "type": "uvm_seq_item_pull_port",
+   "role": "port",
+   "connected_to": [
+    "uvm_test_top.env.slave_1.sqr.seq_item_export"
+   ]
+  },
+  {
+   "path": "uvm_test_top.env.slave_1.mon.ap",
+   "type": "uvm_analysis_port",
+   "role": "port",
+   "connected_to": []
+  },
+  {
+   "path": "uvm_test_top.env.slave_1.sqr.seq_item_export",
+   "type": "uvm_seq_item_pull_imp",
+   "role": "imp",
+   "connected_to": []
+  },
+  {
+   "path": "uvm_test_top.env.snoop.mon.ap",
+   "type": "uvm_analysis_port",
+   "role": "port",
+   "connected_to": [
+    "uvm_test_top.env.sb.item_imp"
+   ]
+  },
+  {
+   "path": "uvm_test_top.env.cov.analysis_export",
+   "type": "uvm_analysis_imp",
+   "role": "imp",
+   "connected_to": []
+  },
+  {
+   "path": "uvm_test_top.env.cov.fifo.analysis_export",
+   "type": "uvm_analysis_imp",
+   "role": "imp",
+   "connected_to": []
+  }
+ ]
+}

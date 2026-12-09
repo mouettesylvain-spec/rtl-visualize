@@ -1,0 +1,145 @@
+---
+source: crates/rtlv-cli/tests/uvm_tree.rs
+expression: t
+---
+test adv_test (--test)
+overlay topology_adv_test.json: test adv_test, 0 difference(s)
+uvm_test_top  adv_test  TEST
+  env  adv_env  ENV
+    lane_0_0  adv_agent  AGT
+      drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_port  SeqItem Port #(adv_item)
+      mon  adv_monitor  MON
+        .ap  Analysis Port #(adv_item)
+      sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_export  SeqItem Export #(adv_item)
+    lane_0_1  adv_agent  AGT
+      drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_port  SeqItem Port #(adv_item)
+      mon  adv_monitor  MON
+        .ap  Analysis Port #(adv_item)
+      sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_export  SeqItem Export #(adv_item)
+    lane_0_2  adv_agent  AGT
+      drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_port  SeqItem Port #(adv_item)
+      mon  adv_monitor  MON
+        .ap  Analysis Port #(adv_item)
+      sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_export  SeqItem Export #(adv_item)
+    lane_1_0  adv_agent  AGT
+      drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_port  SeqItem Port #(adv_item)
+      mon  adv_monitor  MON
+        .ap  Analysis Port #(adv_item)
+      sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_export  SeqItem Export #(adv_item)
+    lane_1_1  adv_agent  AGT
+      drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_port  SeqItem Port #(adv_item)
+      mon  adv_monitor  MON
+        .ap  Analysis Port #(adv_item)
+      sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_export  SeqItem Export #(adv_item)
+    lane_1_2  adv_agent  AGT
+      drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_port  SeqItem Port #(adv_item)
+      mon  adv_monitor  MON
+        .ap  Analysis Port #(adv_item)
+      sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]
+        .seq_item_export  SeqItem Export #(adv_item)
+    sb  adv_scoreboard  SB
+      .exp_imp  Analysis Imp #(adv_item)
+      .act_imp  Analysis Imp #(adv_item)
+      .err_get  Get Port #(adv_item)
+      err_fifo  uvm_tlm_analysis_fifo#(adv_item)  FIFO
+        .blocking_get_export  Get Imp
+        .analysis_export  Analysis Imp
+    sub_in  adv_sub_env  ENV
+      agt  adv_agent  AGT
+        drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]
+          .seq_item_port  SeqItem Port #(adv_item)
+        mon  adv_monitor  MON
+          .ap  Analysis Port #(adv_item)
+        sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]
+          .seq_item_export  SeqItem Export #(adv_item)
+      cov  adv_cov  SUB
+        .analysis_export  Analysis Imp
+      mon_0  adv_agent  AGT
+        drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+          .seq_item_port  SeqItem Port #(adv_item)  [static only]
+        mon  adv_monitor  MON
+          .ap  Analysis Port #(adv_item)
+        sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+          .seq_item_export  SeqItem Export #(adv_item)  [static only]
+      mon_1  adv_agent  AGT
+        drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+          .seq_item_port  SeqItem Port #(adv_item)  [static only]
+        mon  adv_monitor  MON
+          .ap  Analysis Port #(adv_item)
+        sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+          .seq_item_export  SeqItem Export #(adv_item)  [static only]
+    sub_out  adv_sub_env  ENV
+      agt  adv_agent  AGT
+        drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]
+          .seq_item_port  SeqItem Port #(adv_item)
+        mon  adv_monitor  MON
+          .ap  Analysis Port #(adv_item)
+        sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]
+          .seq_item_export  SeqItem Export #(adv_item)
+      cov  adv_cov  SUB
+        .analysis_export  Analysis Imp
+      mon_0  adv_agent  AGT
+        drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+          .seq_item_port  SeqItem Port #(adv_item)  [static only]
+        mon  adv_monitor  MON
+          .ap  Analysis Port #(adv_item)
+        sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+          .seq_item_export  SeqItem Export #(adv_item)  [static only]
+      mon_1  adv_agent  AGT
+        drv  adv_fast_driver  DRV  (override adv_driver -> adv_fast_driver by uvm_test_top)  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+          .seq_item_port  SeqItem Port #(adv_item)  [static only]
+        mon  adv_monitor  MON
+          .ap  Analysis Port #(adv_item)
+        sqr  adv_sequencer  SQR  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+          .seq_item_export  SeqItem Export #(adv_item)  [static only]
+    vsqr  adv_vsequencer  SQR
+      .seq_item_export  SeqItem Export #(uvm_sequence_item)
+connections:
+  uvm_test_top.env.sub_in.agt.mon.ap -> uvm_test_top.env.sb.exp_imp  Analysis
+  uvm_test_top.env.sub_out.agt.mon.ap -> uvm_test_top.env.sb.act_imp  Analysis
+  uvm_test_top.env.sb.err_get -> uvm_test_top.env.sb.err_fifo.blocking_get_export  Get (data flows back)
+  uvm_test_top.env.sub_in.agt.mon.ap -> uvm_test_top.env.sub_in.cov.analysis_export  Analysis
+  uvm_test_top.env.sub_in.agt.drv.seq_item_port -> uvm_test_top.env.sub_in.agt.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]
+  uvm_test_top.env.sub_out.agt.mon.ap -> uvm_test_top.env.sub_out.cov.analysis_export  Analysis
+  uvm_test_top.env.sub_out.agt.drv.seq_item_port -> uvm_test_top.env.sub_out.agt.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]
+  uvm_test_top.env.lane_0_0.drv.seq_item_port -> uvm_test_top.env.lane_0_0.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]
+  uvm_test_top.env.lane_0_1.drv.seq_item_port -> uvm_test_top.env.lane_0_1.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]
+  uvm_test_top.env.lane_0_2.drv.seq_item_port -> uvm_test_top.env.lane_0_2.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]
+  uvm_test_top.env.lane_1_0.drv.seq_item_port -> uvm_test_top.env.lane_1_0.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]
+  uvm_test_top.env.lane_1_1.drv.seq_item_port -> uvm_test_top.env.lane_1_1.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]
+  uvm_test_top.env.lane_1_2.drv.seq_item_port -> uvm_test_top.env.lane_1_2.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]
+  uvm_test_top.env.sub_in.mon_0.mon.ap -> uvm_test_top.env.sub_in.cov.analysis_export  Analysis
+  uvm_test_top.env.sub_in.mon_0.drv.seq_item_port -> uvm_test_top.env.sub_in.mon_0.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+  uvm_test_top.env.sub_in.mon_1.mon.ap -> uvm_test_top.env.sub_in.cov.analysis_export  Analysis
+  uvm_test_top.env.sub_in.mon_1.drv.seq_item_port -> uvm_test_top.env.sub_in.mon_1.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+  uvm_test_top.env.sub_out.mon_0.mon.ap -> uvm_test_top.env.sub_out.cov.analysis_export  Analysis
+  uvm_test_top.env.sub_out.mon_0.drv.seq_item_port -> uvm_test_top.env.sub_out.mon_0.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+  uvm_test_top.env.sub_out.mon_1.mon.ap -> uvm_test_top.env.sub_out.cov.analysis_export  Analysis
+  uvm_test_top.env.sub_out.mon_1.drv.seq_item_port -> uvm_test_top.env.sub_out.mon_1.sqr.seq_item_export  SeqItem (data flows back)  [only if cfg.is_active == UVM_ACTIVE]  [static only]
+  uvm_test_top.env.lane_0_0.mon.ap -> uvm_test_top.env.sb.err_fifo.analysis_export  Analysis  [unknown: lanes[i][j].mon.ap.connect(sb.err_fifo.analysis_export)]
+  uvm_test_top.env.lane_0_1.mon.ap -> uvm_test_top.env.sb.err_fifo.analysis_export  Analysis  [unknown: lanes[i][j].mon.ap.connect(sb.err_fifo.analysis_export)]
+  uvm_test_top.env.lane_0_2.mon.ap -> uvm_test_top.env.sb.err_fifo.analysis_export  Analysis  [unknown: lanes[i][j].mon.ap.connect(sb.err_fifo.analysis_export)]
+  uvm_test_top.env.lane_1_0.mon.ap -> uvm_test_top.env.sb.err_fifo.analysis_export  Analysis  [unknown: lanes[i][j].mon.ap.connect(sb.err_fifo.analysis_export)]
+  uvm_test_top.env.lane_1_1.mon.ap -> uvm_test_top.env.sb.err_fifo.analysis_export  Analysis  [unknown: lanes[i][j].mon.ap.connect(sb.err_fifo.analysis_export)]
+  uvm_test_top.env.lane_1_2.mon.ap -> uvm_test_top.env.sb.err_fifo.analysis_export  Analysis  [unknown: lanes[i][j].mon.ap.connect(sb.err_fifo.analysis_export)]
+virtual interfaces:
+  uvm_test_top.env.sub_in.agt.vif = adv_tb_top.if_in  (set in a module)
+  uvm_test_top.env.sub_out.agt.vif = adv_tb_top.if_out  (set in a module)
+  uvm_test_top.env.sub_in.mon_0.vif = adv_tb_top.if_in  (set in a module)
+  uvm_test_top.env.sub_in.mon_1.vif = adv_tb_top.if_in  (set in a module)
+  uvm_test_top.env.sub_out.mon_0.vif = adv_tb_top.if_out  (set in a module)
+  uvm_test_top.env.sub_out.mon_1.vif = adv_tb_top.if_out  (set in a module)
+issues:
+  uvm_test_top.env.lanes[*]: config_db get `vif` has no matching set  (adv_pkg.sv:89)
+  uvm_test_top.env: connection: lanes[i][j].mon.ap.connect(sb.err_fifo.analysis_export)  (adv_pkg.sv:215)
