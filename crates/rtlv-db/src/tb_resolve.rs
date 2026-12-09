@@ -501,7 +501,8 @@ impl<'a> R<'a> {
     }
 
     /// Classes whose phase method applies, base-most first; bool = chain reaches the
-    /// UVM base class (every override calls `super`).
+    /// UVM base class (every override calls `super`, or the first one that does not is
+    /// a flattened phase recorded with `reaches_uvm_base`).
     fn phase_chain(&self, c: TbClassId, connect: bool) -> (Vec<TbClassId>, bool) {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
@@ -516,7 +517,7 @@ impl<'a> R<'a> {
             if p.present {
                 out.push(id);
                 if !p.calls_super {
-                    reaches = false;
+                    reaches = p.reaches_uvm_base;
                     break;
                 }
             }

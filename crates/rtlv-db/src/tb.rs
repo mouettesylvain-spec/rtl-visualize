@@ -123,10 +123,17 @@ pub enum TbMult {
 }
 
 /// Presence of a phase method and whether it calls `super.<phase>`.
+///
+/// `reaches_uvm_base` (schema v7): the phase, flattened or not, reaches the UVM base
+/// implementation (e.g. `uvm_agent::build_phase`) through `super` calls. The resolver
+/// reads it only for a present phase with `calls_super == false` (a flattened phase
+/// whose user `super` chain was inlined); a phase that calls `super` defers to its
+/// base classes as before. Builder default: `reaches_uvm_base == calls_super`.
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PhaseInfo {
     pub present: bool,
     pub calls_super: bool,
+    pub reaches_uvm_base: bool,
 }
 
 /// Child created in `build_phase`/`new`.
@@ -546,10 +553,11 @@ impl TbDb {
                 bases.join(", "),
                 self.loc_text(&c.loc)
             );
-            let ph = |p: PhaseInfo| match (p.present, p.calls_super) {
-                (false, _) => "inherited",
-                (true, true) => "super",
-                (true, false) => "no-super",
+            let ph = |p: PhaseInfo| match (p.present, p.calls_super, p.reaches_uvm_base) {
+                (false, _, _) => "inherited",
+                (true, true, _) => "super",
+                (true, false, true) => "no-super+uvm",
+                (true, false, false) => "no-super",
             };
             let _ = writeln!(o, "  build {} connect {}", ph(c.build), ph(c.connect));
             for p in &c.ports {
@@ -828,21 +836,42 @@ impl TbDbBuilder {
         self
     }
 
-    /// The class defines `build_phase`.
+    /// The class defines `build_phase`. `reaches_uvm_base` defaults to `calls_super`
+    /// (no flattening: a `super` call defers to the bases, no `super` does not reach).
     pub fn set_build_phase(&mut self, c: TbClassId, calls_super: bool) -> &mut Self {
         self.cls(c).build = PhaseInfo {
             present: true,
             calls_super,
+            reaches_uvm_base: calls_super,
         };
         self
     }
 
-    /// The class defines `connect_phase`.
+    /// The class defines `connect_phase`. `reaches_uvm_base` defaults to `calls_super`.
     pub fn set_connect_phase(&mut self, c: TbClassId, calls_super: bool) -> &mut Self {
         self.cls(c).connect = PhaseInfo {
             present: true,
             calls_super,
+            reaches_uvm_base: calls_super,
         };
+        self
+    }
+
+    /// Schema v7: whether the class's `build_phase` (flattened or not) reaches the UVM
+    /// base implementation. Call after `set_build_phase`; marks the phase present.
+    pub fn set_build_reaches_uvm_base(&mut self, c: TbClassId, reaches: bool) -> &mut Self {
+        let p = &mut self.cls(c).build;
+        p.present = true;
+        p.reaches_uvm_base = reaches;
+        self
+    }
+
+    /// Schema v7: whether the class's `connect_phase` (flattened or not) reaches the UVM
+    /// base implementation. Call after `set_connect_phase`; marks the phase present.
+    pub fn set_connect_reaches_uvm_base(&mut self, c: TbClassId, reaches: bool) -> &mut Self {
+        let p = &mut self.cls(c).connect;
+        p.present = true;
+        p.reaches_uvm_base = reaches;
         self
     }
 

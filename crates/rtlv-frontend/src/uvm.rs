@@ -68,6 +68,142 @@ struct Class<'a> {
     specialization: String,
     /// Cleaned base text (`uvm_driver#(apb_item)`).
     base: Option<String>,
+    /// Symbol address of the class and of its base class (links specializations).
+    addr: Option<u64>,
+    base_addr: Option<u64>,
+    /// Name of the generic class (the class name for a non-generic class).
+    generic: String,
+    /// Type parameters of a specialization: (name, actual type text as slang prints it).
+    tparams: Vec<(String, String)>,
+}
+
+/// Type parameters of the specializations (ADR-0013 amendment T46). Slang prints a type
+/// parameter used in another class's specialization as `pkg::G::P` (an alias with no node
+/// of its own); it is resolved through the specialization that defines it: the class
+/// itself or its bases, else the class that extends it, else the only specialization of
+/// `G`.
+#[derive(Default)]
+struct Params {
+    generic: Vec<String>,
+    /// Actual type of each type parameter, references resolved as far as known.
+    env: Vec<HashMap<String, String>>,
+    /// Base class (user classes) of each class, and the first class that writes its
+    /// arguments (derived class, else a class with a member of that type).
+    up: Vec<Option<usize>>,
+    down: Vec<Option<usize>>,
+    specs: HashMap<String, Vec<usize>>,
+}
+
+/// Identifier paths (`a::b::c`) of a type text with their byte ranges.
+fn type_tokens(t: &str) -> Vec<(usize, usize)> {
+    let b = t.as_bytes();
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let starts = (b[i].is_ascii_alphabetic() || b[i] == b'_')
+            && (i == 0 || !(ident(b[i - 1]) || b[i - 1] == b'$'));
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let s = i;
+        loop {
+            while i < b.len() && ident(b[i]) {
+                i += 1;
+            }
+            if i + 2 < b.len()
+                && &b[i..i + 2] == b"::"
+                && (b[i + 2].is_ascii_alphabetic() || b[i + 2] == b'_')
+            {
+                i += 2;
+            } else {
+                break;
+            }
+        }
+        out.push((s, i));
+    }
+    out
+}
+
+impl Params {
+    /// The classes from `i` along one link (`up` or `down`), `i` excluded.
+    fn walk(&self, i: usize, down: bool) -> impl Iterator<Item = usize> + '_ {
+        let links = if down { &self.down } else { &self.up };
+        let mut cur = links.get(i).copied().flatten();
+        let mut n = 0;
+        std::iter::from_fn(move || {
+            let c = cur?;
+            n += 1;
+            cur = if n > MAX_CHAIN {
+                None
+            } else {
+                links.get(c).copied().flatten()
+            };
+            Some(c)
+        })
+    }
+
+    /// `G::P` as seen from class `i`.
+    fn reference(&self, i: usize, g: &str, p: &str) -> Option<&str> {
+        let has = |k: usize| {
+            (self.generic.get(k).map(String::as_str) == Some(g))
+                .then(|| self.env[k].get(p).map(String::as_str))
+                .flatten()
+        };
+        std::iter::once(i)
+            .chain(self.walk(i, false))
+            .chain(self.walk(i, true))
+            .find_map(has)
+            .or_else(|| match self.specs.get(g).map(Vec::as_slice) {
+                Some([k]) => has(*k),
+                _ => None,
+            })
+    }
+
+    /// A type parameter written without scope (`DRIVER_T`) in class `i` or its bases.
+    fn bare(&self, i: usize, p: &str) -> Option<&str> {
+        std::iter::once(i)
+            .chain(self.walk(i, false))
+            .find_map(|k| self.env.get(k)?.get(p).map(String::as_str))
+    }
+
+    /// The text with the type parameter references known from class `i` replaced.
+    fn subst(&self, t: &str, i: usize) -> String {
+        if i >= self.env.len() {
+            return t.to_owned();
+        }
+        let mut out = String::with_capacity(t.len());
+        let mut last = 0;
+        for (s, e) in type_tokens(t) {
+            let tok = &t[s..e];
+            let segs: Vec<&str> = tok.split("::").collect();
+            if let [.., g, p] = segs.as_slice()
+                && let Some(v) = self.reference(i, g, p)
+                && v != tok
+            {
+                out.push_str(&t[last..s]);
+                out.push_str(v);
+                last = e;
+            }
+        }
+        out.push_str(&t[last..]);
+        out
+    }
+
+    /// The first reference to a type parameter of a generic class left in a type text.
+    fn unresolved<'t>(&self, t: &'t str) -> Option<&'t str> {
+        type_tokens(t)
+            .into_iter()
+            .map(|(s, e)| &t[s..e])
+            .find(|tok| {
+                let segs: Vec<&str> = tok.split("::").collect();
+                matches!(segs.as_slice(), [.., g, p] if self
+                .specs
+                .get(*g)
+                .is_some_and(|ks| ks.iter().any(|&k| self.env[k].contains_key(*p))))
+            })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -223,6 +359,24 @@ struct Extractor<'a> {
     reached_uvm: bool,
     /// Items recorded so far (children, overrides, config sets/gets).
     emitted: usize,
+    /// Type parameters of the specializations.
+    prm: Params,
+    /// Class whose method is being scanned (bare type parameter names).
+    scope: usize,
+    /// Children of the class being extracted, added when its phases are done (an if/else
+    /// creating the same child in both branches becomes one child).
+    pending: Vec<(TbClassId, PendingChild)>,
+}
+
+/// A child not yet added to the builder.
+struct PendingChild {
+    member: String,
+    index: Option<String>,
+    name: Name,
+    class: String,
+    cond: Cond,
+    lp: Option<(Option<u32>, String)>,
+    loc: Loc,
 }
 
 /// A call to one of the extracted class's own methods.
@@ -467,6 +621,9 @@ impl<'a> Extractor<'a> {
             stack: Vec::new(),
             reached_uvm: false,
             emitted: 0,
+            prm: Params::default(),
+            scope: 0,
+            pending: Vec::new(),
         }
     }
 
@@ -479,20 +636,23 @@ impl<'a> Extractor<'a> {
             .as_ref()
     }
 
-    /// Source text of an expression or statement, whitespace collapsed.
+    /// Source text of an expression or statement, whitespace collapsed. Code from a macro
+    /// expansion (slang locates it at the invocation's backquote, ADR-0013 amendment T47)
+    /// is quoted as the invocation (`` `M(a, b) ``).
     fn text(&mut self, m: &Member) -> String {
         let got = (|| {
+            let file = m.source_file_start.as_deref()?;
+            let (line, col) = (m.source_line_start?, m.source_column_start?);
+            let src = self.source(file)?;
+            if let Some(r) = src.invocation(line, col) {
+                let t = String::from_utf8_lossy(src.text(&r)?);
+                let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+                return (!t.is_empty()).then_some(t);
+            }
             if m.end_elsewhere {
                 return None;
             }
-            let file = m.source_file_start.as_deref()?;
-            let r = Range::new(
-                m.source_line_start?,
-                m.source_column_start?,
-                m.source_line_end?,
-                m.source_column_end?,
-            );
-            let src = self.source(file)?;
+            let r = Range::new(line, col, m.source_line_end?, m.source_column_end?);
             // a method call's range ends at the method name
             let r = if m.kind == "Call" {
                 src.with_arguments(r)
@@ -704,6 +864,17 @@ impl<'a> Extractor<'a> {
         } else {
             (m.name.clone(), String::new())
         };
+        let tparams = m
+            .members
+            .iter()
+            .filter(|p| p.kind == "TypeParameter")
+            .map(|p| {
+                (
+                    p.name.clone(),
+                    clean_type(p.ty.as_deref().unwrap_or_default()),
+                )
+            })
+            .collect();
         Class {
             node: m,
             name,
@@ -713,12 +884,90 @@ impl<'a> Extractor<'a> {
                 .base_class
                 .as_deref()
                 .map(|b| clean_base(&self.resolve_alias(b).0)),
+            addr: m.addr,
+            base_addr: m.base_class.as_deref().and_then(|b| sym_addr(Some(b))),
+            generic: m.name.clone(),
+            tparams,
         }
+    }
+
+    /// Links the specializations and resolves their type parameters; class names, bases
+    /// and specialization texts get the actual types.
+    fn link_params(&mut self, classes: &mut [Class<'a>]) {
+        let n = classes.len();
+        let by_addr: HashMap<u64, usize> = classes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| Some((c.addr?, i)))
+            .collect();
+        let mut prm = Params {
+            generic: classes.iter().map(|c| c.generic.clone()).collect(),
+            env: classes
+                .iter()
+                .map(|c| c.tparams.iter().cloned().collect())
+                .collect(),
+            up: vec![None; n],
+            down: vec![None; n],
+            specs: HashMap::new(),
+        };
+        for (i, c) in classes.iter().enumerate() {
+            if let Some(&j) = c.base_addr.and_then(|a| by_addr.get(&a))
+                && j != i
+            {
+                prm.up[i] = Some(j);
+                prm.down[j].get_or_insert(i);
+            }
+            if !c.tparams.is_empty() {
+                prm.specs.entry(c.generic.clone()).or_default().push(i);
+            }
+        }
+        // a specialization written as a member type (`G#(P) m;`) in another class
+        for (i, c) in classes.iter().enumerate() {
+            for m in c.node.members.iter().filter(|m| m.kind == "ClassProperty") {
+                if let Some(&j) = sym_addr(m.ty.as_deref()).and_then(|a| by_addr.get(&a))
+                    && j != i
+                    && !classes[j].tparams.is_empty()
+                {
+                    prm.down[j].get_or_insert(i);
+                }
+            }
+        }
+        // references between parameters: a few rounds reach the fixpoint
+        for _ in 0..8 {
+            let mut changed = false;
+            for i in 0..n {
+                let mut keys: Vec<String> = prm.env[i].keys().cloned().collect();
+                keys.sort();
+                for k in keys {
+                    let v = prm.env[i][&k].clone();
+                    let nv = prm.subst(&v, i);
+                    if nv != v && nv.len() < 4096 {
+                        prm.env[i].insert(k, nv);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for (i, c) in classes.iter_mut().enumerate() {
+            if c.tparams.is_empty() {
+                continue;
+            }
+            c.name = prm.subst(&c.name, i);
+            if let Some(spec) = c.name.strip_prefix(c.generic.as_str()) {
+                c.specialization = spec.to_owned();
+            }
+            c.base = c.base.as_deref().map(|b| prm.subst(b, i));
+        }
+        self.prm = prm;
     }
 
     fn classes(&mut self) {
         self.collect_aliases();
-        let classes = self.collect();
+        let mut classes = self.collect();
+        self.link_params(&mut classes);
         let mut by_name: HashMap<&str, usize> = HashMap::new();
         let mut by_plain: HashMap<&str, Vec<usize>> = HashMap::new();
         for (i, c) in classes.iter().enumerate() {
@@ -737,7 +986,9 @@ impl<'a> Extractor<'a> {
         let user_base: Vec<Option<usize>> = classes
             .iter()
             .enumerate()
-            .map(|(i, c)| c.base.as_deref().and_then(user).filter(|&j| j != i))
+            .map(|(i, c)| {
+                self.prm.up[i].or_else(|| c.base.as_deref().and_then(user).filter(|&j| j != i))
+            })
             .collect();
         let mut found_all = Vec::new();
         for (i, c) in classes.iter().enumerate() {
@@ -745,17 +996,19 @@ impl<'a> Extractor<'a> {
             let mut chain: Vec<String> = Vec::new();
             let mut seen = HashSet::from([i]);
             let mut cur = c.base.clone();
+            let mut at = i;
             let mut found: Option<(ComponentKind, String)> = None;
             while let Some(b) = cur.take() {
                 if chain.len() > MAX_CHAIN {
                     break;
                 }
-                if let Some(j) = user(&b) {
+                if let Some(j) = user_base[at] {
                     if !seen.insert(j) {
                         break;
                     }
                     chain.push(classes[j].name.clone());
                     cur = classes[j].base.clone();
+                    at = j;
                     continue;
                 }
                 let p = plain(&b);
@@ -799,6 +1052,7 @@ impl<'a> Extractor<'a> {
             }
         }
         self.present = vec![[false; 2]; classes.len()];
+        self.prm.up.clone_from(&user_base);
         self.user_base = user_base;
         self.cls = classes;
         // declarations in source order, phases base classes first (a flattened phase
@@ -902,6 +1156,7 @@ impl<'a> Extractor<'a> {
         // declared ports
         for p in node.members.iter().filter(|p| p.kind == "ClassProperty") {
             let ty = self.class_type(p.ty.as_deref().unwrap_or_default());
+            let ty = self.prm.subst(&ty, ci);
             let pl = plain(&ty);
             if !is_tlm_type(pl) {
                 continue;
@@ -927,6 +1182,25 @@ impl<'a> Extractor<'a> {
     /// inlined); otherwise each method is recorded as written.
     fn phases(&mut self, ci: usize, id: TbClassId) {
         self.target = ci;
+        self.phase_methods(ci, id);
+        for (id, c) in std::mem::take(&mut self.pending) {
+            let spec = ChildSpec {
+                member: &c.member,
+                index: c.index.as_deref(),
+                name: c.name.spec(),
+                class: &c.class,
+                condition: c.cond.spec(),
+                multiplicity: match &c.lp {
+                    Some((count, var)) => MultSpec::Loop { count: *count, var },
+                    None => MultSpec::One,
+                },
+                loc: c.loc,
+            };
+            self.b.add_child(id, spec);
+        }
+    }
+
+    fn phase_methods(&mut self, ci: usize, id: TbClassId) {
         let own_new = self.own_method(ci, "new");
         // the constructor that runs (a flattened build_phase includes its items)
         let eff_new = self.lookup(ci, "new").map(|(_, m)| m);
@@ -949,9 +1223,18 @@ impl<'a> Extractor<'a> {
                 self.follow = false;
                 let base_present = self.ancestors(ci).skip(1).any(|b| self.present[b][k]);
                 let sup = self.reached_uvm && !base_present;
+                // T45: the inlined `super` chain reached the UVM library phase even where a
+                // user base records its own (flattened `no-super`)
+                let reaches = self.reached_uvm;
                 match ph {
-                    Phase::Build => self.b.set_build_phase(id, sup),
-                    _ => self.b.set_connect_phase(id, sup),
+                    Phase::Build => self
+                        .b
+                        .set_build_phase(id, sup)
+                        .set_build_reaches_uvm_base(id, reaches),
+                    _ => self
+                        .b
+                        .set_connect_phase(id, sup)
+                        .set_connect_reaches_uvm_base(id, reaches),
                 };
                 self.present[ci][k] = true;
                 continue;
@@ -982,6 +1265,7 @@ impl<'a> Extractor<'a> {
         self.calls_super = false;
         self.stack.clear();
         self.stack.extend(m.addr);
+        self.scope = self.owner_of(m);
         if let Some(body) = m.body_node() {
             self.stmt(Owner::Class(id), body, &Ctx::top(), phase);
         }
@@ -1112,10 +1396,20 @@ impl<'a> Extractor<'a> {
             return;
         }
         self.stack.push(addr);
+        let owner = self.owner_of(m);
+        let scope = std::mem::replace(&mut self.scope, owner);
         if let Some(b) = m.body_node() {
             self.stmt(Owner::Class(id), b, ctx, ph);
         }
+        self.scope = scope;
         self.stack.pop();
+    }
+
+    /// The class a method belongs to (the extracted class when unknown).
+    fn owner_of(&self, m: &Member) -> usize {
+        m.addr
+            .and_then(|a| self.methods.get(&a))
+            .map_or(self.target, |&(c, _)| c)
     }
 
     /// A method of another component that creates or connects components (not followed).
@@ -1223,12 +1517,15 @@ impl<'a> Extractor<'a> {
                         c = c.and(&kc);
                     }
                 }
+                let start = self.pending.len();
                 if let Some(t) = &s.if_true {
                     self.stmt(o, t, &ctx.with(&c), ph);
                 }
+                let mid = self.pending.len();
                 if let Some(f) = &s.if_false {
                     self.stmt(o, f, &ctx.with(&c.not()), ph);
                 }
+                self.merge_branches(start, mid, ctx, &c);
             }
             "ForLoop" => {
                 let stop = s.extra.iter().find(|x| x.via == Via::Condition);
@@ -1383,7 +1680,13 @@ impl<'a> Extractor<'a> {
             return false;
         }
         let class = self.class_type(l.ty.as_deref().or(a.ty.as_deref()).unwrap_or_default());
-        let class = class.split('$').next().unwrap_or("").trim().to_owned();
+        let class = self.prm.subst(&class, self.target);
+        let declared = class.split('$').next().unwrap_or("").trim().to_owned();
+        // the class created, when written (`T::type_id::create`), else the handle's type
+        let created = (r.kind == "Call" && call_name(r) == "create")
+            .then(|| self.created_class(r))
+            .flatten();
+        let class = created.unwrap_or(declared);
         let p = plain(&class);
         let component = ComponentKind::from_uvm_base(p).is_some()
             || OTHER_UVM_COMPONENTS.contains(&p)
@@ -1419,18 +1722,95 @@ impl<'a> Extractor<'a> {
         }
         let (member, index) = self.member(l);
         let name = self.name_of(&args[0], ctx);
-        self.emitted += 1;
-        let spec = ChildSpec {
-            member: &member,
-            index: index.as_deref(),
-            name: name.spec(),
-            class: &class,
-            condition: ctx.cond.spec(),
-            multiplicity: ctx.mult(),
-            loc,
-        };
-        self.b.add_child(id, spec);
+        self.add_child(id, member, index, name, class, ctx, loc, a);
         true
+    }
+
+    /// Queue a child; a class still naming a type parameter is reported.
+    #[allow(clippy::too_many_arguments)]
+    fn add_child(
+        &mut self,
+        id: TbClassId,
+        member: String,
+        index: Option<String>,
+        name: Name,
+        class: String,
+        ctx: &Ctx,
+        loc: Loc,
+        at: &Member,
+    ) {
+        self.emitted += 1;
+        if let Some(tok) = self.prm.unresolved(&class) {
+            let t = self.text(at);
+            let msg = format!(
+                "class of `{}` is the type parameter `{tok}`, not resolved through a specialization: {t}",
+                if member.is_empty() { "child" } else { &member }
+            );
+            self.b.add_diagnostic(&msg, loc);
+        }
+        self.pending.push((
+            id,
+            PendingChild {
+                member,
+                index,
+                name,
+                class,
+                cond: ctx.cond.clone(),
+                lp: ctx.lp.clone(),
+                loc,
+            },
+        ));
+    }
+
+    /// The class of `T::type_id::create(..)` as written: `T` with `typedef`s and type
+    /// parameters resolved, when it names a component class.
+    fn created_class(&mut self, call: &Member) -> Option<String> {
+        let text = self.text(call);
+        let (head, _) = text.split_once("::type_id::create")?;
+        let head = head.trim();
+        let bare = !head.contains("::") && !head.contains('#');
+        let class = match self.prm.bare(self.scope, head).filter(|_| bare) {
+            Some(t) => t.to_owned(),
+            None => self.prm.subst(&self.named_class(head), self.target),
+        };
+        let p = plain(&class);
+        let component = ComponentKind::from_uvm_base(p).is_some()
+            || OTHER_UVM_COMPONENTS.contains(&p)
+            || self.components.contains(unpackaged(&class));
+        (component || self.prm.unresolved(&class).is_some()).then_some(class)
+    }
+
+    /// The same child created in both branches of an `if`: one child under the enclosing
+    /// condition (the class per branch is shown in the condition when they differ).
+    fn merge_branches(&mut self, start: usize, mid: usize, ctx: &Ctx, c: &Cond) {
+        let (yes, no) = (ctx.with(c).cond, ctx.with(&c.not()).cond);
+        let mut j = mid;
+        while j < self.pending.len() {
+            let (jd, ref b) = self.pending[j];
+            let pair = (start..mid).find(|&i| {
+                let (id, ref a) = self.pending[i];
+                id == jd
+                    && a.cond == yes
+                    && b.cond == no
+                    && a.member == b.member
+                    && a.index == b.index
+                    && a.name == b.name
+                    && a.lp == b.lp
+                    && (!a.member.is_empty() || matches!(a.name, Name::Literal(_)))
+            });
+            let Some(i) = pair else {
+                j += 1;
+                continue;
+            };
+            let (_, b) = self.pending.remove(j);
+            let a = &mut self.pending[i].1;
+            a.cond = if a.class == b.class {
+                ctx.cond.clone()
+            } else {
+                let t = format!("({} ? {} : {})", c.text(), a.class, b.class);
+                ctx.cond.and(&Cond::Other(t))
+            };
+        }
     }
 
     /// A class known not to be a component: a user class outside the component set, or a
@@ -1548,10 +1928,15 @@ impl<'a> Extractor<'a> {
                 if ty.contains("uvm_object_registry") {
                     return true;
                 }
-                let text = self.text(e);
-                let class = match text.split_once("::type_id::create") {
-                    Some((head, _)) => self.named_class(head),
-                    None => ty,
+                let class = match self.created_class(e) {
+                    Some(c) => c,
+                    None => {
+                        let text = self.text(e);
+                        match text.split_once("::type_id::create") {
+                            Some((head, _)) => self.named_class(head),
+                            None => ty,
+                        }
+                    }
                 };
                 let p = plain(&class);
                 let component = ComponentKind::from_uvm_base(p).is_some()
@@ -1562,17 +1947,7 @@ impl<'a> Extractor<'a> {
                 }
                 let name = self.name_of(&e.arguments[0], ctx);
                 let loc = self.loc_expr(e);
-                self.emitted += 1;
-                let spec = ChildSpec {
-                    member: "",
-                    index: None,
-                    name: name.spec(),
-                    class: &class,
-                    condition: ctx.cond.spec(),
-                    multiplicity: ctx.mult(),
-                    loc,
-                };
-                self.b.add_child(id, spec);
+                self.add_child(id, String::new(), None, name, class, ctx, loc, e);
                 true
             }
             _ => false,
@@ -1859,6 +2234,7 @@ fn is_override(name: &str) -> bool {
 }
 
 /// An owned [`NameSpec`].
+#[derive(Clone, PartialEq)]
 enum Name {
     Literal(String),
     Format(String, String),

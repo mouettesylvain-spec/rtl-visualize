@@ -1,5 +1,5 @@
 //! T43: the CVA6 UVM testbench (`uvmt_cva6_tb`, core-v-verif style), gated on
-//! `RTLV_CVA6_SRC` (a cva6 checkout with `verif/core-v-verif`, never modified),
+//! `RTLV_CVA6_REPO` (a cva6 checkout with `verif/core-v-verif`, never modified),
 //! `RTLV_UVM_HOME` and slang; passes without running otherwise.
 //!
 //! Recipe (orchestrator trial, 2026-12-09): the environment of
@@ -138,7 +138,7 @@ fn prepare(cva6: &Path, tmp: &Path) -> PathBuf {
 
 #[test]
 fn cva6_uvmt_testbench() {
-    let Some(cva6) = env_dir("RTLV_CVA6_SRC", "verif/tb/uvmt/uvmt_cva6.flist") else {
+    let Some(cva6) = env_dir("RTLV_CVA6_REPO", "verif/tb/uvmt/uvmt_cva6.flist") else {
         return;
     };
     let Some(uvm) = env_dir("RTLV_UVM_HOME", "src/uvm_pkg.sv") else {
@@ -266,5 +266,24 @@ fn cva6_uvmt_testbench() {
             .any(|e| e.port == "uvm_test_top.env.rvfi_agent.rvfi_core_ap"
                 && e.provider.starts_with("uvm_test_top.env.sb.")),
         "{dump}"
+    );
+    // T47: issues from macro-expanded code (`RVFI_CSR_UVM_CONFIG_DB_SET`) quote the
+    // invocation, never the AST kind
+    for d in &tb.diagnostics {
+        assert!(
+            !tb.string(d.message).contains("<Call>"),
+            "{}",
+            tb.string(d.message)
+        );
+    }
+    for i in &tree.issues {
+        assert!(!i.text.contains("<Call>"), "{}", i.text);
+    }
+    assert!(
+        tb.diagnostics.iter().any(|d| tb
+            .string(d.message)
+            .contains("`RVFI_CSR_UVM_CONFIG_DB_SET(fflags, i)")),
+        "{}",
+        tb.debug_dump()
     );
 }

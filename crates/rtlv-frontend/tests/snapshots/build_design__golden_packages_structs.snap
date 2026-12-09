@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### ps_top
-module ps_top (schema v6)
+module ps_top (schema v7)
 key H0
 iface H1
 source <fx>/packages_structs/top.sv:18-18
@@ -127,7 +127,7 @@ flow n6[9:0] -> n3[9:0] Assign #2
 flow n8[15:0] -> n4[15:0] Assign #15
 REPORT DynamicIndex inst=None port=None line=36 non-constant element select: whole object used
 ##### ps_alu
-module ps_alu (schema v6)
+module ps_alu (schema v7)
 key H2
 iface H3
 source <fx>/packages_structs/top.sv:1-1

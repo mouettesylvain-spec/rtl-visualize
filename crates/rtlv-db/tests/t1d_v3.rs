@@ -120,7 +120,7 @@ fn flagged() -> ModuleDb {
 #[test]
 fn unresolved_connection_roundtrip_and_trace() {
     let m = flagged();
-    assert_eq!(m.meta.schema_version, 6);
+    assert_eq!(m.meta.schema_version, 7);
     let back = ModuleDb::from_bytes(&m.to_bytes().unwrap()).unwrap();
     assert_eq!(back, m);
     assert_eq!(back.unresolved_conns.len(), 2);
@@ -156,7 +156,7 @@ fn old_schema_files_rejected() {
         ModuleDb::from_bytes(&bytes),
         Err(DbError::SchemaMismatch {
             found: 2,
-            expected: 6
+            expected: 7
         })
     ));
 }

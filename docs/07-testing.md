@@ -24,7 +24,7 @@
 - Open defects are kept as `#[ignore = "T28 bug: ..."]` tests that assert the wanted behaviour; remove the attribute with the fix.
 - Release targets need a display and are measured, not gated: `scripts/live_measure.py saves|supersede` (save-to-view, viewer memory, cache generations, superseded slang). CVA6 runs copy the checkout into a scratch directory.
 - `examples/issue_report.rs` dumps the Issues list (`--refs`: with references) of a built design for checks against the sources.
-- Environment-gated tests (`RTLV_CVA6_INDEX`, `RTLV_IBEX_INDEX`, `RTLV_IBEX_SRC`) pass without running when unset.
+- Environment-gated tests pass without running when unset: `RTLV_CVA6_INDEX`, `RTLV_IBEX_INDEX`, `RTLV_IBEX_SRC` (dir with `ibex.f` + `ibex/`, scene stability), `RTLV_IBEX_REPO` / `RTLV_CVA6_REPO` (ibex / cva6 git checkouts, real UVM testbench tests, T44).
 - Tests that spawn processes must not assume that a socket or pipe closed in a parallel test is gone at once: a child between fork and exec still holds it.
 
 ## UVM (ADR-0013)

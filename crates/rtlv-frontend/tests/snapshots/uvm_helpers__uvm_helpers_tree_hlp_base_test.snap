@@ -10,6 +10,11 @@ uvm_test_top hlp_base_test TEST
       monitor hlp_monitor MON ports[ap:Analysis/Port addr_ph_port:Analysis/Port]
       sequencer hlp_rsp_sequencer SQR ports[seq_item_export:SeqItem/Export]
         addr_ph_port_sequencer uvm_tlm_analysis_fifo#(hlp_item) FIFO ports[analysis_export:Analysis/Imp]
+    kv hlp_kv_agent AGT
+      driver hlp_host_driver DRV conditional(only if get_is_active() == UVM_ACTIVE && (host_mode ? hlp_host_driver : hlp_driver)) ports[seq_item_port:SeqItem/Port]
+      monitor hlp_monitor MON ports[ap:Analysis/Port addr_ph_port:Analysis/Port]
+      sequencer hlp_rsp_sequencer SQR ports[seq_item_export:SeqItem/Export]
+        addr_ph_port_sequencer uvm_tlm_analysis_fifo#(hlp_item) FIFO ports[analysis_export:Analysis/Imp]
     sb hlp_scoreboard SB conditional(only if cfg.has_scoreboard)
       req_fifo uvm_tlm_analysis_fifo#(hlp_item) FIFO ports[analysis_export:Analysis/Imp]
     wide hlp_param_agent#(16) AGT
@@ -19,5 +24,8 @@ uvm_test_top hlp_base_test TEST
 edge uvm_test_top.env.agent.monitor.ap -> uvm_test_top.env.sb.req_fifo.analysis_export Analysis Forward conditional(only if cfg.has_scoreboard)
 edge uvm_test_top.env.agent.driver.seq_item_port -> uvm_test_top.env.agent.sequencer.seq_item_export SeqItem Reverse
 edge uvm_test_top.env.agent.monitor.addr_ph_port -> uvm_test_top.env.agent.sequencer.addr_ph_port_sequencer.analysis_export Analysis Forward
+edge uvm_test_top.env.kv.driver.seq_item_port -> uvm_test_top.env.kv.sequencer.seq_item_export SeqItem Reverse conditional(only if get_is_active() == UVM_ACTIVE && (host_mode ? hlp_host_driver : hlp_driver))
+edge uvm_test_top.env.kv.monitor.addr_ph_port -> uvm_test_top.env.kv.sequencer.addr_ph_port_sequencer.analysis_export Analysis Forward
 edge uvm_test_top.env.wide.driver.seq_item_port -> uvm_test_top.env.wide.sequencer.seq_item_export SeqItem Reverse
 vif uvm_test_top.env.agent.vif = hlp_tb_top.bus (module)
+issue : uvm_config_db field is not a literal: `HLP_VIF_SET(bus_vif, 0)

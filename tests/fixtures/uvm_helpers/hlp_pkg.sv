@@ -118,6 +118,21 @@ package hlp_pkg;
     monitor.addr_ph_port.connect(sequencer.addr_ph_port.analysis_export);
   endfunction
 
+  // T45: overrides one helper of hlp_agent, so its (inherited) build_phase is recorded
+  // flattened `no-super` (hlp_agent records its own); the inlined chain still reaches
+  // uvm_agent's build_phase, so is_active applies (agent3 is configured passive).
+  class hlp_sub_agent extends hlp_agent;
+    hlp_monitor monitor2;
+    `uvm_component_utils(hlp_sub_agent)
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+    endfunction
+    virtual function void create_components();
+      super.create_components();
+      monitor2 = hlp_monitor::type_id::create("monitor2", this);
+    endfunction
+  endclass
+
   // A parameterized agent used only through a typedef of one specialization.
   class hlp_param_agent #(int W = 8) extends uvm_agent;
     hlp_monitor   monitor;
@@ -155,12 +170,72 @@ package hlp_pkg;
     endfunction
   endclass
 
+  // T46, lowRISC dv_base_agent style: children typed and created through type
+  // parameters; `HOST_DRV_T` defaults to `DRV_T`; the same `driver` is created in both
+  // branches of an if/else (into a `DRV_T` handle, the host branch with a derived class).
+  class hlp_host_driver extends hlp_driver;
+    `uvm_component_utils(hlp_host_driver)
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+    endfunction
+  endclass
+
+  class hlp_base_agent #(type DRV_T = hlp_driver, type SQR_T = hlp_sequencer,
+                         type MON_T = hlp_monitor, type HOST_DRV_T = DRV_T) extends uvm_agent;
+    bit   host_mode;
+    DRV_T driver;
+    SQR_T sequencer;
+    MON_T monitor;
+    `uvm_component_param_utils(hlp_base_agent#(DRV_T, SQR_T, MON_T, HOST_DRV_T))
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+    endfunction
+    virtual function void build_phase(uvm_phase phase);
+      super.build_phase(phase);
+      monitor = MON_T::type_id::create("monitor", this);
+      if (get_is_active() == UVM_ACTIVE) begin
+        sequencer = SQR_T::type_id::create("sequencer", this);
+        if (host_mode) driver = HOST_DRV_T::type_id::create("driver", this);
+        else           driver = DRV_T::type_id::create("driver", this);
+      end
+    endfunction
+    virtual function void connect_phase(uvm_phase phase);
+      super.connect_phase(phase);
+      if (get_is_active() == UVM_ACTIVE) driver.seq_item_port.connect(sequencer.seq_item_export);
+    endfunction
+  endclass
+
+  // Parameters passed on by name to the base (lowRISC dv_reactive_agent).
+  class hlp_mid_agent #(type DRV_T = hlp_driver, type SQR_T = hlp_rsp_sequencer,
+                        type MON_T = hlp_monitor, type HOST_DRV_T = DRV_T)
+    extends hlp_base_agent #(.DRV_T(DRV_T), .SQR_T(SQR_T), .MON_T(MON_T),
+                             .HOST_DRV_T(HOST_DRV_T));
+    `uvm_component_param_utils(hlp_mid_agent#(DRV_T, SQR_T, MON_T, HOST_DRV_T))
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+    endfunction
+    virtual function void connect_phase(uvm_phase phase);
+      super.connect_phase(phase);
+      monitor.addr_ph_port.connect(sequencer.addr_ph_port.analysis_export);
+    endfunction
+  endclass
+
+  // The specialization used by the env (`MON_T` left to its default).
+  class hlp_kv_agent extends hlp_mid_agent #(.DRV_T(hlp_driver), .SQR_T(hlp_rsp_sequencer),
+                                             .HOST_DRV_T(hlp_host_driver));
+    `uvm_component_utils(hlp_kv_agent)
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+    endfunction
+  endclass
+
   // core-v-verif style env: everything in extern helpers, one of them calling another.
   class hlp_env extends uvm_env;
     hlp_env_cfg    cfg;
     hlp_env_cntxt  cntxt;
     hlp_agent      agent;
     hlp_wide_agent wide;
+    hlp_kv_agent   kv;
     hlp_scoreboard sb;
     `uvm_component_utils(hlp_env)
     function new(string name, uvm_component parent);
@@ -188,6 +263,7 @@ package hlp_pkg;
   function void hlp_env::create_agents();
     agent = hlp_agent::type_id::create("agent", this);
     wide  = hlp_wide_agent::type_id::create("wide", this);
+    kv    = hlp_kv_agent::type_id::create("kv", this);
   endfunction
 
   function void hlp_env::connect_phase(uvm_phase phase);
@@ -201,7 +277,8 @@ package hlp_pkg;
 
   // Same env with a second agent: overrides one helper and calls the base version.
   class hlp_big_env extends hlp_env;
-    hlp_agent agent2;
+    hlp_agent     agent2;
+    hlp_sub_agent agent3;
     `uvm_component_utils(hlp_big_env)
     function new(string name, uvm_component parent);
       super.new(name, parent);
@@ -210,6 +287,24 @@ package hlp_pkg;
       super.create_agents();
       uvm_config_db#(uvm_active_passive_enum)::set(this, "agent2", "is_active", UVM_PASSIVE);
       agent2 = hlp_agent::type_id::create("agent2", this);
+      uvm_config_db#(uvm_active_passive_enum)::set(this, "agent3", "is_active", UVM_PASSIVE);
+      agent3 = hlp_sub_agent::type_id::create("agent3", this);
+    endfunction
+  endclass
+
+  // T47: a create with a computed name written through a macro (env not used by the
+  // tests: only its TbDb class shows it).
+`define HLP_CREATE(h, T, idx) h = T::type_id::create($sformatf("%s_%0d", `"h`", idx), this);
+
+  class hlp_macro_env extends uvm_env;
+    hlp_agent extra;
+    `uvm_component_utils(hlp_macro_env)
+    function new(string name, uvm_component parent);
+      super.new(name, parent);
+    endfunction
+    virtual function void build_phase(uvm_phase phase);
+      super.build_phase(phase);
+      `HLP_CREATE(extra, hlp_agent, 1)
     endfunction
   endclass
 

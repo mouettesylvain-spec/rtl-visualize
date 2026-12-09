@@ -2,7 +2,7 @@
 source: crates/rtlv-frontend/tests/uvm.rs
 expression: tb.debug_dump()
 ---
-testbench (schema v6)
+testbench (schema v7)
 class apb_pkg::apb_sequencer Sequencer bases [uvm_sequencer#(apb_item), uvm_component] @tests/fixtures/uvm_apb/apb_pkg.sv:32:9
   build inherited connect inherited
   port seq_item_export SeqItem Export item "apb_item" builtin

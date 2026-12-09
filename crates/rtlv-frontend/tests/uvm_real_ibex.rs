@@ -1,4 +1,4 @@
-//! T43: the ibex UVM testbench (`core_ibex_tb_top`), gated on `RTLV_IBEX_SRC` (an ibex
+//! T43: the ibex UVM testbench (`core_ibex_tb_top`), gated on `RTLV_IBEX_REPO` (an ibex
 //! checkout, never modified), `RTLV_UVM_HOME` and slang; passes without running otherwise.
 //!
 //! Recipe (orchestrator trial, 2026-12-09): `PRJ_DIR=<ibex>`,
@@ -8,6 +8,8 @@
 //! `DM_ADDR=1A11_0000 DM_ADDR_MASK=0000_0FFF BOOT_ADDR=8000_0000
 //! DEBUG_MODE_HALT_ADDR=8000_0000 DEBUG_MODE_EXCEPTION_ADDR=8000_0008 UVM_REGEX_NO_DPI
 //! DV_FCOV_DISABLE`; `-Wno-string-int-concat`; top `core_ibex_tb_top`. slang: 0 errors.
+//! T46: the scrambling key agent (`push_pull_agent#(32,192)`, lowRISC `dv_base_agent`
+//! type parameters) has its driver/sequencer/monitor with their kinds and no issue.
 use rtlv_db::*;
 use rtlv_frontend::*;
 use std::path::{Path, PathBuf};
@@ -70,7 +72,7 @@ fn ibex_config(ibex: &Path, uvm: &Path, tmp: &Path) -> SlangConfig {
 
 #[test]
 fn ibex_core_testbench() {
-    let Some(ibex) = env_dir("RTLV_IBEX_SRC", "dv/uvm/core_ibex/ibex_dv.f") else {
+    let Some(ibex) = env_dir("RTLV_IBEX_REPO", "dv/uvm/core_ibex/ibex_dv.f") else {
         return;
     };
     let Some(uvm) = env_dir("RTLV_UVM_HOME", "src/uvm_pkg.sv") else {
@@ -137,6 +139,39 @@ fn ibex_core_testbench() {
         .filter(|e| e.port.contains("addr_ph_port") && matches!(e.status, NodeStatus::Unknown(_)))
         .collect();
     assert!(unknown_addr_ph.is_empty(), "{unknown_addr_ph:?}");
+
+    // (4) T46: lowRISC `dv_base_agent` type parameters substituted through the
+    // `push_pull_agent` -> `dv_reactive_agent` -> `dv_base_agent` specializations
+    for (child, k, class) in [
+        ("driver", ComponentKind::Driver, "push_pull_driver#(32,192)"),
+        (
+            "sequencer",
+            ComponentKind::Sequencer,
+            "push_pull_sequencer#(32,192)",
+        ),
+        (
+            "monitor",
+            ComponentKind::Monitor,
+            "push_pull_monitor#(32,192)",
+        ),
+    ] {
+        let p = format!("{key}.{child}");
+        assert_eq!(kind(&p), k, "{p}");
+        assert_eq!(tree.node(&p).unwrap().class, class, "{p}");
+    }
+    let under_key: Vec<_> = tree
+        .issues
+        .iter()
+        .filter(|i| i.component.starts_with(key))
+        .collect();
+    assert!(under_key.is_empty(), "{under_key:?}");
+    let unknown_key: Vec<&TreeEdge> = tree
+        .edges
+        .iter()
+        .filter(|e| e.port.starts_with(key) && matches!(e.status, NodeStatus::Unknown(_)))
+        .collect();
+    assert!(unknown_key.is_empty(), "{unknown_key:?}");
+    assert!(!dump.contains("::DRIVER_T"), "{dump}");
 
     // the rest of the env is still there
     for p in [
