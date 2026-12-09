@@ -278,6 +278,8 @@ impl<'a> Shared<'a> {
             net_names: Vec::new(),
             widths: Vec::new(),
             iface_signals: HashMap::new(),
+            iface_member_of: HashMap::new(),
+            member_nets: HashSet::new(),
             incomplete: BTreeSet::new(),
             ref_files: HashSet::new(),
         };
@@ -296,6 +298,8 @@ impl<'a> Shared<'a> {
         }
         let mut items = Vec::new();
         m.declare(&body.members, "", true, &mut items);
+        // interface instances first: member nets (ADR-0014) need their instance
+        items.sort_by_key(|(it, _)| !matches!(it, Item::Inst(i) if m.is_iface_instance(i)));
         for (item, prefix) in items {
             m.item(item, &prefix);
         }
@@ -502,6 +506,11 @@ pub(crate) struct Mod<'x, 'a> {
     pub(crate) widths: Vec<u32>,
     /// Net of an interface signal -> the interface port it is named after.
     pub(crate) iface_signals: HashMap<u32, String>,
+    /// ADR-0014: symbol address of a net inside a sibling interface instance -> (the
+    /// instance item, its display path `gen_path`/name, member text `sig` / `sub.sig`).
+    iface_member_of: HashMap<u64, (&'a Member, String, String)>,
+    /// `IfaceMember` nets (by index).
+    pub(crate) member_nets: HashSet<u32>,
     /// Why reference capture cannot be complete.
     pub(crate) incomplete: BTreeSet<String>,
     /// Files reference spans point into.
@@ -743,11 +752,21 @@ impl<'x, 'a> Mod<'x, 'a> {
                         self.add_port(&p.name, p.dir, &ty, net, p.loc);
                     }
                 }
-                "Instance" => items.push((Item::Inst(m), prefix.to_owned())),
+                "Instance" => {
+                    if self.is_iface_instance(m)
+                        && let Some(Body::Full(body)) = &m.body
+                    {
+                        let path = format!("{prefix}{}", m.name);
+                        self.iface_members(m, &path, &body.members, "", 0);
+                    }
+                    items.push((Item::Inst(m), prefix.to_owned()));
+                }
                 "UninstantiatedDef" => items.push((Item::Uninst(m), prefix.to_owned())),
                 "ContinuousAssign" => items.push((Item::Assign(m), prefix.to_owned())),
                 "ProceduralBlock" => items.push((Item::Proc(m), prefix.to_owned())),
-                "GenerateBlockArray" | "InstanceArray" => {
+                // elements carry their own names (`x[1]`, see `ast::name_array_elements`)
+                "InstanceArray" => self.declare(&m.members, prefix, false, items),
+                "GenerateBlockArray" => {
                     for (i, c) in m.members.iter().enumerate() {
                         if c.is_uninstantiated {
                             continue;
@@ -772,6 +791,87 @@ impl<'x, 'a> Mod<'x, 'a> {
                 _ => {}
             }
         }
+    }
+
+    /// An instance of an interface definition.
+    fn is_iface_instance(&self, m: &Member) -> bool {
+        let def = match &m.body {
+            Some(Body::Full(b)) => Some(b.name.as_str()),
+            Some(Body::Ref(s)) => s.split_once(' ').map(|x| x.1),
+            None => None,
+        };
+        def.is_some_and(|d| self.f.facts.interfaces.contains(d))
+    }
+
+    /// Record the nets of a sibling interface instance body (nested interface instances
+    /// with their path: member `sub.sig`).
+    fn iface_members(
+        &mut self,
+        inst: &'a Member,
+        path: &str,
+        members: &'a [Member],
+        prefix: &str,
+        depth: u32,
+    ) {
+        if depth > 8 {
+            return;
+        }
+        for c in members {
+            match c.kind.as_str() {
+                "Net" | "Variable" => {
+                    if let Some(a) = c.addr {
+                        let member = format!("{prefix}{}", c.name);
+                        self.iface_member_of
+                            .entry(a)
+                            .or_insert((inst, path.to_owned(), member));
+                    }
+                }
+                "Instance" if self.is_iface_instance(c) => {
+                    if let Some(Body::Full(b)) = &c.body {
+                        let p = format!("{prefix}{}.", c.name);
+                        self.iface_members(inst, path, &b.members, &p, depth + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// ADR-0014: the `IfaceMember` net of a use of a sibling interface instance's member.
+    pub(crate) fn iface_member(&mut self, e: &Member) -> Option<Sel> {
+        let a = e.symbol.as_deref().and_then(sym_addr)?;
+        if let Some(s) = self.syms.get(&a) {
+            return Some(s.clone());
+        }
+        let (im, path, member) = self.iface_member_of.get(&a)?.clone();
+        let &(inst, _) = self.insts.get(&std::ptr::from_ref(im))?;
+        let ty = self.parse_ty(e);
+        let tid = self.type_id(&ty);
+        let file = e
+            .source_file_start
+            .clone()
+            .unwrap_or_else(|| self.file.clone());
+        let loc = self.b.loc(
+            &file,
+            e.source_line_start.unwrap_or(0),
+            e.source_column_start.unwrap_or(0),
+        );
+        let net = self
+            .b
+            .add_iface_member_net_width(inst, &member, tid, ty.width, loc);
+        if net.idx() >= self.net_names.len() {
+            self.net_names.push(format!("{path}.{member}"));
+            self.widths.push(ty.width);
+        }
+        self.member_nets.insert(net.0);
+        let sel = Sel {
+            net,
+            off: 0,
+            width: self.widths[net.idx()],
+            ty,
+        };
+        self.syms.insert(a, sel.clone());
+        Some(sel)
     }
 
     fn new_net(&mut self, name: &str, ty: &Rc<Ty>, kind: NetKind, loc: Loc) -> NetId {
@@ -1194,6 +1294,10 @@ impl<'x, 'a> Mod<'x, 'a> {
                     return Ok(());
                 }
                 if e.kind == "HierarchicalValue" {
+                    if let Some(s) = self.iface_member(e) {
+                        out.push(Piece::Net(s));
+                        return Ok(());
+                    }
                     return self.iface_signal(e, addr, out);
                 }
                 // parameter, enum value, genvar, or procedural local: not a net
@@ -1264,10 +1368,14 @@ impl<'x, 'a> Mod<'x, 'a> {
                     .as_deref()
                     .map(|m| m.split_once(' ').map_or(m, |x| x.1))
                     .unwrap_or("");
-                let f = sel
-                    .ty
-                    .field(name)
-                    .ok_or_else(|| format!("member `{name}` of non-struct value"))?;
+                let Some(f) = sel.ty.field(name) else {
+                    // a field of an interface member that is not packed: the whole member
+                    if self.member_nets.contains(&sel.net.0) {
+                        out.push(Piece::Net(sel));
+                        return Ok(());
+                    }
+                    return Err(format!("member `{name}` of non-struct value"));
+                };
                 out.push(Piece::Net(Sel {
                     net: sel.net,
                     off: sel.off + f.off,

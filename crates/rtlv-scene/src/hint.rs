@@ -42,6 +42,7 @@ fn pin_name(it: &ItemDef) -> String {
         ItemBody::Single(_) | ItemBody::Ghost(_) => format!("port:{}", it.name),
         ItemBody::Bundle { key, .. } => format!("bundle:{key}"),
         ItemBody::Dense { key, .. } => key.clone(),
+        ItemBody::Member(_) => format!("member:{}", it.name),
     }
 }
 

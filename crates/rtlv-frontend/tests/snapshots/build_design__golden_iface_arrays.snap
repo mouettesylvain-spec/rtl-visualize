@@ -1,0 +1,221 @@
+---
+source: crates/rtlv-frontend/tests/build_design.rs
+expression: golden_text(& b)
+---
+##### ia_top
+module ia_top (schema v8)
+key H0
+iface H1
+source <fx>/iface_arrays/ia_top.sv:5-5
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 8, signed: false }
+type 2: UnpackedArray { elem: TypeId(1), len: 3 }
+type 3: Scalar { width: 4, signed: false }
+port 0 clk Input ty=0 net=0
+port 1 din Input ty=1 net=1
+port 2 dout Output ty=2 net=2
+net 0 clk Port ty=0 w=1
+net 1 din Port ty=1 w=8
+net 2 dout Port ty=2 w=24
+net 3 low Reg ty=3 w=4
+net 4 x_if[0].valid IfaceMember(inst=0 member=valid) ty=0 w=1
+net 5 x_if[0].data IfaceMember(inst=0 member=data) ty=1 w=8
+net 6 x_if[1].valid IfaceMember(inst=1 member=valid) ty=0 w=1
+net 7 x_if[1].data IfaceMember(inst=1 member=data) ty=1 w=8
+net 8 grid_if[1][2].data IfaceMember(inst=7 member=data) ty=1 w=8
+net 9 bus_if.data IfaceMember(inst=8 member=data) ty=1 w=8
+net 10 grid_if[0][0].data IfaceMember(inst=2 member=data) ty=1 w=8
+net 11 o_if.inner.valid IfaceMember(inst=9 member=inner.valid) ty=0 w=1
+net 12 bus_if.valid IfaceMember(inst=8 member=valid) ty=0 w=1
+inst 0 x_if[0] gen='' [] resolved key=H2 iface=H3
+inst 1 x_if[1] gen='' [] resolved key=H2 iface=H3
+inst 2 grid_if[0][0] gen='' [] resolved key=H2 iface=H3
+inst 3 grid_if[0][1] gen='' [] resolved key=H2 iface=H3
+inst 4 grid_if[0][2] gen='' [] resolved key=H2 iface=H3
+inst 5 grid_if[1][0] gen='' [] resolved key=H2 iface=H3
+inst 6 grid_if[1][1] gen='' [] resolved key=H2 iface=H3
+inst 7 grid_if[1][2] gen='' [] resolved key=H2 iface=H3
+inst 8 bus_if gen='' [] resolved key=H2 iface=H3
+inst 9 o_if gen='' [] resolved key=H4 iface=H3
+inst 10 u_leaf[0] gen='' [] resolved key=H5 iface=H6
+inst 11 u_leaf[1] gen='' [] resolved key=H5 iface=H6
+inst 12 u_leaf[2] gen='' [] resolved key=H5 iface=H6
+inst 13 u_g[0] gen='g[0].u_g[0]' [] resolved key=H5 iface=H6
+inst 14 u_g[1] gen='g[0].u_g[1]' [] resolved key=H5 iface=H6
+inst 15 u_g[0] gen='g[1].u_g[0]' [] resolved key=H5 iface=H6
+inst 16 u_g[1] gen='g[1].u_g[1]' [] resolved key=H5 iface=H6
+inst 17 u_bus gen='' [] resolved key=H5 iface=H6
+conn i0.p0 <- n0[0:0]
+conn i1.p0 <- n0[0:0]
+conn i2.p0 <- n0[0:0]
+conn i3.p0 <- n0[0:0]
+conn i4.p0 <- n0[0:0]
+conn i5.p0 <- n0[0:0]
+conn i6.p0 <- n0[0:0]
+conn i7.p0 <- n0[0:0]
+conn i8.p0 <- n0[0:0]
+conn i9.p0 <- n0[0:0]
+conn i10.p0 <- n0[0:0]
+conn i10.p1 <- n1[7:0]
+conn i10.p2 <- n2[23:16]
+conn i11.p0 <- n0[0:0]
+conn i11.p1 <- n1[7:0]
+conn i11.p2 <- n2[15:8]
+conn i12.p0 <- n0[0:0]
+conn i12.p1 <- n1[7:0]
+conn i12.p2 <- n2[7:0]
+conn i13.p0 <- n0[0:0]
+conn i13.p1 <- n5[7:0]
+conn i14.p0 <- n0[0:0]
+conn i14.p1 <- n5[7:0]
+conn i15.p0 <- n0[0:0]
+conn i15.p1 <- n7[7:0]
+conn i16.p0 <- n0[0:0]
+conn i16.p1 <- n7[7:0]
+conn i17.p0 <- n0[0:0]
+conn i17.p1 <- n9[7:0]
+conn i17.p2 <- n10[7:0]
+refs complete
+ref n0[0:0] Decl Decl <fx>/iface_arrays/ia_top.sv:6:22-6:25
+ref n1[7:0] Decl Decl <fx>/iface_arrays/ia_top.sv:7:22-7:25
+ref n2[23:0] Decl Decl <fx>/iface_arrays/ia_top.sv:8:22-8:26
+ref n0[0:0] PinIn pin(i0.clk) <fx>/iface_arrays/ia_top.sv:10:26-10:29
+ref n0[0:0] PinIn pin(i1.clk) <fx>/iface_arrays/ia_top.sv:10:26-10:29
+ref n0[0:0] PinIn pin(i2.clk) <fx>/iface_arrays/ia_top.sv:11:34-11:37
+ref n0[0:0] PinIn pin(i3.clk) <fx>/iface_arrays/ia_top.sv:11:34-11:37
+ref n0[0:0] PinIn pin(i4.clk) <fx>/iface_arrays/ia_top.sv:11:34-11:37
+ref n0[0:0] PinIn pin(i5.clk) <fx>/iface_arrays/ia_top.sv:11:34-11:37
+ref n0[0:0] PinIn pin(i6.clk) <fx>/iface_arrays/ia_top.sv:11:34-11:37
+ref n0[0:0] PinIn pin(i7.clk) <fx>/iface_arrays/ia_top.sv:11:34-11:37
+ref n0[0:0] PinIn pin(i10.clk) <fx>/iface_arrays/ia_top.sv:12:30-12:33
+ref n1[7:0] PinIn pin(i10.d) <fx>/iface_arrays/ia_top.sv:12:39-12:42
+ref n2[23:16] PinOut pin(i10.q) <fx>/iface_arrays/ia_top.sv:12:48-12:52
+ref n0[0:0] PinIn pin(i11.clk) <fx>/iface_arrays/ia_top.sv:12:30-12:33
+ref n1[7:0] PinIn pin(i11.d) <fx>/iface_arrays/ia_top.sv:12:39-12:42
+ref n2[15:8] PinOut pin(i11.q) <fx>/iface_arrays/ia_top.sv:12:48-12:52
+ref n0[0:0] PinIn pin(i12.clk) <fx>/iface_arrays/ia_top.sv:12:30-12:33
+ref n1[7:0] PinIn pin(i12.d) <fx>/iface_arrays/ia_top.sv:12:39-12:42
+ref n2[7:0] PinOut pin(i12.q) <fx>/iface_arrays/ia_top.sv:12:48-12:52
+ref n4[0:0] Write Assign(0) <fx>/iface_arrays/ia_top.sv:15:12-15:25
+ref n1[0:0] Read Assign(0) <fx>/iface_arrays/ia_top.sv:15:28-15:34
+ref n5[7:0] Write Assign(1) <fx>/iface_arrays/ia_top.sv:16:12-16:24
+ref n1[7:0] Read Assign(1) <fx>/iface_arrays/ia_top.sv:16:28-16:31
+ref n0[0:0] PinIn pin(i13.clk) <fx>/iface_arrays/ia_top.sv:17:29-17:32
+ref n5[7:0] PinIn pin(i13.d) <fx>/iface_arrays/ia_top.sv:17:38-17:50
+ref n0[0:0] PinIn pin(i14.clk) <fx>/iface_arrays/ia_top.sv:17:29-17:32
+ref n5[7:0] PinIn pin(i14.d) <fx>/iface_arrays/ia_top.sv:17:38-17:50
+ref n6[0:0] Write Assign(2) <fx>/iface_arrays/ia_top.sv:15:12-15:25
+ref n1[1:1] Read Assign(2) <fx>/iface_arrays/ia_top.sv:15:28-15:34
+ref n7[7:0] Write Assign(3) <fx>/iface_arrays/ia_top.sv:16:12-16:24
+ref n1[7:0] Read Assign(3) <fx>/iface_arrays/ia_top.sv:16:28-16:31
+ref n0[0:0] PinIn pin(i15.clk) <fx>/iface_arrays/ia_top.sv:17:29-17:32
+ref n7[7:0] PinIn pin(i15.d) <fx>/iface_arrays/ia_top.sv:17:38-17:50
+ref n0[0:0] PinIn pin(i16.clk) <fx>/iface_arrays/ia_top.sv:17:29-17:32
+ref n7[7:0] PinIn pin(i16.d) <fx>/iface_arrays/ia_top.sv:17:38-17:50
+ref n8[7:0] Write Assign(4) <fx>/iface_arrays/ia_top.sv:19:10-19:28
+ref n5[7:0] Read Assign(4) <fx>/iface_arrays/ia_top.sv:19:31-19:43
+ref n0[0:0] PinIn pin(i8.clk) <fx>/iface_arrays/ia_top.sv:21:25-21:28
+ref n0[0:0] PinIn pin(i9.clk) <fx>/iface_arrays/ia_top.sv:22:25-22:28
+ref n3[3:0] Decl Decl <fx>/iface_arrays/ia_top.sv:23:15-23:18
+ref n0[0:0] PinIn pin(i17.clk) <fx>/iface_arrays/ia_top.sv:24:23-24:26
+ref n9[7:0] PinIn pin(i17.d) <fx>/iface_arrays/ia_top.sv:24:32-24:43
+ref n10[7:0] PinOut pin(i17.q) <fx>/iface_arrays/ia_top.sv:24:49-24:67
+ref n9[7:0] Write Assign(5) <fx>/iface_arrays/ia_top.sv:25:10-25:21
+ref n1[7:0] Read Assign(5) <fx>/iface_arrays/ia_top.sv:25:28-25:31
+ref n3[3:0] Write Assign(6) <fx>/iface_arrays/ia_top.sv:26:10-26:13
+ref n9[3:0] Read Assign(6) <fx>/iface_arrays/ia_top.sv:26:28-26:44
+ref n11[0:0] Write Assign(7) <fx>/iface_arrays/ia_top.sv:27:10-27:26
+ref n1[1:1] Read Assign(7) <fx>/iface_arrays/ia_top.sv:27:29-27:35
+ref n0[0:0] Sensitivity Process(8) <fx>/iface_arrays/ia_top.sv:28:23-28:26
+ref n12[0:0] Write Process(8) <fx>/iface_arrays/ia_top.sv:28:28-28:40
+ref n11[0:0] Read Process(8) <fx>/iface_arrays/ia_top.sv:28:44-28:60
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [7:0]
+drv n2 InstanceOutput #10 [23:16]
+drv n2 InstanceOutput #11 [15:8]
+drv n2 InstanceOutput #12 [7:0]
+drv n3 Assign #6 [3:0]
+drv n4 Assign #0 [0:0]
+drv n5 Assign #1 [7:0]
+drv n6 Assign #2 [0:0]
+drv n7 Assign #3 [7:0]
+drv n8 Assign #4 [7:0]
+drv n9 Assign #5 [7:0]
+drv n10 InstanceOutput #17 [7:0]
+drv n11 Assign #7 [0:0]
+drv n12 Process #8 [0:0]
+flow n1[0:0] -> n4[0:0] Assign #0
+flow n1[7:0] -> n5[7:0] Assign #1
+flow n1[1:1] -> n6[0:0] Assign #2
+flow n1[7:0] -> n7[7:0] Assign #3
+flow n1[7:0] -> n9[7:0] Assign #5
+flow n1[1:1] -> n11[0:0] Assign #7
+flow n5[7:0] -> n8[7:0] Assign #4
+flow n9[3:0] -> n3[3:0] Assign #6
+flow n11[0:0] -> n12[0:0] ProcessSeq #8
+##### ia_if
+module ia_if (schema v8)
+key H2
+iface H3
+source <fx>/iface_arrays/ia_if.sv:2-2
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 8, signed: false }
+port 0 clk Input ty=0 net=0
+net 0 clk Port ty=0 w=1
+net 1 valid Reg ty=0 w=1
+net 2 data Reg ty=1 w=8
+ref n0[0:0] Decl Decl <fx>/iface_arrays/ia_if.sv:2:30-2:33
+ref n1[0:0] Decl Decl <fx>/iface_arrays/ia_if.sv:3:15-3:20
+ref n2[7:0] Decl Decl <fx>/iface_arrays/ia_if.sv:4:15-4:19
+ref n1[0:0] Opaque Other <fx>/iface_arrays/ia_top.sv:15:12-15:25
+ref n2[7:0] Opaque Other <fx>/iface_arrays/ia_top.sv:16:12-16:24
+ref n2[7:0] Opaque Other <fx>/iface_arrays/ia_top.sv:17:38-17:50
+ref n2[7:0] Opaque Other <fx>/iface_arrays/ia_top.sv:19:10-19:28
+ref n2[7:0] Opaque Other <fx>/iface_arrays/ia_top.sv:19:31-19:43
+ref n2[7:0] Opaque Other <fx>/iface_arrays/ia_top.sv:24:32-24:43
+ref n2[7:0] Opaque Other <fx>/iface_arrays/ia_top.sv:24:49-24:67
+ref n2[7:0] Opaque Other <fx>/iface_arrays/ia_top.sv:25:10-25:21
+ref n2[7:0] Opaque Other <fx>/iface_arrays/ia_top.sv:26:28-26:39
+ref n1[0:0] Opaque Other <fx>/iface_arrays/ia_top.sv:27:10-27:26
+ref n1[0:0] Opaque Other <fx>/iface_arrays/ia_top.sv:28:28-28:40
+ref n1[0:0] Opaque Other <fx>/iface_arrays/ia_top.sv:28:44-28:60
+drv n0 Port #0 [0:0]
+##### ia_leaf
+module ia_leaf (schema v8)
+key H5
+iface H6
+source <fx>/iface_arrays/ia_leaf.sv:2-2
+type 0: Scalar { width: 1, signed: false }
+type 1: Scalar { width: 8, signed: false }
+port 0 clk Input ty=0 net=0
+port 1 d Input ty=1 net=1
+port 2 q Output ty=1 net=2
+net 0 clk Port ty=0 w=1
+net 1 d Port ty=1 w=8
+net 2 q Port ty=1 w=8
+refs complete
+ref n0[0:0] Decl Decl <fx>/iface_arrays/ia_leaf.sv:3:22-3:25
+ref n1[7:0] Decl Decl <fx>/iface_arrays/ia_leaf.sv:4:22-4:23
+ref n2[7:0] Decl Decl <fx>/iface_arrays/ia_leaf.sv:5:22-5:23
+ref n0[0:0] Sensitivity Process(0) <fx>/iface_arrays/ia_leaf.sv:7:23-7:26
+ref n2[7:0] Write Process(0) <fx>/iface_arrays/ia_leaf.sv:7:28-7:29
+ref n1[7:0] Read Process(0) <fx>/iface_arrays/ia_leaf.sv:7:33-7:34
+drv n0 Port #0 [0:0]
+drv n1 Port #1 [7:0]
+drv n2 Process #0 [7:0]
+flow n1[7:0] -> n2[7:0] ProcessSeq #0
+##### ia_outer
+module ia_outer (schema v8)
+key H4
+iface H3
+source <fx>/iface_arrays/ia_if.sv:7-7
+type 0: Scalar { width: 1, signed: false }
+port 0 clk Input ty=0 net=0
+net 0 clk Port ty=0 w=1
+net 1 flag Reg ty=0 w=1
+inst 0 inner gen='' [] resolved key=H2 iface=H3
+conn i0.p0 <- n0[0:0]
+ref n0[0:0] Decl Decl <fx>/iface_arrays/ia_if.sv:7:33-7:36
+ref n0[0:0] PinIn pin(i0.clk) <fx>/iface_arrays/ia_if.sv:8:21-8:24
+ref n1[0:0] Decl Decl <fx>/iface_arrays/ia_if.sv:9:9-9:13
+drv n0 Port #0 [0:0]

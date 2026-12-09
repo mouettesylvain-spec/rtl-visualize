@@ -260,7 +260,7 @@ pub(crate) fn members(it: &ItemDef) -> &[PortId] {
     match &it.body {
         ItemBody::Single(p) => std::slice::from_ref(p),
         ItemBody::Bundle { members, .. } | ItemBody::Dense { members, .. } => members,
-        ItemBody::Ghost(_) => &[],
+        ItemBody::Ghost(_) | ItemBody::Member(_) => &[],
     }
 }
 

@@ -489,10 +489,10 @@ fn tbdb_schema_mismatch_and_corruption() {
         TbDb::from_bytes(&old),
         Err(DbError::SchemaMismatch {
             found: 4,
-            expected: 7
+            expected: 8
         })
     ));
-    assert_eq!(SCHEMA_VERSION, 7);
+    assert_eq!(SCHEMA_VERSION, 8);
     let mut bad = bytes.clone();
     let n = bad.len();
     bad[n - 1] ^= 0xff;

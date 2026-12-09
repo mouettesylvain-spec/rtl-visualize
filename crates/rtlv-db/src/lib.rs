@@ -37,4 +37,4 @@ pub use topology::{
 pub use trace::{EndpointKind, Trace, TraceEndpoint, TraceNet, TraceOptions};
 
 /// On-disk schema version; bump on any layout change.
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 8;

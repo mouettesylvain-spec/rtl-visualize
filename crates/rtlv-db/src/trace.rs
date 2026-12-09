@@ -12,6 +12,9 @@
 //!   design root. Instance outputs are not listed as drivers; the trace descends into the child
 //!   and finds the real drivers there.
 //! - Connection slices are MSB-first (concatenation order); the last slice maps to port bit 0.
+//! - `IfaceMember` nets (schema v8, ADR-0014) cross into the interface instance at its net
+//!   named `member` (or the member's first segment, whole net, if the full text is not a net),
+//!   and back up from that net to the parent's member nets; a missing member stops there.
 //! - Flow edges (schema v2) are followed forward (src -> dst) inside a module; with
 //!   `through_seq == false`, `ProcessSeq` edges are not followed.
 
@@ -129,6 +132,32 @@ struct Ctx<'a> {
     mods: HashMap<ModuleKey, (Arc<Entry>, Arc<ModuleIndex>)>,
     nodes: Vec<Node>,
     children: HashMap<(u32, InstId), u32>,
+    members: HashMap<(ModuleKey, String), Option<(NetId, bool)>>,
+}
+
+/// Net of interface module `db` that member text `text` refers to: `(net, exact)`; `exact`
+/// is false when only the first segment (`s` of `s.f`, `a` of `a[1]`) matched.
+fn find_member(db: &ModuleDb, text: &str) -> Option<(NetId, bool)> {
+    let find = |name: &str| {
+        db.nets
+            .iter()
+            .position(|n| db.string(n.name) == name)
+            .map(|i| NetId(i as u32))
+    };
+    if let Some(n) = find(text) {
+        return Some((n, true));
+    }
+    let first = text.split('.').next().unwrap_or(text);
+    if first != text
+        && let Some(n) = find(first)
+    {
+        return Some((n, false));
+    }
+    let base = first.split('[').next().unwrap_or(first);
+    if base != first && !base.is_empty() {
+        return find(base).map(|n| (n, false));
+    }
+    None
 }
 
 impl Ctx<'_> {
@@ -140,6 +169,13 @@ impl Ctx<'_> {
         let ix = e.index();
         self.mods.insert(key, (e.clone(), ix.clone()));
         Ok((e, ix))
+    }
+
+    fn member(&mut self, key: ModuleKey, db: &ModuleDb, text: &str) -> Option<(NetId, bool)> {
+        *self
+            .members
+            .entry((key, text.to_owned()))
+            .or_insert_with(|| find_member(db, text))
     }
 
     fn child_node(&mut self, parent: u32, inst: InstId, key: ModuleKey) -> u32 {
@@ -204,6 +240,7 @@ impl Design {
             mods: HashMap::new(),
             nodes: Vec::new(),
             children: HashMap::new(),
+            members: HashMap::new(),
         };
         cx.nodes.push(Node {
             parent: ROOT_PARENT,
@@ -294,6 +331,49 @@ impl Design {
                         work.push((node, e.dst.net, dl + (x - sl), dl + (y - sl)));
                     } else {
                         work.push((node, e.dst.net, dl, dh));
+                    }
+                }
+
+                // Down: member of a sibling interface instance.
+                if let Some(&Net {
+                    kind: NetKind::IfaceMember { inst, member },
+                    ..
+                }) = db.nets.get(net.idx())
+                    && let Some(ChildRef::Resolved { key: ck, .. }) =
+                        db.instances.get(inst.idx()).map(|i| i.child)
+                {
+                    let (ce, _) = cx.module(ck)?;
+                    if let Some((cnet, exact)) = cx.member(ck, &ce.db, db.string(member)) {
+                        let cw = ce.db.nets[cnet.idx()].width;
+                        let cn = cx.child_node(node, inst, ck);
+                        if !exact {
+                            work.push((cn, cnet, 0, cw.saturating_sub(1)));
+                        } else if a < cw {
+                            work.push((cn, cnet, a, b.min(cw - 1)));
+                        }
+                    }
+                }
+                // Up: this net is a member used by the parent through `IfaceMember` nets.
+                if parent != ROOT_PARENT {
+                    let inst = cx.nodes[node as usize].inst;
+                    let pkey = cx.nodes[parent as usize].key;
+                    let (pe, pix) = cx.module(pkey)?;
+                    for &m in pix.inst_iface_members(inst) {
+                        let pn = &pe.db.nets[m.idx()];
+                        let NetKind::IfaceMember { member, .. } = pn.kind else {
+                            continue;
+                        };
+                        let Some((cnet, exact)) = cx.member(key, db, pe.db.string(member)) else {
+                            continue;
+                        };
+                        if cnet != net {
+                            continue;
+                        }
+                        if !exact {
+                            work.push((parent, m, 0, pn.width.saturating_sub(1)));
+                        } else if a < pn.width {
+                            work.push((parent, m, a, b.min(pn.width - 1)));
+                        }
                     }
                 }
 

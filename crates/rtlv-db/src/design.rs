@@ -163,6 +163,7 @@ pub struct ModuleIndex {
     net_ports: Csr<PortId>,
     net_refs: Csr<u32>,
     inst_conns: Csr<u32>,
+    inst_iface_members: Csr<NetId>,
     port_summary: Vec<PortSummary>,
 }
 
@@ -221,6 +222,18 @@ impl ModuleIndex {
                     .map(|(i, r)| (r.net.idx(), i as u32)),
             ),
             inst_conns: Csr::build(db.instances.len(), inst_items.into_iter()),
+            inst_iface_members: Csr::build(
+                db.instances.len(),
+                db.nets
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, n)| match n.kind {
+                        NetKind::IfaceMember { inst, .. } if inst.idx() < db.instances.len() => {
+                            Some((inst.idx(), NetId(i as u32)))
+                        }
+                        _ => None,
+                    }),
+            ),
             port_summary: db
                 .ports
                 .iter()
@@ -252,6 +265,10 @@ impl ModuleIndex {
     /// Indices into `ModuleDb::connections` of the connections of `inst`.
     pub fn inst_connections(&self, inst: InstId) -> &[u32] {
         self.inst_conns.get(inst.idx())
+    }
+    /// [`NetKind::IfaceMember`] nets that use members of interface instance `inst`.
+    pub fn inst_iface_members(&self, inst: InstId) -> &[NetId] {
+        self.inst_iface_members.get(inst.idx())
     }
     /// Memoized `port -> internal net` summary.
     pub fn port_summary(&self, port: PortId) -> PortSummary {

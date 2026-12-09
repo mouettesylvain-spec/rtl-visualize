@@ -492,7 +492,7 @@ fn abstract_classes_round_trip_and_are_not_tests() {
         "{dump}"
     );
     assert!(dump.contains("class p::m_test Test bases"), "{dump}");
-    assert!(dump.starts_with("testbench (schema v7)"));
+    assert!(dump.starts_with("testbench (schema v8)"));
     // still resolvable when asked by name (the base of concrete tests)
     assert!(resolve_testbench(&tb, "a_base_test").is_ok());
 }

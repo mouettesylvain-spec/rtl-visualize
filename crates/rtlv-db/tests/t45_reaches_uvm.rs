@@ -147,7 +147,7 @@ fn reaches_uvm_base_round_trips_and_connect_setter() {
             .set_connect_phase(ag, false)
             .set_connect_reaches_uvm_base(ag, true);
     });
-    assert_eq!(tb.schema_version, 7);
+    assert_eq!(tb.schema_version, 8);
     let back = TbDb::from_bytes(&tb.to_bytes().unwrap()).unwrap();
     assert_eq!(back, tb);
     let c = back.class(back.class_by_name("my_agent").unwrap());
@@ -163,7 +163,7 @@ fn v6_schema_is_rejected() {
     tb.schema_version = 6;
     match TbDb::from_bytes(&tb.to_bytes().unwrap()) {
         Err(DbError::SchemaMismatch { found, expected }) => {
-            assert_eq!((found, expected), (6, 7));
+            assert_eq!((found, expected), (6, 8));
         }
         other => panic!("expected mismatch, got {other:?}"),
     }

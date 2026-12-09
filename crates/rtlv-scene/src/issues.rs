@@ -348,7 +348,7 @@ impl ModuleScene {
             ItemBody::Bundle { members, .. } | ItemBody::Dense { members, .. } => {
                 members.contains(&port)
             }
-            ItemBody::Ghost(_) => false,
+            ItemBody::Ghost(_) | ItemBody::Member(_) => false,
         };
         // on its own first, then in a bundle, then in a group
         let rank = |b: &ItemBody| match b {

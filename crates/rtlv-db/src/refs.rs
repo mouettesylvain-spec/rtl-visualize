@@ -375,7 +375,8 @@ impl Design {
         };
 
         for (i, iface) in interface_nets(db).into_iter().enumerate() {
-            if iface || db.nets[i].kind == NetKind::ParamDerived {
+            let kind = db.nets[i].kind;
+            if iface || matches!(kind, NetKind::ParamDerived | NetKind::IfaceMember { .. }) {
                 u.mark_all(NetId(i as u32), Mark::Hidden);
             }
         }

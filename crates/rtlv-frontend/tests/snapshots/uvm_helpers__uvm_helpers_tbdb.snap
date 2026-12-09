@@ -2,7 +2,7 @@
 source: crates/rtlv-frontend/tests/uvm_helpers.rs
 expression: tb.debug_dump()
 ---
-testbench (schema v7)
+testbench (schema v8)
 class hlp_pkg::hlp_driver Driver bases [uvm_driver#(hlp_item), uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:42:9
   build inherited connect inherited
   port seq_item_port SeqItem Port item "hlp_item" builtin

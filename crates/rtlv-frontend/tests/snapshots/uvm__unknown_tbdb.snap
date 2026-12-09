@@ -2,7 +2,7 @@
 source: crates/rtlv-frontend/tests/uvm.rs
 expression: dump
 ---
-testbench (schema v7)
+testbench (schema v8)
 run_test "unk_test"
 class unk_pkg::unk_comp#(8) spec "#(8)" Component bases [uvm_component] @tests/fixtures/uvm_apb/unknown/unk_pkg.sv:14:9
   build no-super connect inherited

@@ -101,6 +101,14 @@ fn port_groups(db: &ModuleDb, items: &[ItemDef]) -> Vec<PortGroupInfo> {
                     .collect(),
                 incomplete: false,
             },
+            ItemBody::Member(_) => PortGroupInfo {
+                name: it.name.clone(),
+                kind: "member".into(),
+                dir: "mixed".into(),
+                width: it.width,
+                members: vec![],
+                incomplete: false,
+            },
             ItemBody::Ghost(n) => PortGroupInfo {
                 name: n.clone(),
                 kind: "port".into(),

@@ -13,6 +13,7 @@ expected static tree per test class (`## <test>` + verbatim `rtlv uvm-tree <cach
 | axi_ahb | ax_top | AXI4/Lite/Stream/AHB + near-miss names |
 | missing_child | mc_top | unresolved instance (needs `--ignore-unknown-modules`) |
 | recursive_params | rp_top | bounded recursive instantiation |
+| iface_arrays | ia_top | interface/module instance arrays (1-D, 2-D, in a generate): elements named `name[idx]` |
 | mini_riscv | rv_top | RV32 5-stage core, CSR, APB bus, ext_custom |
 | uvm_apb | tb_top | UVM 1.2 APB testbench: agents, analysis/seq-item ports, type override |
 | uvm_adv | adv_tb_top | UVM 1.2 real-world styles: loops, nested envs, cfg objects, inst overrides |

@@ -159,6 +159,7 @@ pub(crate) fn item_key(nodes: &[NodeDef], ni: usize, ii: u32) -> String {
             format!("{side}:group:{peer}")
         }
         ItemBody::Single(_) | ItemBody::Ghost(_) => format!("{side}:{}", it.name),
+        ItemBody::Member(_) => format!("{side}:member:{}", it.name),
     }
 }
 

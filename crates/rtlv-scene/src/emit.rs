@@ -675,6 +675,9 @@ pub(crate) fn emit(
                         em.ids.by_port.insert((hier_inst, *m), id);
                     }
                 }
+                ItemBody::Member(net) => {
+                    em.ids.by_net.entry(*net).or_default().push(id);
+                }
                 ItemBody::Ghost(_) | ItemBody::Dense { .. } => {}
             }
         }
@@ -713,6 +716,14 @@ pub(crate) fn emit(
                         },
                         it.name.clone(),
                     ),
+                    ItemBody::Member(net) => (
+                        ItemKind::Port,
+                        IdTarget::Net {
+                            net: *net,
+                            rail: false,
+                        },
+                        it.name.clone(),
+                    ),
                     ItemBody::Ghost(g) => (
                         ItemKind::Port,
                         IdTarget::GhostPort {
@@ -748,7 +759,11 @@ pub(crate) fn emit(
                     ItemBody::Bundle { key, .. } | ItemBody::Dense { key, .. } => key.as_str(),
                     _ => it.name.as_str(),
                 };
-                let pkey = format!("{}:{identity}", box_path[ni]);
+                // a member may be named like a real port of the interface
+                let pkey = match &it.body {
+                    ItemBody::Member(_) => format!("{}:member:{identity}", box_path[ni]),
+                    _ => format!("{}:{identity}", box_path[ni]),
+                };
                 let id = match mirrored {
                     Some(id) => id,
                     None => {
@@ -783,6 +798,12 @@ pub(crate) fn emit(
                     ItemBody::Dense { members, .. } => {
                         for m in members {
                             em.ids.by_port.entry((hier_inst, *m)).or_insert(id);
+                        }
+                    }
+                    ItemBody::Member(net) => {
+                        let v = em.ids.by_net.entry(*net).or_default();
+                        if !v.contains(&id) {
+                            v.push(id);
                         }
                     }
                     ItemBody::Ghost(_) => {}
@@ -871,12 +892,18 @@ pub(crate) fn emit(
                 };
                 let mut at = edge;
                 if name_max > 0.0 && !it.name.is_empty() {
+                    // interface member pins read as secondary to the real ports (ADR-0014)
+                    let color = match it.body {
+                        ItemBody::Member(_) => paint::TEXT_DIM,
+                        _ => base.color,
+                    };
                     em.text(TextRun {
                         text: it.name.clone(),
                         pos: [at, yc],
                         size: PORT_SIZE,
                         max_w: name_max.min(max),
                         keep: boundary,
+                        color,
                         ..base.clone()
                     });
                     at += dir * (name_max.min(name_w) + WIDTH_GAP);

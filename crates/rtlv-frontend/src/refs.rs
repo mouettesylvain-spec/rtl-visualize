@@ -682,7 +682,14 @@ impl<'a> Capture<'_, '_, 'a> {
         match e.kind.as_str() {
             "NamedValue" | "HierarchicalValue" => {
                 let a = e.symbol.as_deref().and_then(sym_addr)?;
-                Some((self.m.syms.get(&a)?.clone(), e))
+                if let Some(s) = self.m.syms.get(&a) {
+                    return Some((s.clone(), e));
+                }
+                // a sibling interface instance's member (ADR-0014)
+                (e.kind == "HierarchicalValue")
+                    .then(|| self.m.iface_member(e))
+                    .flatten()
+                    .map(|s| (s, e))
             }
             "Conversion" => self.resolve(e.operand.as_deref()?),
             "ElementSelect" => {

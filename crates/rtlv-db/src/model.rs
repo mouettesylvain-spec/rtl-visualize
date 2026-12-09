@@ -141,6 +141,13 @@ pub enum NetKind {
     Reg,
     Port,
     ParamDerived,
+    /// Use of member `member` (text as written, e.g. `debug_req` or `s.f`) of the sibling
+    /// interface instance `inst` (schema v8, ADR-0014). Trace and references continue into
+    /// the interface instance at its net named `member`.
+    IfaceMember {
+        inst: InstId,
+        member: StrId,
+    },
 }
 
 #[derive(Archive, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]

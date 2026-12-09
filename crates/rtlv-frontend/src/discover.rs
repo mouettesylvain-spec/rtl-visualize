@@ -139,7 +139,9 @@ impl State<'_, '_> {
                         self.out.unresolved.push(n.clone());
                     }
                 }
-                "GenerateBlockArray" | "InstanceArray" => {
+                // elements carry their own names (`x[1]`, see `ast::name_array_elements`)
+                "InstanceArray" => self.members(&m.members, parent, prefix, emit),
+                "GenerateBlockArray" => {
                     for (i, c) in m.members.iter().enumerate() {
                         if c.is_uninstantiated {
                             continue;

@@ -45,11 +45,16 @@ impl ModuleDb {
             );
         }
         for (i, n) in self.nets.iter().enumerate() {
+            let kind = match n.kind {
+                NetKind::IfaceMember { inst, member } => {
+                    format!("IfaceMember(inst={} member={})", inst.0, s(member))
+                }
+                k => format!("{k:?}"),
+            };
             let _ = writeln!(
                 o,
-                "net {i} {} {:?} ty={} w={}",
+                "net {i} {} {kind} ty={} w={}",
                 s(n.name),
-                n.kind,
                 n.ty.0,
                 n.width
             );

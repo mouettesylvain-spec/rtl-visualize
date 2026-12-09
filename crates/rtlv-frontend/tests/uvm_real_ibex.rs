@@ -10,6 +10,7 @@
 //! DV_FCOV_DISABLE`; `-Wno-string-int-concat`; top `core_ibex_tb_top`. slang: 0 errors.
 //! T46: the scrambling key agent (`push_pull_agent#(32,192)`, lowRISC `dv_base_agent`
 //! type parameters) has its driver/sequencer/monitor with their kinds and no issue.
+//! T49: `dut.debug_req_i` is connected to the `IfaceMember` net `dut_if.debug_req`.
 use rtlv_db::*;
 use rtlv_frontend::*;
 use std::path::{Path, PathBuf};
@@ -85,7 +86,43 @@ fn ibex_core_testbench() {
     let tmp = tempfile::tempdir().unwrap();
     let cfg = ibex_config(&ibex, &uvm, tmp.path());
     let out = build_design(&cfg, &tmp.path().join("cache")).expect("ibex build");
-    let tb = TbDb::open(out.testbench.expect("ibex has a testbench")).unwrap();
+    // T49 (ADR-0014): `.debug_req_i(dut_if.debug_req)` connects an `IfaceMember` net
+    {
+        let design = Design::open(&out.index_path).unwrap();
+        let top = design.module(&out.roots[0].1).unwrap();
+        let dut = top
+            .instances
+            .iter()
+            .position(|i| top.string(i.name) == "dut")
+            .expect("dut instance");
+        let ChildRef::Resolved { key, .. } = top.instances[dut].child else {
+            panic!("dut unresolved")
+        };
+        let child = design.module(&key).unwrap();
+        let port = child
+            .ports
+            .iter()
+            .position(|p| child.string(p.name) == "debug_req_i")
+            .expect("debug_req_i");
+        let c = top
+            .connections
+            .iter()
+            .find(|c| c.inst.idx() == dut && c.child_port.idx() == port)
+            .expect("debug_req_i connection");
+        let nets: Vec<_> = top
+            .slices(c)
+            .iter()
+            .map(|s| &top.nets[s.net.idx()])
+            .collect();
+        assert_eq!(nets.len(), 1);
+        assert_eq!(top.string(nets[0].name), "dut_if.debug_req");
+        assert!(
+            matches!(nets[0].kind, NetKind::IfaceMember { member, .. } if top.string(member) == "debug_req"),
+            "{:?}",
+            nets[0].kind
+        );
+    }
+    let tb = TbDb::open(out.testbench.clone().expect("ibex has a testbench")).unwrap();
 
     // (1) configuration objects created with `this` are not components
     for cfg_obj in ["core_ibex_env_cfg", "core_ibex_cosim_cfg"] {

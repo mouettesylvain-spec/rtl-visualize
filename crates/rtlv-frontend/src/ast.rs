@@ -114,6 +114,8 @@ pub struct Member {
     pub is_local: bool,
     pub is_uninstantiated: bool,
     pub construct_index: Option<u64>,
+    /// `InstanceArray` declared range (`[1:0]`).
+    pub range: Option<String>,
     /// Nets slang declared implicitly.
     pub is_implicit: bool,
     /// `virtual class` (slang `isAbstract`).
@@ -465,6 +467,7 @@ member_keys! {
     "isLocal" => IsLocal: is_local,
     "isUninstantiated" => IsUninstantiated: is_uninstantiated,
     "constructIndex" => ConstructIndex: construct_index,
+    "range" => RangeKey: range,
     "isImplicit" => IsImplicit: is_implicit,
     "isAbstract" => IsAbstract: is_abstract,
     "child" => Child: child,
@@ -567,10 +570,45 @@ impl<'de> Deserialize<'de> for Member {
                         break;
                     }
                 }
+                if m.kind == "InstanceArray" && !m.name.is_empty() {
+                    name_array_elements(&mut m);
+                }
                 Ok(m)
             }
         }
         d.deserialize_map(V)
+    }
+}
+
+/// Lower bound of a declared range text (`[1:0]` -> 0, `[3]` -> 0).
+fn range_lower(r: Option<&str>) -> i64 {
+    let inner = r
+        .and_then(|r| r.trim().strip_prefix('['))
+        .and_then(|r| r.strip_suffix(']'));
+    match inner.and_then(|i| i.split_once(':')) {
+        Some((a, b)) => match (a.trim().parse::<i64>(), b.trim().parse::<i64>()) {
+            (Ok(a), Ok(b)) => a.min(b),
+            _ => 0,
+        },
+        None => 0,
+    }
+}
+
+/// Elements of an instance array get the names `name[idx]` (nested arrays
+/// `name[i][j]`); slang leaves them empty and lists them by ascending index (T48).
+fn name_array_elements(arr: &mut Member) {
+    let lo = range_lower(arr.range.as_deref());
+    for (k, c) in arr.members.iter_mut().enumerate() {
+        if !matches!(
+            c.kind.as_str(),
+            "Instance" | "InstanceArray" | "UninstantiatedDef"
+        ) {
+            continue;
+        }
+        c.name = format!("{}[{}]", arr.name, lo + k as i64);
+        if c.kind == "InstanceArray" {
+            name_array_elements(c);
+        }
     }
 }
 
@@ -673,6 +711,28 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instance_array_elements_named() {
+        let j = r#"{"kind":"InstanceArray","name":"g","range":"[2:1]","members":[
+            {"kind":"InstanceArray","name":"","range":"[0:1]","members":[
+                {"kind":"Instance","name":""},{"kind":"Instance","name":""}]},
+            {"kind":"InstanceArray","name":"","range":"[0:1]","members":[
+                {"kind":"Instance","name":""},{"kind":"Instance","name":""}]}]}"#;
+        let m: Member = serde_json::from_str(j).unwrap();
+        let names: Vec<&str> = m
+            .members
+            .iter()
+            .flat_map(|a| std::iter::once(a).chain(a.members.iter()))
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["g[1]", "g[1][0]", "g[1][1]", "g[2]", "g[2][0]", "g[2][1]"]
+        );
+        assert_eq!(range_lower(Some("[7:3]")), 3);
+        assert_eq!(range_lower(Some("bad")), 0);
+    }
 
     #[test]
     fn sv_int_forms() {

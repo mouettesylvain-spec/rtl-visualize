@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use rtlv_db::{
-    ChildRef, Connectivity, Design, InstId, ModuleDb, ModuleKey, NetId, NetIssueKind, ParamKind,
-    PortDir, PortId,
+    ChildRef, Connectivity, Design, InstId, ModuleDb, ModuleKey, NetId, NetIssueKind, NetKind,
+    ParamKind, PortDir, PortId,
 };
 use rtlv_heur::{
     BundleRole, ConventionSet, InstanceEdge, PortItem, ViewOptions, build_view,
@@ -44,6 +44,9 @@ pub(crate) enum ItemBody {
         incomplete: bool,
     },
     Ghost(String),
+    /// Member pin of an interface instance: the `IfaceMember` net of the focus module that uses
+    /// it (ADR-0014). Drawn after the real ports, labelled with the member text.
+    Member(NetId),
     /// Many unbundled connections between the same two boxes drawn as one (ADR-0008).
     Dense {
         /// `"dense:<node>|<node>"`, the `bundle` of its expand key (on the focus module).
@@ -258,6 +261,30 @@ pub(crate) fn single_item(db: &ModuleDb, p: PortId, group: Option<&str>) -> Item
     }
 }
 
+/// Member pin of an interface instance (ADR-0014); its side follows its wires.
+pub(crate) fn member_item_def(member: &str, net: NetId, width: u32) -> ItemDef {
+    let suffix = if width > 1 {
+        format!("[{}:0]", width - 1)
+    } else {
+        String::new()
+    };
+    ItemDef {
+        body: ItemBody::Member(net),
+        label: format!("{member}{suffix}"),
+        name: member.to_string(),
+        suffix,
+        chip: None,
+        group: None,
+        width,
+        rank: 1,
+        rail: None,
+        tap: false,
+        cue: None,
+        absorbed: false,
+        mark: None,
+    }
+}
+
 /// Port items of a module after bundling, typed-port collapse and the expand state.
 pub(crate) fn items_for(ctx: &Ctx, db: &ModuleDb, key: &ModuleKey) -> Vec<ItemDef> {
     let view = build_view(
@@ -410,7 +437,7 @@ fn port_item_map(n: usize, items: &[ItemDef]) -> Vec<u32> {
                     v[m.idx()] = i as u32;
                 }
             }
-            ItemBody::Ghost(_) | ItemBody::Dense { .. } => {}
+            ItemBody::Ghost(_) | ItemBody::Dense { .. } | ItemBody::Member(_) => {}
         }
     }
     v
@@ -491,7 +518,7 @@ pub(crate) fn compute_layout(
                     bport[m.idx()] = (node as u32, ii);
                 }
             }
-            ItemBody::Ghost(_) | ItemBody::Dense { .. } => {}
+            ItemBody::Ghost(_) | ItemBody::Dense { .. } | ItemBody::Member(_) => {}
         }
         nodes[node].items.push(it);
     }
@@ -593,6 +620,21 @@ pub(crate) fn compute_layout(
         }
     }
 
+    // ---- member pins of interface instances (ADR-0014) ---------------------------------------
+    let mut member_item: BTreeMap<NetId, (u32, u32)> = BTreeMap::new();
+    for (ni, n) in db.nets.iter().enumerate() {
+        let NetKind::IfaceMember { inst, member } = n.kind else {
+            continue;
+        };
+        let Some(node) = nodes.get_mut(2 + inst.idx()) else {
+            continue;
+        };
+        let net = NetId(ni as u32);
+        member_item.insert(net, (2 + inst.0, node.items.len() as u32));
+        node.items
+            .push(member_item_def(db.string(member), net, n.width));
+    }
+
     // ---- connectivity -----------------------------------------------------------------------
     let child_db = |i: InstId| child_of.get(i.idx())?.as_ref().map(|c| c.db.clone());
     let analysis = match ctx.opts.markers {
@@ -692,6 +734,22 @@ pub(crate) fn compute_layout(
                 },
             ));
         }
+    }
+    // a member pin is driven or read by whatever the rest of the net does
+    for (&net, &(node, item)) in &member_item {
+        let w = db.nets[net.idx()].width.max(1);
+        let (class, offset) = rep[net.idx()];
+        pins.push((
+            class,
+            Pin {
+                node,
+                item,
+                port: None,
+                role: Role::Unk,
+                lo: offset,
+                hi: offset + w - 1,
+            },
+        ));
     }
     pins.sort_by_key(|(n, p)| (*n, p.node, p.item, p.port.map(|x| x.0)));
 
@@ -804,6 +862,16 @@ pub(crate) fn compute_layout(
             dense: None,
             opened: None,
         });
+    }
+    // a member pin is labelled on the side its wires leave from
+    for &(node, item) in member_item.values() {
+        let src = groups.iter().any(|g| g.src == (node, item));
+        let dst = groups.iter().any(|g| g.dst == (node, item));
+        nodes[node as usize].items[item as usize].rank = match (src, dst) {
+            (true, false) => 0,
+            (false, true) => 2,
+            _ => 1,
+        };
     }
     // side an item is labelled on
     let default_out = |ni: usize, it: &ItemDef| match ni {
@@ -946,6 +1014,17 @@ pub(crate) fn compute_layout(
             let members: Vec<PortId> = match &it.body {
                 ItemBody::Single(p) => vec![*p],
                 ItemBody::Bundle { members, .. } => members.clone(),
+                ItemBody::Member(net) => {
+                    // read by logic: the interface drives it; written by logic: it reads
+                    if let Some(c) = logic.boundary(true, *net) {
+                        it.rank = 0;
+                        it.cue = Some(c);
+                    } else if let Some(c) = logic.boundary(false, *net) {
+                        it.rank = 2;
+                        it.cue = Some(c);
+                    }
+                    continue;
+                }
                 ItemBody::Ghost(_) | ItemBody::Dense { .. } => continue,
             };
             let cues: Vec<Cue> = members

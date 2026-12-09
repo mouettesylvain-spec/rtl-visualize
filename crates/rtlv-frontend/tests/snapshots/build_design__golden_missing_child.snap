@@ -3,7 +3,7 @@ source: crates/rtlv-frontend/tests/build_design.rs
 expression: golden_text(& b)
 ---
 ##### mc_top
-module mc_top (schema v7)
+module mc_top (schema v8)
 key H0
 iface H1
 source <fx>/missing_child/top.sv:5-5
@@ -38,7 +38,7 @@ flow n3[0:0] -> n2[0:0] Assign #0
 REPORT UnresolvedInstance inst=Some("u_ghost") port=None line=9 definition `mc_ghost` not found; 2 connection(s) recorded by port name
 REPORT Warning inst=None port=None line=0 reference capture incomplete: invalid source dropped by slang
 ##### mc_leaf
-module mc_leaf (schema v7)
+module mc_leaf (schema v8)
 key H2
 iface H3
 source <fx>/missing_child/top.sv:1-1

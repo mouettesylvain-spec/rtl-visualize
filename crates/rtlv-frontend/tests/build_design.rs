@@ -236,6 +236,177 @@ golden!(
     "mc_top"
 );
 golden!(golden_mini_riscv, mini_riscv_files(), "rv_top");
+golden!(
+    golden_iface_arrays,
+    vec![
+        "iface_arrays/ia_if.sv".into(),
+        "iface_arrays/ia_leaf.sv".into(),
+        "iface_arrays/ia_top.sv".into()
+    ],
+    "ia_top"
+);
+
+/// T49 (ADR-0014): members of sibling interface instances are `IfaceMember` nets used by
+/// connections, assigns and processes; a trace from `din` reaches the leaf pins behind
+/// them.
+#[test]
+fn iface_arrays_member_nets_and_trace() {
+    if !have_slang() {
+        return;
+    }
+    let b = build_fixture(
+        &[
+            "iface_arrays/ia_if.sv",
+            "iface_arrays/ia_leaf.sv",
+            "iface_arrays/ia_top.sv",
+        ],
+        "ia_top",
+    );
+    let db = b.root_db();
+    let member = |name: &str| {
+        let n = &db.nets[net_id(&db, name).idx()];
+        match n.kind {
+            NetKind::IfaceMember { inst, member } => (
+                db.string(db.instances[inst.idx()].name).to_owned(),
+                db.string(member).to_owned(),
+            ),
+            k => panic!("{name}: {k:?}"),
+        }
+    };
+    assert_eq!(member("x_if[1].data"), ("x_if[1]".into(), "data".into()));
+    assert_eq!(member("bus_if.valid"), ("bus_if".into(), "valid".into()));
+    assert_eq!(
+        member("o_if.inner.valid"),
+        ("o_if".into(), "inner.valid".into())
+    );
+    assert_eq!(
+        member("grid_if[0][0].data"),
+        ("grid_if[0][0]".into(), "data".into())
+    );
+    // port connections (input and output) to members; genvar index per generate block
+    assert_eq!(
+        conn(&b.design, &db, "u_bus", "d"),
+        vec![s("bus_if.data", 7, 0)]
+    );
+    assert_eq!(
+        conn(&b.design, &db, "u_bus", "q"),
+        vec![s("grid_if[0][0].data", 7, 0)]
+    );
+    let gen_d = |gp: &str| {
+        let i = db
+            .instances
+            .iter()
+            .position(|i| db.string(i.gen_path) == gp)
+            .unwrap();
+        let c = db
+            .connections
+            .iter()
+            .find(|c| c.inst.idx() == i && c.child_port.idx() == 1)
+            .unwrap();
+        db.slices(c)
+            .iter()
+            .map(|x| db.string(db.nets[x.net.idx()].name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(gen_d("g[0].u_g[1]"), ["x_if[0].data"]);
+    assert_eq!(gen_d("g[1].u_g[0]"), ["x_if[1].data"]);
+    assert!(db.connection_flags.is_empty(), "{:?}", db.connection_flags);
+    // trace din[5] -> bus_if.data -> u_bus.d
+    let hier = b.design.resolve("ia_top").unwrap().hier;
+    let t = b
+        .design
+        .trace(&hier, net_id(&db, "din"), Some((5, 5)))
+        .unwrap();
+    let pins: Vec<String> = t
+        .loads
+        .iter()
+        .filter_map(|l| match &l.kind {
+            EndpointKind::InstancePin { inst, .. } if l.hier.insts.is_empty() => {
+                Some(db.string(db.instances[inst.idx()].name).to_owned())
+            }
+            _ => None,
+        })
+        .collect();
+    for want in ["u_bus", "u_g[0]", "u_g[1]"] {
+        assert!(pins.iter().any(|p| p == want), "{want}: {pins:?}");
+    }
+}
+
+/// T48: every element of an instance array is an instance `name[idx]` (declared range
+/// values, 2-D `name[i][j]`), gen_path per T1d, found by `Design::resolve`.
+#[test]
+fn iface_arrays_elements_named_and_resolved() {
+    if !have_slang() {
+        return;
+    }
+    let b = build_fixture(
+        &[
+            "iface_arrays/ia_if.sv",
+            "iface_arrays/ia_leaf.sv",
+            "iface_arrays/ia_top.sv",
+        ],
+        "ia_top",
+    );
+    let db = b.root_db();
+    let mut got: Vec<(String, String)> = db
+        .instances
+        .iter()
+        .map(|i| {
+            (
+                db.string(i.name).to_owned(),
+                db.string(i.gen_path).to_owned(),
+            )
+        })
+        .collect();
+    got.sort();
+    let want: Vec<(String, String)> = [
+        ("bus_if", ""),
+        ("grid_if[0][0]", ""),
+        ("grid_if[0][1]", ""),
+        ("grid_if[0][2]", ""),
+        ("grid_if[1][0]", ""),
+        ("grid_if[1][1]", ""),
+        ("grid_if[1][2]", ""),
+        ("o_if", ""),
+        ("u_bus", ""),
+        ("u_g[0]", "g[0].u_g[0]"),
+        ("u_g[0]", "g[1].u_g[0]"),
+        ("u_g[1]", "g[0].u_g[1]"),
+        ("u_g[1]", "g[1].u_g[1]"),
+        ("u_leaf[0]", ""),
+        ("u_leaf[1]", ""),
+        ("u_leaf[2]", ""),
+        ("x_if[0]", ""),
+        ("x_if[1]", ""),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    assert_eq!(got, want);
+    for p in [
+        "ia_top.x_if[1]",
+        "ia_top.x_if[0]",
+        "ia_top.grid_if[1][2]",
+        "ia_top.u_leaf[2]",
+        "ia_top.g[1].u_g[0]",
+    ] {
+        b.design.resolve(p).unwrap_or_else(|e| panic!("{p}: {e:?}"));
+    }
+    // element k of `u_leaf [0:2]` drives `dout[k]` (`dout [0:2]`: element 2 is the low byte)
+    assert_eq!(
+        conn(&b.design, &db, "u_leaf[2]", "q"),
+        vec![s("dout", 7, 0)]
+    );
+    assert_eq!(
+        conn(&b.design, &db, "u_leaf[0]", "q"),
+        vec![s("dout", 23, 16)]
+    );
+    for db in b.dbs() {
+        for i in &db.instances {
+            assert!(!db.string(i.name).is_empty(), "{}", db.def_name());
+        }
+    }
+}
 
 // ------------------------------------------------------------------ acceptance traces
 

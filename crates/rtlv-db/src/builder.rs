@@ -29,6 +29,7 @@ pub struct ModuleDbBuilder {
     const_ties: Vec<ConstTie>,
     references: Vec<Reference>,
     references_complete: bool,
+    iface_members: HashMap<(InstId, StrId), NetId>,
 }
 
 impl ModuleDbBuilder {
@@ -56,6 +57,7 @@ impl ModuleDbBuilder {
             const_ties: Vec::new(),
             references: Vec::new(),
             references_complete: false,
+            iface_members: HashMap::new(),
         };
         b.intern(""); // StrId(0) == ""
         b.def_name = b.intern(def_name);
@@ -151,6 +153,68 @@ impl ModuleDbBuilder {
             loc,
         });
         NetId(self.nets.len() as u32 - 1)
+    }
+
+    /// Net standing for member `member` (text as written after the instance, e.g.
+    /// `debug_req` or `s.f`) of the sibling interface instance `inst` (schema v8, ADR-0014).
+    /// Kind [`NetKind::IfaceMember`], name `<inst gen_path or name>.<member>`, width derived
+    /// from `ty` (see [`ModuleDbBuilder::type_width`]). Deduplicated per `(inst, member)`:
+    /// later calls return the first net unchanged (type and loc of the first use).
+    pub fn add_iface_member_net(
+        &mut self,
+        inst: InstId,
+        member: &str,
+        ty: TypeId,
+        loc: Loc,
+    ) -> NetId {
+        let width = self.type_width(ty);
+        self.add_iface_member_net_width(inst, member, ty, width, loc)
+    }
+
+    /// [`ModuleDbBuilder::add_iface_member_net`] with an explicit width.
+    pub fn add_iface_member_net_width(
+        &mut self,
+        inst: InstId,
+        member: &str,
+        ty: TypeId,
+        width: u32,
+        loc: Loc,
+    ) -> NetId {
+        assert!(inst.idx() < self.instances.len(), "instance must exist");
+        let member = self.intern(member);
+        if let Some(&n) = self.iface_members.get(&(inst, member)) {
+            return n;
+        }
+        let i = &self.instances[inst.idx()];
+        let base = if i.gen_path != StrId(0) {
+            i.gen_path
+        } else {
+            i.name
+        };
+        let name = format!(
+            "{}.{}",
+            self.strings[base.idx()],
+            self.strings[member.idx()]
+        );
+        let n = self.add_net(&name, ty, width, NetKind::IfaceMember { inst, member }, loc);
+        self.iface_members.insert((inst, member), n);
+        n
+    }
+
+    /// Bit width of a type: scalar width, packed struct `max(msb) + 1`, enum base width,
+    /// unpacked array `len * elem`, interface 1.
+    pub fn type_width(&self, ty: TypeId) -> u32 {
+        match &self.types[ty.idx()] {
+            TypeDef::Scalar { width, .. } => *width,
+            TypeDef::PackedStruct { fields } => fields
+                .iter()
+                .map(|f| f.msb.max(f.lsb) + 1)
+                .max()
+                .unwrap_or(0),
+            TypeDef::UnpackedArray { elem, len } => len.saturating_mul(self.type_width(*elem)),
+            TypeDef::Enum { base, .. } => self.type_width(*base),
+            TypeDef::Interface { .. } => 1,
+        }
     }
 
     pub fn add_port(

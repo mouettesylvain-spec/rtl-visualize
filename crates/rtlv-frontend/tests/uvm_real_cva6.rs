@@ -14,6 +14,8 @@
 //! slang reports ~140 errors (core-v-verif strictness), so the build is a live (partial)
 //! one, which keeps the testbench slang could elaborate.
 //!
+//! T48/T49: no empty instance name; `rvfi_csr_fflags_if[0]` members driven from `rvfi_if`.
+//!
 //! The filelists use `${VAR}`: this binary holds a single test that sets them for slang.
 use rtlv_db::*;
 use rtlv_frontend::*;
@@ -185,7 +187,49 @@ fn cva6_uvmt_testbench() {
     let r = b
         .build(&CancelToken::new())
         .unwrap_or_else(|f| panic!("cva6 live build failed: {f:?}"));
-    let tb = TbDb::open(r.testbench.expect("cva6 has a testbench")).unwrap();
+    // T48: instance array elements (`rvfi_instr_if[i]`, `rvfi_csr_<csr>_if[i]`) are named
+    let design = Design::open(&r.index_path).unwrap();
+    for m in &r.modules {
+        let Ok(db) = design.module(&m.key) else {
+            continue;
+        };
+        for i in &db.instances {
+            assert!(
+                !db.string(i.name).is_empty(),
+                "empty instance name in {} (gen_path {:?})",
+                m.def_name,
+                db.string(i.gen_path)
+            );
+        }
+    }
+    // T49 (ADR-0014): `rvfi_csr_fflags_if[0]` members are driven from `rvfi_if` members
+    {
+        let top = design.module(&r.roots[0].1).unwrap();
+        let id = |n: &str| {
+            top.nets
+                .iter()
+                .position(|x| top.string(x.name) == n)
+                .unwrap_or_else(|| panic!("no net {n}"))
+        };
+        let rdata = id("rvfi_csr_fflags_if[0].rvfi_csr_rdata");
+        assert!(matches!(top.nets[rdata].kind, NetKind::IfaceMember { .. }));
+        let srcs: Vec<&str> = top
+            .flow_edges
+            .iter()
+            .filter(|f| f.dst.net.idx() == rdata)
+            .map(|f| top.string(top.nets[f.src.net.idx()].name))
+            .collect();
+        assert!(srcs.iter().any(|s| s.starts_with("rvfi_if.")), "{srcs:?}");
+        for s in &srcs {
+            let n = &top.nets[id(s)];
+            assert!(matches!(n.kind, NetKind::IfaceMember { .. }), "{s}");
+        }
+    }
+    for p in ["rvfi_instr_if[0]", "rvfi_csr_if[0]"] {
+        let p = format!("{}.{p}", r.roots[0].0);
+        design.resolve(&p).unwrap_or_else(|e| panic!("{p}: {e:?}"));
+    }
+    let tb = TbDb::open(r.testbench.clone().expect("cva6 has a testbench")).unwrap();
     let test = tb.default_test().expect("a test").to_owned();
     let tree = resolve_testbench(&tb, &test).unwrap();
     let dump = tree.dump();
