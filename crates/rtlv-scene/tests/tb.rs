@@ -967,3 +967,188 @@ fn focus_port_connected_to_a_child_is_one_wired_tag() {
     assert!(wires.contains(&("err_fifo:put_ap".into(), "<out>:fwd_ap".into())));
     assert_eq!(wires.len(), 2, "the outside connection is not drawn here");
 }
+
+fn tport(name: &str, family: PortFamily, role: PortRole) -> TreePort {
+    TreePort {
+        name: name.into(),
+        family,
+        role,
+        item_type: "apb_item".into(),
+        builtin: false,
+        presence: None,
+    }
+}
+
+fn tedge(p: &str, q: &str, family: PortFamily, flow: Flow) -> TreeEdge {
+    TreeEdge {
+        port: p.into(),
+        provider: q.into(),
+        port_node: None,
+        provider_node: None,
+        family,
+        flow,
+        status: NodeStatus::Certain,
+        loc: None,
+        presence: None,
+    }
+}
+
+/// T40b: the focus's own `ap` and the parent's own `ap` (a connection leaving the focus) are two
+/// tags with distinct keys, each wired to its own child pin, and the keys are stable.
+#[test]
+fn own_port_tag_and_outside_tag_with_equal_labels_stay_apart() {
+    let mut t = (*tree("base_test", Some(2))).clone();
+    let sb_path = format!("{ENV}.sb");
+    let sb = t.node_index(&sb_path).unwrap();
+    let env = t.node_index(ENV).unwrap();
+    let ana = PortFamily::Analysis;
+    t.nodes[sb].ports.push(tport("ap", ana, PortRole::Port));
+    t.nodes[env].ports.push(tport("ap", ana, PortRole::Port));
+    let mut fifo = t.nodes[sb].clone();
+    fifo.name = "fifo".into();
+    fifo.path = format!("{sb_path}.fifo");
+    fifo.parent = Some(sb);
+    fifo.kind = ComponentKind::Fifo;
+    fifo.ports = vec![
+        tport("put_ap", ana, PortRole::Port),
+        tport("up_ap", ana, PortRole::Port),
+    ];
+    t.nodes.push(fifo);
+    t.edges.extend([
+        // sb.fifo.put_ap -> sb.ap (own port of the focus)
+        tedge(
+            &format!("{sb_path}.fifo.put_ap"),
+            &format!("{sb_path}.ap"),
+            ana,
+            Flow::Forward,
+        ),
+        // sb.fifo.up_ap -> env.ap (the parent's own port: label `ap` seen from sb)
+        tedge(
+            &format!("{sb_path}.fifo.up_ap"),
+            &format!("{ENV}.ap"),
+            ana,
+            Flow::Forward,
+        ),
+    ]);
+    let t = Arc::new(t);
+    let s = builder(&t).build_scene(&sb_path).unwrap();
+    let tags: Vec<(Id, Vec<String>)> = (1..)
+        .map(Id)
+        .map_while(|id| s.target(id).map(|x| (id, x)))
+        .filter_map(|(id, x)| match x {
+            TbTarget::Tag { label, ports, .. } if label == "ap" => Some((id, ports.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tags.len(), 2, "two `ap` tags drawn: {tags:?}");
+    let ports: BTreeSet<Vec<String>> = tags.iter().map(|t| t.1.clone()).collect();
+    assert!(ports.contains(&vec![format!("{sb_path}.ap")]), "{ports:?}");
+    assert!(ports.contains(&vec![format!("{ENV}.ap")]), "{ports:?}");
+    let sc = &s.render_scene;
+    assert_ne!(sc.key_of(tags[0].0.0), sc.key_of(tags[1].0.0));
+    let wires: BTreeSet<(String, String)> = s.wires().into_iter().map(|w| (w.src, w.dst)).collect();
+    assert!(
+        wires.contains(&("fifo:put_ap".into(), "<out>:ap".into())),
+        "{wires:?}"
+    );
+    assert!(
+        wires.contains(&("fifo:up_ap".into(), "<out>:^ap".into())),
+        "{wires:?}"
+    );
+    assert_eq!(wires.len(), 2);
+    let keys: Vec<u64> = sc.items.iter().map(|i| i.key).filter(|k| *k != 0).collect();
+    assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len());
+    // stable across rebuilds (fresh builder): same item keys, same movable keys
+    let s2 = builder(&t).build_scene(&sb_path).unwrap();
+    let keys2: Vec<u64> = s2
+        .render_scene
+        .items
+        .iter()
+        .map(|i| i.key)
+        .filter(|k| *k != 0)
+        .collect();
+    assert_eq!(keys, keys2);
+    let mk = |s: &TbScene| s.movable().iter().map(|m| m.0.clone()).collect::<Vec<_>>();
+    assert_eq!(mk(&s), mk(&s2));
+    assert!(mk(&s).contains(&"<out>:ap".to_string()) && mk(&s).contains(&"<out>:^ap".to_string()));
+    // a new connection to the parent's `ap` marks that tag's wire, never the focus's own `ap`
+    let own = tags
+        .iter()
+        .find(|x| x.1 == vec![format!("{sb_path}.ap")])
+        .map(|x| sc.key_of(x.0.0))
+        .unwrap();
+    let mut t3 = (*t).clone();
+    t3.edges.push(tedge(
+        &format!("{sb_path}.fifo.put_ap"),
+        &format!("{ENV}.ap"),
+        ana,
+        Flow::Forward,
+    ));
+    let t3 = Arc::new(t3);
+    let s3 = builder(&t3).build_scene(&sb_path).unwrap();
+    let ch = s3
+        .mark_changes(&diff_tree(&t, &t3))
+        .expect("a change is marked");
+    let marked: Vec<u64> = ch
+        .added
+        .iter()
+        .chain(&ch.changed)
+        .map(|id| s3.render_scene.key_of(id.0))
+        .collect();
+    assert!(!ch.added.is_empty(), "{ch:?}");
+    assert!(!marked.contains(&own), "own `ap` tag marked: {ch:?}");
+}
+
+/// T40b: children are laid out in natural name order (`agt_2` before `agt_10`) whatever the
+/// tree order, and pin rows sort the same way.
+#[test]
+fn children_and_pins_in_natural_order() {
+    let mut t = (*tree("base_test", Some(2))).clone();
+    let env = t.node_index(ENV).unwrap();
+    let mut pool = t.nodes[env].clone();
+    pool.name = "pool".into();
+    pool.path = format!("{ENV}.pool");
+    pool.parent = Some(env);
+    pool.ports.clear();
+    let pi = t.nodes.len();
+    t.nodes.push(pool);
+    for name in ["agt_10", "agt_2", "agt_1"] {
+        let mut a = t.nodes[pi].clone();
+        a.name = name.into();
+        a.path = format!("{ENV}.pool.{name}");
+        a.parent = Some(pi);
+        a.kind = ComponentKind::Agent;
+        if name == "agt_1" {
+            a.ports = vec![
+                tport("ap_10", PortFamily::Analysis, PortRole::Port),
+                tport("ap_2", PortFamily::Analysis, PortRole::Port),
+            ];
+        }
+        t.nodes.push(a);
+    }
+    let t = Arc::new(t);
+    let path = format!("{ENV}.pool");
+    let s = builder(&t).build_scene(&path).unwrap();
+    let at = |n: &str| box_rect(&s, &format!("{path}.{n}"));
+    let (a1, a2, a10) = (at("agt_1"), at("agt_2"), at("agt_10"));
+    let before = |p: [f32; 4], q: [f32; 4]| (p[1], p[0]) < (q[1], q[0]);
+    assert!(before(a1, a2) && before(a2, a10), "{a1:?} {a2:?} {a10:?}");
+    let pin = |label: &str| {
+        (1..)
+            .map(Id)
+            .map_while(|id| s.target(id).map(|x| (id, x)))
+            .find_map(|(id, x)| match x {
+                TbTarget::Pin { label: l, .. } if l == label => Some(id),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (p2, p10) = (
+        pin_xy(&s.render_scene, pin("ap_2")),
+        pin_xy(&s.render_scene, pin("ap_10")),
+    );
+    assert!(p2[1] < p10[1], "ap_2 row above ap_10: {p2:?} {p10:?}");
+    // deterministic
+    let s2 = builder(&t).build_scene(&path).unwrap();
+    assert_eq!(placement(&s), placement(&s2));
+}

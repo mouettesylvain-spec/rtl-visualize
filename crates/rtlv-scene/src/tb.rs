@@ -76,7 +76,8 @@ pub enum TbTarget {
 /// One wire of a testbench scene (tests, status line).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TbWire {
-    /// `box:pin` or `<in>:label` / `<out>:label` for tags; data flows from `src` to `dst`.
+    /// `box:pin` or `<in>:label` / `<out>:label` for tags (`<in>:^label` for a port of an
+    /// ancestor, apart from the focus's own port `label`); data flows from `src` to `dst`.
     pub src: String,
     pub dst: String,
     pub family: PortFamily,
@@ -364,7 +365,8 @@ struct Graph {
     nodes: Vec<NodeDef>,
     /// `(node, label, out)` -> pin index
     pin_at: HashMap<(u32, String, bool), u32>,
-    /// `(label, input)` -> node index
+    /// `(key label, input)` -> node index; key label = label for the focus's own ports and
+    /// outside paths with a `.`, `^label` for an ancestor's own port (never merges with ours)
     tag_at: HashMap<(String, bool), u32>,
     /// own port name of the focus -> its one tag node (whatever the side the first wire gave it)
     own_tag: HashMap<String, u32>,
@@ -397,14 +399,15 @@ impl Graph {
             })
     }
 
-    fn tag(&mut self, label: &str, input: bool) -> u32 {
+    /// Tag node for `label`, keyed by `key` (see `tag_at`).
+    fn tag(&mut self, key: &str, label: &str, input: bool) -> u32 {
         let nodes = &mut self.nodes;
         *self
             .tag_at
-            .entry((label.to_string(), input))
+            .entry((key.to_string(), input))
             .or_insert_with(|| {
                 nodes.push(NodeDef {
-                    name: format!("{}:{label}", if input { "<in>" } else { "<out>" }),
+                    name: format!("{}:{key}", if input { "<in>" } else { "<out>" }),
                     text: label.to_string(),
                     body: Body::Tag { input },
                     pins: vec![PinDef {
@@ -440,13 +443,14 @@ impl Graph {
             End::Own(l) => match self.own_tag.get(l) {
                 Some(&t) => (t, 0),
                 None => {
-                    let t = self.tag(l, out);
+                    let t = self.tag(l, l, out);
                     self.own_tag.insert(l.clone(), t);
                     (t, 0)
                 }
             },
             // a source outside the focus is a tag on the left (its pin points inwards)
-            End::Outside(l) => (self.tag(l, out), 0),
+            // (an ancestor's own port has no `.`: its key is `^label`, apart from ours)
+            End::Outside(l) => (self.tag(&outside_key(l), l, out), 0),
             End::Lost => return None,
         };
         let p = &mut self.nodes[n as usize].pins[i as usize];
@@ -459,16 +463,65 @@ impl Graph {
     }
 }
 
+/// Name order with digit runs compared by value: `agt_2` < `agt_10`; total and deterministic
+/// (equal values with different zero padding, e.g. `a01` / `a1`, fall back to plain order).
+pub(crate) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    while i < x.len() && j < y.len() {
+        if x[i].is_ascii_digit() && y[j].is_ascii_digit() {
+            let run = |s: &[u8], mut k: usize| {
+                while k < s.len() && s[k] == b'0' {
+                    k += 1;
+                }
+                let st = k;
+                while k < s.len() && s[k].is_ascii_digit() {
+                    k += 1;
+                }
+                (st, k)
+            };
+            let ((xs, xe), (ys, ye)) = (run(x, i), run(y, j));
+            let o = (xe - xs)
+                .cmp(&(ye - ys))
+                .then_with(|| x[xs..xe].cmp(&y[ys..ye]));
+            if o != Ordering::Equal {
+                return o;
+            }
+            (i, j) = (xe, ye);
+        } else {
+            if x[i] != y[j] {
+                return x[i].cmp(&y[j]);
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    (x.len() - i).cmp(&(y.len() - j)).then_with(|| a.cmp(b))
+}
+
+/// Tag key of a label outside the focus: an ancestor's own port (no `.`) would otherwise share
+/// the key of the focus's port of the same name.
+fn outside_key(label: &str) -> String {
+    if label.contains('.') {
+        label.to_string()
+    } else {
+        format!("^{label}")
+    }
+}
+
 fn compute(
     tree: &ComponentTree,
     focus: usize,
     opts: &LayoutOptions,
     hint: Option<&LayoutHint>,
 ) -> TbLayout {
-    let kids: Vec<usize> = tree
+    let mut kids: Vec<usize> = tree
         .children(focus)
         .filter(|&k| drawn(tree.nodes[k].presence))
         .collect();
+    // initial layout order (and ties): by name, numbers by value (`agt_2` before `agt_10`)
+    kids.sort_by(|&a, &b| natural_cmp(&tree.nodes[a].name, &tree.nodes[b].name).then(a.cmp(&b)));
     let mut nodes: Vec<NodeDef> = Vec::new();
     let mut box_of: HashMap<usize, u32> = HashMap::new();
     for &k in &kids {
@@ -578,10 +631,10 @@ fn compute(
         let path = format!("{}.{}", tree.nodes[focus].path, p.name);
         // already a (wired) tag: its side follows the wire's data flow, e.g. a get port fed
         // by a child fifo is an `<out>` tag although the port itself is a data input
-        if g.own_tag.contains_key(&p.name) || g.tag_at.contains_key(&(p.name.clone(), input)) {
+        if g.own_tag.contains_key(&p.name) {
             continue;
         }
-        let t = g.tag(&p.name, input);
+        let t = g.tag(&p.name, &p.name, input);
         let pin = &mut g.nodes[t as usize].pins[0];
         pin.family = Some(p.family);
         pin.wired = false;
@@ -600,7 +653,9 @@ fn compute(
                 .collect();
             v.sort_by(|&a, &b| {
                 let (a, b) = (&n.pins[a as usize], &n.pins[b as usize]);
-                (a.lifted, &a.label).cmp(&(b.lifted, &b.label))
+                a.lifted
+                    .cmp(&b.lifted)
+                    .then_with(|| natural_cmp(&a.label, &b.label))
             });
             v
         };
@@ -935,7 +990,7 @@ impl TbSceneBuilder {
             };
             hits.push((rank, &n.path));
         }
-        hits.sort();
+        hits.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| natural_cmp(a.1, b.1)));
         hits.into_iter()
             .take(limit)
             .map(|h| h.1.to_string())
@@ -1706,7 +1761,6 @@ fn emit(
             }
             Body::Tag { input } => {
                 let p = &n.pins[0];
-                let side = if *input { "<in>" } else { "<out>" };
                 let id = em.item(
                     ItemKind::Port,
                     &n.text,
@@ -1715,7 +1769,7 @@ fn emit(
                         ports: p.ports.clone(),
                         input: *input,
                     },
-                    key(&["P", &format!("{}:{side}:{}", f.path, n.text)]),
+                    key(&["P", &format!("{}:{}", f.path, n.name)]),
                 );
                 out.node_ids[ni] = None;
                 out.pin_ids.insert((ni as u32, 0), id);
@@ -1824,5 +1878,25 @@ fn emit(
         positions,
         movable,
         drag,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::natural_cmp;
+
+    #[test]
+    fn natural_order() {
+        let mut v = vec![
+            "agt_10", "agt_2", "agt_1", "agt", "b", "agt_02", "agt_2x", "Agt_3",
+        ];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(
+            v,
+            [
+                "Agt_3", "agt", "agt_1", "agt_02", "agt_2", "agt_2x", "agt_10", "b"
+            ]
+        );
+        assert_eq!(natural_cmp("x", "x"), std::cmp::Ordering::Equal);
     }
 }

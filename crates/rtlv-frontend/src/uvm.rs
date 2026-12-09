@@ -47,6 +47,10 @@ const OTHER_UVM_COMPONENTS: &[&str] = &[
 /// Deepest base chain followed.
 const MAX_CHAIN: usize = 64;
 
+/// Deepest chain of helper-method calls followed from a phase method (ADR-0013, amended
+/// after the ibex/CVA6 trial).
+const MAX_HELPER_DEPTH: usize = 8;
+
 /// The testbench of a parsed design, or `None` when it has no UVM component class.
 pub fn extract_testbench(ast: &AstJson) -> Option<TbDb> {
     let mut x = Extractor::new(ast);
@@ -156,6 +160,28 @@ enum Phase {
     Module,
 }
 
+impl Phase {
+    /// The method a phase is read from.
+    fn method_name(self) -> &'static str {
+        match self {
+            Phase::New => "new",
+            Phase::Build => "build_phase",
+            Phase::Connect => "connect_phase",
+            Phase::Module => "",
+        }
+    }
+}
+
+/// The `Subroutine` of a class member: itself, or the out-of-class definition of an
+/// `extern` prototype (slang nests it under the prototype's `subroutine`).
+fn method_node(m: &Member) -> Option<&Member> {
+    match m.kind.as_str() {
+        "Subroutine" => Some(m),
+        "MethodPrototype" => m.extra.iter().find(|s| s.kind == "Subroutine"),
+        _ => None,
+    }
+}
+
 /// Where the found items go.
 #[derive(Clone, Copy)]
 enum Owner<'a> {
@@ -177,6 +203,46 @@ struct Extractor<'a> {
     objects: HashSet<String>,
     /// `super.<phase>` seen in the method being scanned.
     calls_super: bool,
+    /// Every class as declared (filled by `classes`).
+    cls: Vec<Class<'a>>,
+    /// User base class of each class.
+    user_base: Vec<Option<usize>>,
+    /// Methods of the user classes by symbol address: (class, `Subroutine` node).
+    methods: HashMap<u64, (usize, &'a Member)>,
+    /// `typedef` targets by symbol address, and by name (`name`, `pkg::name`).
+    aliases: HashMap<u64, String>,
+    alias_names: HashMap<String, String>,
+    /// Whether build/connect phase of a class has been recorded as present.
+    present: Vec<[bool; 2]>,
+    /// Scan state: class whose phase is being extracted (virtual dispatch from it), whether
+    /// helper calls are followed (flattened phase), methods on the call stack, and whether
+    /// the flattened phase reached the UVM base's phase method.
+    target: usize,
+    follow: bool,
+    stack: Vec<u64>,
+    reached_uvm: bool,
+    /// Items recorded so far (children, overrides, config sets/gets).
+    emitted: usize,
+}
+
+/// A call to one of the extracted class's own methods.
+#[derive(Clone, Copy)]
+struct Helper<'a> {
+    method: &'a Member,
+    /// The call is `super.<phase>` / `super.new` (the method's own chain, not a helper).
+    phase_super: bool,
+    /// Resolved by name from the extracted class (virtual dispatch): the address of the
+    /// method it resolved to.
+    dispatched: Option<u64>,
+}
+
+/// What a dry walk of a phase finds.
+#[derive(Default)]
+struct Probe {
+    /// A helper that may record something was followed.
+    helper_seen: bool,
+    /// Helper names resolved by virtual dispatch, with the address they resolved to.
+    dispatch: Vec<(String, u64)>,
 }
 
 fn unaddr(s: &str) -> &str {
@@ -390,6 +456,17 @@ impl<'a> Extractor<'a> {
             components: HashSet::new(),
             objects: HashSet::new(),
             calls_super: false,
+            cls: Vec::new(),
+            user_base: Vec::new(),
+            methods: HashMap::new(),
+            aliases: HashMap::new(),
+            alias_names: HashMap::new(),
+            present: Vec::new(),
+            target: 0,
+            follow: false,
+            stack: Vec::new(),
+            reached_uvm: false,
+            emitted: 0,
         }
     }
 
@@ -460,6 +537,98 @@ impl<'a> Extractor<'a> {
     }
 
     // ---------------------------------------------------------------- classes
+
+    /// `typedef`s of the compilation units, packages and classes.
+    fn collect_aliases(&mut self) {
+        fn scope(x: &mut Extractor<'_>, members: &[Member], package: &str, depth: u32) {
+            if depth > 4 {
+                return;
+            }
+            for m in members {
+                match m.kind.as_str() {
+                    "TypeAlias" => {
+                        if let Some(t) = m.target.as_deref().filter(|t| !t.is_empty()) {
+                            if let Some(a) = m.addr {
+                                x.aliases.insert(a, t.to_owned());
+                            }
+                            if m.name != "type_id" {
+                                x.alias_names.insert(m.name.clone(), t.to_owned());
+                                if !package.is_empty() {
+                                    x.alias_names
+                                        .insert(format!("{package}::{}", m.name), t.to_owned());
+                                }
+                            }
+                        }
+                    }
+                    "Package" => scope(x, &m.members, &m.name, depth + 1),
+                    "ClassType" => scope(x, &m.members, "", depth + 1),
+                    "GenericClassDef" => {
+                        for c in m.extra.iter().filter(|c| c.kind == "ClassType") {
+                            scope(x, &c.members, "", depth + 1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let ast = self.ast;
+        for cu in ast
+            .design
+            .members
+            .iter()
+            .filter(|m| m.kind == "CompilationUnit")
+        {
+            scope(self, &cu.members, "", 0);
+        }
+    }
+
+    /// A type text with `typedef`s replaced by their targets (`<addr> pkg::alias$[0:1]` ->
+    /// `<addr> uvm_sequencer#(..)$[0:1]`), as slang prints it otherwise.
+    fn resolve_alias(&self, raw: &str) -> (String, bool) {
+        let mut cur = raw.trim().to_owned();
+        let mut changed = false;
+        for _ in 0..16 {
+            let Some(t) = sym_addr(Some(&cur)).and_then(|a| self.aliases.get(&a)) else {
+                break;
+            };
+            let rest = unaddr(&cur);
+            let suffix = rest.find('$').map(|i| &rest[i..]).unwrap_or_default();
+            cur = format!("{t}{suffix}");
+            changed = true;
+        }
+        (cur, changed)
+    }
+
+    /// A class type text: `typedef`s resolved, addresses removed; a resolved alias of a UVM
+    /// specialization also loses the default arguments slang prints (`uvm_sequencer#(T)`).
+    fn class_type(&self, raw: &str) -> String {
+        let (t, alias) = self.resolve_alias(raw);
+        if alias {
+            let (head, suffix) = match t.find('$') {
+                Some(i) => t.split_at(i),
+                None => (t.as_str(), ""),
+            };
+            format!("{}{}", clean_base(head), clean_type(suffix))
+        } else {
+            clean_type(&t)
+        }
+    }
+
+    /// A class named in source text, `typedef`s resolved by name.
+    fn named_class(&self, name: &str) -> String {
+        let mut cur = name.trim().to_owned();
+        for _ in 0..16 {
+            match self
+                .alias_names
+                .get(&cur)
+                .or_else(|| self.alias_names.get(unpackaged(&cur)))
+            {
+                Some(t) => cur = clean_base(t),
+                None => break,
+            }
+        }
+        cur
+    }
 
     fn collect(&mut self) -> Vec<Class<'a>> {
         let ast = self.ast;
@@ -540,11 +709,15 @@ impl<'a> Extractor<'a> {
             name,
             package: package.to_owned(),
             specialization,
-            base: m.base_class.as_deref().map(clean_base),
+            base: m
+                .base_class
+                .as_deref()
+                .map(|b| clean_base(&self.resolve_alias(b).0)),
         }
     }
 
     fn classes(&mut self) {
+        self.collect_aliases();
         let classes = self.collect();
         let mut by_name: HashMap<&str, usize> = HashMap::new();
         let mut by_plain: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -561,6 +734,11 @@ impl<'a> Extractor<'a> {
                 _ => None,
             }
         };
+        let user_base: Vec<Option<usize>> = classes
+            .iter()
+            .enumerate()
+            .map(|(i, c)| c.base.as_deref().and_then(user).filter(|&j| j != i))
+            .collect();
         let mut found_all = Vec::new();
         for (i, c) in classes.iter().enumerate() {
             // base chain up to the first UVM class
@@ -611,19 +789,81 @@ impl<'a> Extractor<'a> {
             .map(|c| c.name.clone())
             .filter(|n| !self.components.contains(n))
             .collect();
+        for (i, c) in classes.iter().enumerate() {
+            for m in &c.node.members {
+                if let Some(s) = method_node(m)
+                    && let Some(a) = s.addr
+                {
+                    self.methods.insert(a, (i, s));
+                }
+            }
+        }
+        self.present = vec![[false; 2]; classes.len()];
+        self.user_base = user_base;
+        self.cls = classes;
+        // declarations in source order, phases base classes first (a flattened phase
+        // needs to know whether a base class records its own)
+        let mut ids: Vec<(usize, TbClassId)> = Vec::new();
         for (i, chain, kind, uvm_base) in found_all {
-            self.component(&classes[i], &chain, kind, &uvm_base);
+            let id = self.component(i, &chain, kind, &uvm_base);
+            ids.push((i, id));
+        }
+        ids.sort_by_key(|&(i, _)| self.ancestors(i).count());
+        for (i, id) in ids {
+            self.phases(i, id);
         }
     }
 
-    fn component(&mut self, c: &Class<'a>, chain: &[String], kind: ComponentKind, uvm_base: &str) {
-        let loc = self.loc_sym(c.node);
+    /// The class and its user base classes, nearest first.
+    fn ancestors(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        let mut cur = Some(i);
+        let mut n = 0;
+        std::iter::from_fn(move || {
+            let c = cur?;
+            n += 1;
+            cur = if n > MAX_CHAIN {
+                None
+            } else {
+                self.user_base.get(c).copied().flatten()
+            };
+            Some(c)
+        })
+    }
+
+    /// The class's own method `name` (with a body), out-of-class `extern` definitions too.
+    fn own_method(&self, ci: usize, name: &str) -> Option<&'a Member> {
+        let node: &'a Member = self.cls.get(ci)?.node;
+        node.members
+            .iter()
+            .filter(|m| m.name == name)
+            .find_map(method_node)
+    }
+
+    /// Method `name` as seen from class `ci`: its own, else the nearest base's.
+    fn lookup(&self, ci: usize, name: &str) -> Option<(usize, &'a Member)> {
+        self.ancestors(ci)
+            .find_map(|c| self.own_method(c, name).map(|m| (c, m)))
+    }
+
+    fn component(
+        &mut self,
+        ci: usize,
+        chain: &[String],
+        kind: ComponentKind,
+        uvm_base: &str,
+    ) -> TbClassId {
+        let c: &Class<'a> = &self.cls[ci];
+        let (node, name, package, spec) = (
+            c.node,
+            c.name.clone(),
+            c.package.clone(),
+            c.specialization.clone(),
+        );
+        let loc = self.loc_sym(node);
         let bases: Vec<&str> = chain.iter().map(String::as_str).collect();
-        let id = self
-            .b
-            .add_class(&c.name, &c.package, &c.specialization, &bases, kind, loc);
+        let id = self.b.add_class(&name, &package, &spec, &bases, kind, loc);
         self.added += 1;
-        if c.node.is_abstract {
+        if node.is_abstract {
             self.b.set_abstract(id, true);
         }
 
@@ -660,8 +900,8 @@ impl<'a> Extractor<'a> {
             _ => {}
         }
         // declared ports
-        for p in c.node.members.iter().filter(|p| p.kind == "ClassProperty") {
-            let ty = clean_type(p.ty.as_deref().unwrap_or_default());
+        for p in node.members.iter().filter(|p| p.kind == "ClassProperty") {
+            let ty = self.class_type(p.ty.as_deref().unwrap_or_default());
             let pl = plain(&ty);
             if !is_tlm_type(pl) {
                 continue;
@@ -678,33 +918,232 @@ impl<'a> Extractor<'a> {
             };
             self.b.add_port(id, &p.name, family, role, &item, false);
         }
+        id
+    }
 
-        let method = |n: &str| {
-            c.node
-                .members
-                .iter()
-                .find(|m| m.kind == "Subroutine" && m.name == n)
-        };
-        if let Some(m) = method("new") {
-            self.method(id, m, Phase::New);
-        }
-        if let Some(m) = method("build_phase") {
-            let s = self.method(id, m, Phase::Build);
-            self.b.set_build_phase(id, s);
-        }
-        if let Some(m) = method("connect_phase") {
-            let s = self.method(id, m, Phase::Connect);
-            self.b.set_connect_phase(id, s);
+    /// Children, connections, overrides and config calls of `new`, `build_phase` and
+    /// `connect_phase`. A phase that calls the class's own helper methods is flattened
+    /// (helpers followed with virtual dispatch from this class, user `super` phases
+    /// inlined); otherwise each method is recorded as written.
+    fn phases(&mut self, ci: usize, id: TbClassId) {
+        self.target = ci;
+        let own_new = self.own_method(ci, "new");
+        // the constructor that runs (a flattened build_phase includes its items)
+        let eff_new = self.lookup(ci, "new").map(|(_, m)| m);
+        for (k, ph) in [(0usize, Phase::Build), (1, Phase::Connect)] {
+            let pname = ph.method_name();
+            let own = self.own_method(ci, pname);
+            let eff = self.lookup(ci, pname);
+            let new_root = if ph == Phase::Build { own_new } else { None };
+            if self.needs_flatten(ci, new_root, own.is_some(), eff, ph) {
+                self.follow = true;
+                self.reached_uvm = eff.is_none();
+                if ph == Phase::Build
+                    && let Some(n) = eff_new
+                {
+                    self.scan_root(id, n, Phase::New);
+                }
+                if let Some((_, m)) = eff {
+                    self.scan_root(id, m, ph);
+                }
+                self.follow = false;
+                let base_present = self.ancestors(ci).skip(1).any(|b| self.present[b][k]);
+                let sup = self.reached_uvm && !base_present;
+                match ph {
+                    Phase::Build => self.b.set_build_phase(id, sup),
+                    _ => self.b.set_connect_phase(id, sup),
+                };
+                self.present[ci][k] = true;
+                continue;
+            }
+            let before = self.emitted;
+            if let Some(n) = new_root {
+                self.scan_root(id, n, Phase::New);
+            }
+            let new_items = self.emitted > before;
+            if let Some(m) = own {
+                let s = self.scan_root(id, m, ph);
+                match ph {
+                    Phase::Build => self.b.set_build_phase(id, s),
+                    _ => self.b.set_connect_phase(id, s),
+                };
+                self.present[ci][k] = true;
+            } else if new_items {
+                // children made in `new` of a class without build_phase: its build is the
+                // inherited one plus them (ibex `addr_ph_port` fifo of a sequencer)
+                self.b.set_build_phase(id, true);
+                self.present[ci][k] = true;
+            }
         }
     }
 
     /// Scan one method; returns whether it calls `super.<method>`.
-    fn method(&mut self, id: TbClassId, m: &Member, phase: Phase) -> bool {
+    fn scan_root(&mut self, id: TbClassId, m: &Member, phase: Phase) -> bool {
         self.calls_super = false;
+        self.stack.clear();
+        self.stack.extend(m.addr);
         if let Some(body) = m.body_node() {
             self.stmt(Owner::Class(id), body, &Ctx::top(), phase);
         }
+        self.stack.clear();
         self.calls_super
+    }
+
+    /// Whether the phase of class `ci` must be recorded flattened: its own phase (or its
+    /// constructor) follows a helper call that may record something, or the inherited
+    /// phase calls a helper that dispatches differently from this class.
+    fn needs_flatten(
+        &mut self,
+        ci: usize,
+        new_root: Option<&'a Member>,
+        own: bool,
+        eff: Option<(usize, &'a Member)>,
+        ph: Phase,
+    ) -> bool {
+        let mut pr = Probe::default();
+        if let Some(n) = new_root {
+            self.probe(ci, n, Phase::New, &mut pr, &mut Vec::new());
+        }
+        let new_helpers = pr.helper_seen;
+        if let Some((_, m)) = eff {
+            self.probe(ci, m, ph, &mut pr, &mut Vec::new());
+        }
+        match eff {
+            None => new_helpers,
+            Some(_) if own => pr.helper_seen,
+            // inherited phase: recorded again only where this class changes what it does
+            Some((owner, _)) => {
+                new_helpers
+                    || pr
+                        .dispatch
+                        .iter()
+                        .any(|(n, a)| self.lookup(owner, n).and_then(|m| m.1.addr) != Some(*a))
+            }
+        }
+    }
+
+    /// Dry walk of a method for helper calls (followed as the extraction would); returns
+    /// whether the method, helpers included, may record anything (creates, connects,
+    /// overrides, config calls). Helpers that cannot are not counted.
+    fn probe(
+        &mut self,
+        target: usize,
+        m: &'a Member,
+        ph: Phase,
+        pr: &mut Probe,
+        stack: &mut Vec<u64>,
+    ) -> bool {
+        if stack.len() > MAX_HELPER_DEPTH || m.addr.is_some_and(|a| stack.contains(&a)) {
+            return true;
+        }
+        stack.extend(m.addr);
+        let mut relevant = false;
+        let mut todo: Vec<&'a Member> = m.body_node().into_iter().collect();
+        while let Some(n) = todo.pop() {
+            if n.kind == "Call" {
+                if let Some(h) = self.helper(n, target, ph) {
+                    let r = self.probe(target, h.method, ph, pr, stack);
+                    relevant |= r;
+                    pr.helper_seen |= r && !h.phase_super;
+                    if let Some(a) = h.dispatched {
+                        pr.dispatch.push((call_name(n).to_owned(), a));
+                    }
+                    continue;
+                }
+                let name = call_name(n);
+                relevant |= matches!(name, "create" | "connect" | "set" | "get" | "new")
+                    || is_override(name);
+            }
+            relevant |= n.kind == "NewClass";
+            todo.extend(kids(n));
+        }
+        stack.pop();
+        relevant
+    }
+
+    /// A call to the extracted class's own method: `m()`, `this.m()`, `super.m()`,
+    /// `super.<phase>`/`super.new` into a user base class. `None` for anything else.
+    fn helper(&mut self, e: &Member, target: usize, ph: Phase) -> Option<Helper<'a>> {
+        let addr = sym_addr(e.subroutine.as_deref())?;
+        let &(owner, method) = self.methods.get(&addr)?;
+        if this_class(e).is_some_and(|t| !is_this(t)) {
+            return None;
+        }
+        if !self.ancestors(target).any(|a| a == owner) {
+            return None;
+        }
+        let name = call_name(e);
+        let phase_super = name == ph.method_name() || name == "new";
+        let is_super = phase_super || self.text(e).starts_with("super");
+        if name == "new" && !is_super {
+            return None;
+        }
+        if is_super {
+            return Some(Helper {
+                method,
+                phase_super,
+                dispatched: None,
+            });
+        }
+        let (_, m) = self.lookup(target, name).unwrap_or((owner, method));
+        Some(Helper {
+            method: m,
+            phase_super: false,
+            dispatched: Some(m.addr.unwrap_or(addr)),
+        })
+    }
+
+    /// Follow a helper call (flattened phase): its body is scanned in the caller's context.
+    fn follow_call(&mut self, id: TbClassId, e: &Member, m: &Member, ctx: &Ctx, ph: Phase) {
+        let name = call_name(e).to_owned();
+        let addr = m.addr.unwrap_or(0);
+        if self.stack.contains(&addr) {
+            let (t, loc) = (self.text(e), self.loc_expr(e));
+            let msg = format!("recursive call to `{name}` not followed: {t}");
+            self.b.add_diagnostic(&msg, loc);
+            return;
+        }
+        if self.stack.len() > MAX_HELPER_DEPTH {
+            let (t, loc) = (self.text(e), self.loc_expr(e));
+            let msg = format!(
+                "helper calls nested deeper than {MAX_HELPER_DEPTH}; `{name}` not followed: {t}"
+            );
+            self.b.add_diagnostic(&msg, loc);
+            return;
+        }
+        self.stack.push(addr);
+        if let Some(b) = m.body_node() {
+            self.stmt(Owner::Class(id), b, ctx, ph);
+        }
+        self.stack.pop();
+    }
+
+    /// A method of another component that creates or connects components (not followed).
+    fn other_component_method(&self, e: &Member) -> Option<&'a Member> {
+        let t = this_class(e)?;
+        if is_this(t) {
+            return None;
+        }
+        let &(owner, m) = self.methods.get(&sym_addr(e.subroutine.as_deref())?)?;
+        if !self.components.contains(&self.cls[owner].name) {
+            return None;
+        }
+        let mut todo: Vec<&Member> = m.body_node().into_iter().collect();
+        while let Some(n) = todo.pop() {
+            let creates = match n.kind.as_str() {
+                "Call" => {
+                    (call_name(n) == "create" && n.arguments.get(1).is_some_and(is_this))
+                        || (call_name(n) == "connect" && this_class(n).is_some())
+                        || (call_name(n) == "new" && n.arguments.get(1).is_some_and(is_this))
+                }
+                _ => false,
+            };
+            if creates {
+                return Some(m);
+            }
+            todo.extend(kids(n));
+        }
+        None
     }
 
     // ---------------------------------------------------------------- modules
@@ -943,16 +1382,24 @@ impl<'a> Extractor<'a> {
         if ph == Phase::Connect {
             return false;
         }
-        let class = clean_type(l.ty.as_deref().or(a.ty.as_deref()).unwrap_or_default());
+        let class = self.class_type(l.ty.as_deref().or(a.ty.as_deref()).unwrap_or_default());
         let class = class.split('$').next().unwrap_or("").trim().to_owned();
         let p = plain(&class);
         let component = ComponentKind::from_uvm_base(p).is_some()
             || OTHER_UVM_COMPONENTS.contains(&p)
             || self.components.contains(unpackaged(&class));
+        let object_registry = || {
+            r.ty.as_deref()
+                .is_some_and(|t| t.contains("uvm_object_registry"))
+        };
         let args: &[Member] = match r.kind.as_str() {
-            // a `uvm_object` (config, sequence item, ...) is not a component (ADR-0013)
-            "Call" if call_name(r) == "create" && !component && self.is_object(&class) => {
-                return false;
+            // a `uvm_object` (config, sequence item, ...) is not a component (ADR-0013),
+            // whatever the parent argument
+            "Call"
+                if call_name(r) == "create"
+                    && (object_registry() || (!component && self.is_object(&class))) =>
+            {
+                return true;
             }
             "Call" if call_name(r) == "create" && r.arguments.len() >= 2 => &r.arguments,
             "NewClass" => match r.extra.iter().find(|c| c.kind == "Call") {
@@ -972,6 +1419,7 @@ impl<'a> Extractor<'a> {
         }
         let (member, index) = self.member(l);
         let name = self.name_of(&args[0], ctx);
+        self.emitted += 1;
         let spec = ChildSpec {
             member: &member,
             index: index.as_deref(),
@@ -1040,14 +1488,34 @@ impl<'a> Extractor<'a> {
     /// Handles a call; false when its arguments should still be searched.
     fn call(&mut self, o: Owner<'_>, e: &Member, ctx: &Ctx, ph: Phase) -> bool {
         let name = call_name(e);
-        let phase_name = match ph {
-            Phase::Build => "build_phase",
-            Phase::Connect => "connect_phase",
-            Phase::New => "new",
-            Phase::Module => "",
-        };
+        let phase_name = ph.method_name();
+        if let Owner::Class(id) = o
+            && ph != Phase::Module
+        {
+            if let Some(h) = self.helper(e, self.target, ph) {
+                if self.follow {
+                    self.follow_call(id, e, h.method, ctx, ph);
+                    return true;
+                }
+                if h.phase_super {
+                    self.calls_super = true;
+                    return true;
+                }
+            } else if let Some(m) = self.other_component_method(e) {
+                let (t, loc) = (self.text(e), self.loc_expr(e));
+                let msg = format!(
+                    "call to `{}` of another component creates or connects components; not followed: {t}",
+                    m.name
+                );
+                self.b.add_diagnostic(&msg, loc);
+                return true;
+            }
+        }
         if !phase_name.is_empty() && name == phase_name && this_class(e).is_none() {
             self.calls_super = true;
+            if ph != Phase::New {
+                self.reached_uvm = true;
+            }
             return true;
         }
         if matches!(name, "set" | "get") && self.config_call(o, e, name == "set", ctx) {
@@ -1074,10 +1542,27 @@ impl<'a> Extractor<'a> {
             (Owner::Class(id), Phase::Build | Phase::New)
                 if name == "create" && e.arguments.len() >= 2 && is_this(&e.arguments[1]) =>
             {
-                // created without keeping the handle
+                // created without keeping the handle; `T::type_id::create` of an object
+                // (`uvm_object_registry`) or of a known non-component class is ignored
+                let ty = clean_type(e.ty.as_deref().unwrap_or_default());
+                if ty.contains("uvm_object_registry") {
+                    return true;
+                }
+                let text = self.text(e);
+                let class = match text.split_once("::type_id::create") {
+                    Some((head, _)) => self.named_class(head),
+                    None => ty,
+                };
+                let p = plain(&class);
+                let component = ComponentKind::from_uvm_base(p).is_some()
+                    || OTHER_UVM_COMPONENTS.contains(&p)
+                    || self.components.contains(unpackaged(&class));
+                if !component && self.is_object(&class) {
+                    return true;
+                }
                 let name = self.name_of(&e.arguments[0], ctx);
                 let loc = self.loc_expr(e);
-                let class = clean_type(e.ty.as_deref().unwrap_or_default());
+                self.emitted += 1;
                 let spec = ChildSpec {
                     member: "",
                     index: None,
@@ -1161,6 +1646,7 @@ impl<'a> Extractor<'a> {
     }
 
     fn override_call(&mut self, id: TbClassId, e: &Member, name: &str) {
+        self.emitted += 1;
         let loc = self.loc_expr(e);
         let factory = this_class(e).is_some();
         let a = &e.arguments;
@@ -1299,6 +1785,9 @@ impl<'a> Extractor<'a> {
         } else {
             vt
         };
+        if matches!(o, Owner::Class(_)) {
+            self.emitted += 1;
+        }
         if set {
             let path = self.name_of(p, ctx);
             let text = match value.kind.as_str() {

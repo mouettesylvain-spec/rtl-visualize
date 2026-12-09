@@ -1,0 +1,53 @@
+---
+source: crates/rtlv-frontend/tests/uvm_helpers.rs
+expression: tb.debug_dump()
+---
+testbench (schema v6)
+class hlp_pkg::hlp_driver Driver bases [uvm_driver#(hlp_item), uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:42:9
+  build inherited connect inherited
+  port seq_item_port SeqItem Port item "hlp_item" builtin
+class hlp_pkg::hlp_monitor Monitor bases [uvm_monitor, uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:49:9
+  build inherited connect inherited
+  port ap Analysis Port item "hlp_item"
+  port addr_ph_port Analysis Port item "hlp_item"
+class hlp_pkg::hlp_rsp_sequencer Sequencer bases [uvm_sequencer#(hlp_item), uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:62:9
+  build super connect inherited
+  port seq_item_export SeqItem Export item "hlp_item" builtin
+  child addr_ph_port = uvm_tlm_analysis_fifo#(hlp_item) "addr_ph_port_sequencer" @tests/fixtures/uvm_helpers/hlp_pkg.sv:67:7
+class hlp_pkg::hlp_agent Agent bases [uvm_agent, uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:72:9
+  build super connect super
+  child monitor = hlp_monitor "monitor" @tests/fixtures/uvm_helpers/hlp_pkg.sv:109:5
+  child driver = hlp_driver "driver" if active @tests/fixtures/uvm_helpers/hlp_pkg.sv:111:7
+  child sequencer = hlp_rsp_sequencer "sequencer" if active @tests/fixtures/uvm_helpers/hlp_pkg.sv:112:7
+  connect driver.seq_item_port -> sequencer.seq_item_export if active @tests/fixtures/uvm_helpers/hlp_pkg.sv:117:5
+  connect monitor.addr_ph_port -> sequencer.addr_ph_port.analysis_export if active @tests/fixtures/uvm_helpers/hlp_pkg.sv:118:5
+  get(this, "", "vif", vif) type "virtual hlp_if" @tests/fixtures/uvm_helpers/hlp_pkg.sv:104:11
+class hlp_pkg::hlp_param_agent#(16) spec "#(16)" Agent bases [uvm_agent, uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:122:9
+  build super connect super
+  child monitor = hlp_monitor "monitor" @tests/fixtures/uvm_helpers/hlp_pkg.sv:132:7
+  child driver = hlp_driver "driver" if active @tests/fixtures/uvm_helpers/hlp_pkg.sv:134:9
+  child sequencer = uvm_sequencer#(hlp_item) "sequencer" if active @tests/fixtures/uvm_helpers/hlp_pkg.sv:135:9
+  connect driver.seq_item_port -> sequencer.seq_item_export if active @tests/fixtures/uvm_helpers/hlp_pkg.sv:140:42
+class hlp_pkg::hlp_scoreboard Scoreboard bases [uvm_scoreboard, uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:146:9
+  build super connect inherited
+  child req_fifo = uvm_tlm_analysis_fifo#(hlp_item) "req_fifo" @tests/fixtures/uvm_helpers/hlp_pkg.sv:154:7
+class hlp_pkg::hlp_env Env bases [uvm_env, uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:159:9
+  build super connect super
+  child agent = hlp_agent "agent" @tests/fixtures/uvm_helpers/hlp_pkg.sv:189:5
+  child wide = hlp_param_agent#(16) "wide" @tests/fixtures/uvm_helpers/hlp_pkg.sv:190:5
+  child sb = hlp_scoreboard "sb" if "cfg.has_scoreboard" @tests/fixtures/uvm_helpers/hlp_pkg.sv:185:29
+  connect agent.monitor.ap -> sb.req_fifo.analysis_export if "cfg.has_scoreboard" @tests/fixtures/uvm_helpers/hlp_pkg.sv:199:29
+class hlp_pkg::hlp_big_env Env bases [hlp_env, uvm_env, uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:203:9
+  build no-super connect inherited
+  child agent = hlp_agent "agent" @tests/fixtures/uvm_helpers/hlp_pkg.sv:189:5
+  child wide = hlp_param_agent#(16) "wide" @tests/fixtures/uvm_helpers/hlp_pkg.sv:190:5
+  child agent2 = hlp_agent "agent2" @tests/fixtures/uvm_helpers/hlp_pkg.sv:212:7
+  child sb = hlp_scoreboard "sb" if "cfg.has_scoreboard" @tests/fixtures/uvm_helpers/hlp_pkg.sv:185:29
+  set(this, "agent2", "is_active", "UVM_PASSIVE") type "uvm_active_passive_enum" @tests/fixtures/uvm_helpers/hlp_pkg.sv:211:7
+class hlp_pkg::hlp_base_test Test bases [uvm_test, uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:217:9
+  build super connect inherited
+  child env = hlp_env "env" @tests/fixtures/uvm_helpers/hlp_pkg.sv:248:5
+class hlp_pkg::hlp_big_test Test bases [hlp_base_test, uvm_test, uvm_component] @tests/fixtures/uvm_helpers/hlp_pkg.sv:252:9
+  build no-super connect inherited
+  child big_env = hlp_big_env "env" @tests/fixtures/uvm_helpers/hlp_pkg.sv:259:7
+module hlp_tb_top set(null, "uvm_test_top.env.*", "vif", "hlp_tb_top.bus") type "virtual hlp_if" @tests/fixtures/uvm_helpers/hlp_tb_top.sv:10:5

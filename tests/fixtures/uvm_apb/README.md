@@ -1,5 +1,5 @@
 # uvm_apb (T31 spike fixture)
-Small original UVM 1.2 testbench for an APB slave. Used only by `scripts/uvm_spike.sh` (needs `RTLV_UVM_HOME`, not part of `validate_fixtures.sh`).
+Small original UVM 1.2 testbench for an APB slave. Used by the UVM tests, `scripts/uvm_spike.sh` and `scripts/validate_fixtures.sh` (needs `RTLV_UVM_HOME`; skipped without it).
 **Top:** `tb_top`
 **Extra slang flags:** `+incdir+$RTLV_UVM_HOME/src $RTLV_UVM_HOME/src/uvm_pkg.sv` (UVM first; then `apb_if.sv apb_slave.sv apb_pkg.sv tb_top.sv`)
 
