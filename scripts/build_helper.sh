@@ -7,8 +7,13 @@ SLANG_BUILD="${RTLV_SLANG_BUILD:-/mnt/d/visualizer/slang/build}"
 OUT="$ROOT/target/rtlv-slang"
 
 command -v cmake >/dev/null || { echo "build_helper: cmake not found" >&2; exit 2; }
-[ -f "$SLANG_BUILD/lib/libsvlang.a" ] || {
-  echo "build_helper: $SLANG_BUILD/lib/libsvlang.a not found (set RTLV_SLANG_BUILD)" >&2; exit 2; }
+# slang's build tree uses GNUInstallDirs: `lib`, or `lib64` on RHEL/Fedora/openSUSE
+lib=""
+for d in lib lib64; do
+  if [ -f "$SLANG_BUILD/$d/libsvlang.a" ]; then lib="$d"; break; fi
+done
+[ -n "$lib" ] || {
+  echo "build_helper: libsvlang.a not found in $SLANG_BUILD/lib or $SLANG_BUILD/lib64 (set RTLV_SLANG_BUILD)" >&2; exit 2; }
 SLANG_BUILD="$(cd "$SLANG_BUILD" && pwd)"
 
 gen=()

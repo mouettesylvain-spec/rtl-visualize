@@ -450,7 +450,15 @@ fn additions_are_framed_readably_and_framing_never_enters_a_box() {
         return;
     }
     let w = Work::new();
-    let app = App::new(Box::new(RenderCanvas::headless()), Session::default(), None);
+    let mut app = App::new(Box::new(RenderCanvas::headless()), Session::default(), None);
+    // 60 `mid` would form one instance group (ADR-0015): the module is to be large as drawn
+    let ws = w.dir.path().join("ws.toml");
+    std::fs::write(
+        &ws,
+        "schema_version = 1\n[instance_groups]\nmin_members = 0\n",
+    )
+    .unwrap();
+    app.set_convention_files(None, Some(ws));
     let mut r = rig_of(app, Default::default());
     r.start(w.source());
     r.ready();

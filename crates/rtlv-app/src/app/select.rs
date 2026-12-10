@@ -40,11 +40,17 @@ pub(super) struct Selection {
     target: Option<Option<u32>>,
     /// Last plain click: the first Ctrl-click extends it.
     pub anchor: Option<Id>,
+    /// Selected blocks and group boxes (for "Group", ADR-0015); valid for `scene` only.
+    blocks: Vec<Id>,
 }
 
 impl Selection {
     pub fn is_empty(&self) -> bool {
         self.ports.is_empty()
+    }
+
+    pub fn has_blocks(&self) -> bool {
+        !self.blocks.is_empty()
     }
 
     fn count(&self, inst: Option<u32>) -> usize {
@@ -128,6 +134,15 @@ pub(super) fn pin_item(sc: &ModuleScene, inst: Option<InstId>, port: PortId) -> 
     })
 }
 
+/// A child block or an instance group's box / frame (not its chevron).
+pub(super) fn is_block(sc: &ModuleScene, id: Id) -> bool {
+    match sc.ids.get(id) {
+        Some(IdTarget::Module { inst: Some(_) }) => true,
+        Some(IdTarget::Group { .. }) => sc.group_hit(id).is_some_and(|h| !h.chevron),
+        _ => false,
+    }
+}
+
 /// `(module, port name, port)` of every signal the items stand for (resolved modules only).
 type Refs = Vec<(Option<u32>, ModuleKey, String, String, PortId)>;
 
@@ -169,6 +184,7 @@ impl App {
         if self.picked.scene != at {
             self.picked.scene = at;
             self.picked.items.clear();
+            self.picked.blocks.clear();
             self.picked.anchor = None;
         }
     }
@@ -198,6 +214,9 @@ impl App {
     /// Ctrl/Shift click.
     pub(super) fn toggle_signals(&mut self, path: &NodePath, sc: &Arc<ModuleScene>, id: Id) {
         self.selection_for(path, sc);
+        if is_block(sc, id) {
+            return self.toggle_block(sc, id);
+        }
         let refs = self.refs_of(sc, &[id]);
         if refs.is_empty() {
             return;
@@ -226,6 +245,48 @@ impl App {
         }
     }
 
+    /// Ctrl/Shift click on a block or group box: add it to, or remove it from, the blocks to
+    /// group. The first one extends a plainly clicked block.
+    fn toggle_block(&mut self, sc: &ModuleScene, id: Id) {
+        let p = &mut self.picked;
+        if p.blocks.is_empty()
+            && let Some(a) = p.anchor.take()
+            && a != id
+            && is_block(sc, a)
+        {
+            p.blocks.push(a);
+            p.items.insert(a);
+        }
+        if let Some(i) = p.blocks.iter().position(|b| *b == id) {
+            p.blocks.remove(i);
+            p.items.remove(&id);
+        } else {
+            p.blocks.push(id);
+            p.items.insert(id);
+        }
+    }
+
+    /// Selected blocks and group boxes of the scene on screen.
+    pub fn picked_blocks(&self) -> Vec<Id> {
+        match &self.cache.scene {
+            Some((p, sc))
+                if *p == self.picked.path && self.picked.scene == Arc::as_ptr(sc) as usize =>
+            {
+                self.picked.blocks.clone()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Instance names of the selected blocks (a group box stands for its members).
+    pub fn picked_block_names(&self) -> Vec<String> {
+        let blocks = self.picked_blocks();
+        match &self.cache.scene {
+            Some((_, sc)) if !blocks.is_empty() => sc.instance_names(&blocks),
+            _ => Vec::new(),
+        }
+    }
+
     /// Shift-drag box: adds everything it touches. Wires count only when it touches no pin, so
     /// that boxing the pins of one block does not drag in the blocks at the other end.
     pub(super) fn box_select(&mut self, path: &NodePath, sc: &Arc<ModuleScene>, rect: [f32; 4]) {
@@ -244,6 +305,16 @@ impl App {
         let refs = self.refs_of(sc, &ids);
         self.picked.items.extend(ids);
         self.add_refs(path, refs);
+        // blocks and group boxes it holds whole
+        let [x, y, w, h] = rect;
+        let inside =
+            |r: &[f32; 4]| r[0] >= x && r[1] >= y && r[0] + r[2] <= x + w && r[1] + r[3] <= y + h;
+        for (_, id, r) in sc.movable() {
+            if is_block(sc, *id) && inside(r) && !self.picked.blocks.contains(id) {
+                self.picked.blocks.push(*id);
+                self.picked.items.insert(*id);
+            }
+        }
     }
 
     /// A plain click replaces the selection; the next Ctrl-click extends from it.

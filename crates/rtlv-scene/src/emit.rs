@@ -503,8 +503,105 @@ pub(crate) fn emit(
     }
     let mut occupied: Vec<[f32; 4]> = Vec::new();
 
+    // ---- expanded instance groups: a frame behind their members ---------------------------
+    for (gi, g) in ml.igroups.iter().enumerate().filter(|(_, g)| g.expanded) {
+        let Some(r) = group_frame(ml, gi, &rect_of) else {
+            continue;
+        };
+        let gpath = format!("{path}.{}", g.id);
+        let id = em.item(
+            ItemKind::Bundle,
+            g.label.clone(),
+            IdTarget::Group { group: gi },
+            key(&["G", &gpath]),
+        );
+        em.ids.group_ids.insert(id, (gi, false));
+        em.ids.drag.insert(id, g.id.clone());
+        movable.push((g.id.clone(), id, r));
+        em.rect(
+            r,
+            CARD_RADIUS,
+            style::DASHED,
+            kind::BOX,
+            0,
+            id,
+            GROUP_HEADER,
+        );
+        group_chevron(&mut em, &gpath, gi, &g.id, r, true);
+        let head = [r[0], r[1], r[2], GROUP_HEADER];
+        occupied.push(head);
+        let gnode = &ml.nodes[g.node as usize];
+        let count = gnode.def_line();
+        let avail = r[2] - 2.0 * INSET - 24.0;
+        let lw = measure(Face::Semibold, GROUP_TITLE_SIZE, &g.label).min(avail);
+        let yc = r[1] + GROUP_HEADER * 0.5;
+        let base = TextRun {
+            pos: [r[0] + INSET + 22.0, yc],
+            size: GROUP_TITLE_SIZE,
+            face: Face::Semibold,
+            max_w: avail,
+            clip: head,
+            keep: true,
+            id: id.0,
+            ..Default::default()
+        };
+        em.text(TextRun {
+            text: g.label.clone(),
+            ..base.clone()
+        });
+        // what the members share: definition and parameters
+        let mut cx = base.pos[0] + lw + 12.0;
+        let cw = measure(Face::Regular, DEF_SIZE, &count);
+        em.text(TextRun {
+            text: count,
+            pos: [cx, yc],
+            size: DEF_SIZE,
+            face: Face::Regular,
+            color: paint::TEXT_DIM,
+            max_w: (r[0] + r[2] - INSET - cx).max(0.0),
+            keep: false,
+            show: Show::Detail,
+            ..base.clone()
+        });
+        cx += cw + 10.0;
+        for c in &gnode.chips {
+            let room = r[0] + r[2] - INSET - cx;
+            if room < 34.0 {
+                break;
+            }
+            let w = param_chip_w(c).min(room);
+            let pill = [cx, yc - CHIP_H * 0.5, w, CHIP_H];
+            em.rect(
+                pill,
+                5.0,
+                style::CHIP,
+                kind::CHIP,
+                paint::TEXT_DIM,
+                id,
+                CHIP_SIZE,
+            );
+            em.text(TextRun {
+                text: c.clone(),
+                pos: [cx + w * 0.5, yc],
+                size: CHIP_SIZE,
+                face: Face::Semibold,
+                align: Align::Center,
+                color: paint::TEXT_DIM,
+                max_w: w - CHIP_PAD,
+                clip: pill,
+                keep: false,
+                show: Show::Detail,
+                kind: kind::CHIP_TEXT,
+                ..base.clone()
+            });
+            cx += w + CHIP_GAP;
+        }
+    }
+
     // ---- cards ---------------------------------------------------------------------------
     let mut box_path: Vec<String> = vec![path.to_string(); ml.nodes.len()];
+    // smallest far title of a compact card (members of expanded groups must be readable)
+    let mut member_title = f32::INFINITY;
     for (ni, n) in ml.nodes.iter().enumerate().skip(2) {
         let Some(r) = rect_of.get(&(ni as u32)).copied() else {
             continue;
@@ -513,15 +610,46 @@ pub(crate) fn emit(
         let [x, y, w, h] = r;
         let inst = n.inst.unwrap();
         box_path[ni] = format!("{path}.{}", n.name);
-        let m = em.scene.add_module(&n.name, Some(root), BODY, r);
+        let full = if n.compact.is_some() {
+            &n.name
+        } else {
+            n.title()
+        };
+        let m = em.scene.add_module(full, Some(root), BODY, r);
         let mid = em.scene.modules[m].id;
         em.scene.set_key(mid, key(&["M", &box_path[ni]]));
-        em.reg(mid, IdTarget::Module { inst: Some(inst) }, BODY as u8);
-        em.ids.by_inst.insert(inst, mid);
+        match &n.group {
+            Some(g) => {
+                em.reg(mid, IdTarget::Group { group: g.index }, BODY as u8);
+                em.ids.group_ids.insert(mid, (g.index, false));
+                for &i in &ml.igroups[g.index].members {
+                    em.ids.by_inst.insert(i, mid);
+                }
+            }
+            None => {
+                em.reg(mid, IdTarget::Module { inst: Some(inst) }, BODY as u8);
+                em.ids.by_inst.insert(inst, mid);
+            }
+        }
         let card = item_key(&ml.nodes, ni, 0);
         em.ids.drag.insert(mid, card.clone());
         movable.push((card, mid, r));
         let accent = module_accent(&n.def_name);
+        if n.group.is_some() {
+            // a stack of cards: several of the same kind behind one box
+            for k in [2.0, 1.0] {
+                let d = GROUP_STACK * k;
+                em.rect(
+                    [x + d, y - d, w, h],
+                    CARD_RADIUS,
+                    style::CARD,
+                    kind::BOX,
+                    accent,
+                    mid,
+                    0.0,
+                );
+            }
+        }
         em.rect(
             r,
             CARD_RADIUS,
@@ -564,17 +692,24 @@ pub(crate) fn emit(
             ..Default::default()
         };
         // one title: in the header close up, large and centred when far away
+        let more_txt = more_text(n);
+        let more_w = more_txt
+            .as_ref()
+            .map_or(0.0, |t| measure(Face::Regular, DEF_SIZE, t) + 8.0);
         let avail = w - 28.0;
-        let natural = measure(Face::Semibold, 1.0, &n.name).max(0.1);
-        let far_size = (h * 0.27).min(30.0).min(avail / natural).max(19.0);
-        let two = h >= 84.0;
+        let natural = measure(Face::Semibold, 1.0, n.title()).max(0.1);
+        let far_size = (h * 0.27).min(30.0).min(avail / natural).max(FAR_TITLE_MIN);
+        let two = h >= 84.0 && n.compact.is_none();
+        if n.compact.is_some() {
+            member_title = member_title.min(far_size);
+        }
         let far_y = y + h * 0.5 - if two { far_size * 0.45 } else { 0.0 };
         em.text(TextRun {
-            text: n.name.clone(),
+            text: n.title().to_string(),
             pos: [x + NAME_X, y + NAME_Y],
             size: NAME_SIZE,
             face: Face::Semibold,
-            max_w: w - NAME_X - dots - INSET,
+            max_w: w - NAME_X - dots - INSET - more_w,
             keep: true,
             far: Some(Far {
                 pos: [x + w * 0.5, far_y],
@@ -582,7 +717,29 @@ pub(crate) fn emit(
             }),
             ..detail.clone()
         });
-        let more = if n.expandable { 18.0 } else { 0.0 };
+        if n.compact.is_some() {
+            // a compact card: the name, and how many pins are not drawn
+            if let Some(t) = more_txt {
+                em.text(TextRun {
+                    text: t,
+                    pos: [x + w - INSET - dots, y + NAME_Y],
+                    size: DEF_SIZE,
+                    align: Align::Right,
+                    color: paint::TEXT_DIM,
+                    ..detail.clone()
+                });
+            }
+            continue;
+        }
+        let more = if n.expandable || n.group.is_some() {
+            18.0
+        } else {
+            0.0
+        };
+        if let Some(g) = &n.group {
+            let gid = &ml.igroups[g.index].id;
+            group_chevron(&mut em, &box_path[ni], g.index, gid, r, false);
+        }
         em.text(TextRun {
             text: n.def_line(),
             pos: [x + INSET, y + DEF_Y],
@@ -638,7 +795,11 @@ pub(crate) fn emit(
 
         if two {
             em.text(TextRun {
-                text: n.def_name.clone(),
+                text: if n.group.is_some() {
+                    n.def_line()
+                } else {
+                    n.def_name.clone()
+                },
                 pos: [x + w * 0.5, far_y + far_size * 1.05],
                 size: (far_size * 0.66).max(15.0),
                 align: Align::Center,
@@ -774,6 +935,31 @@ pub(crate) fn emit(
                     }
                 };
                 em.ids.item_ids.insert((ni as u32, ii), id);
+                if let Some(from) = n.merged.get(ii as usize) {
+                    em.ids.group_pin.insert(id, (ni as u32, ii));
+                    for &(mn, mi) in from {
+                        let mnode = &ml.nodes[mn as usize];
+                        let mit = &mnode.items[mi as usize];
+                        em.ids.item_ids.insert((mn, mi), id);
+                        match &mit.body {
+                            ItemBody::Single(p) => {
+                                em.ids.by_port.entry((mnode.inst, *p)).or_insert(id);
+                            }
+                            ItemBody::Bundle { members, .. } => {
+                                for p in members {
+                                    em.ids.by_port.entry((mnode.inst, *p)).or_insert(id);
+                                }
+                            }
+                            ItemBody::Member(net) => {
+                                let v = em.ids.by_net.entry(*net).or_default();
+                                if !v.contains(&id) {
+                                    v.push(id);
+                                }
+                            }
+                            ItemBody::Ghost(_) | ItemBody::Dense { .. } => {}
+                        }
+                    }
+                }
                 if both.is_some() {
                     mirrored = Some(id);
                 }
@@ -1024,6 +1210,16 @@ pub(crate) fn emit(
         }
     }
 
+    // interface members shown on a real port light that port with their wires
+    for &(net, node, item) in &ml.member_ports {
+        if let Some(&id) = em.ids.item_ids.get(&(node, item)) {
+            let v = em.ids.by_net.entry(net).or_default();
+            if !v.contains(&id) {
+                v.push(id);
+            }
+        }
+    }
+
     // ---- wires: ordinary ones first so that bundles run on top -----------------------------
     let mut edge_pts: Vec<Option<&Vec<Point>>> = vec![None; ml.groups.len()];
     for e in &placed.edges {
@@ -1163,9 +1359,69 @@ pub(crate) fn emit(
         let (_, height) = tag_size(ml.nodes[0].far_tags);
         em.scene.legible_zoom = LEGIBLE_TAG_PX / height;
     }
+    if member_title.is_finite() {
+        em.scene.legible_zoom = em.scene.legible_zoom.max(LEGIBLE_TAG_PX / member_title);
+    }
     Emitted {
         scene: em.scene,
         ids: em.ids,
         movable,
     }
+}
+
+/// Frame `[x, y, w, h]` of expanded group `gi` around its members as placed now (the
+/// automatic frame when nothing moved).
+fn group_frame(ml: &ModuleLayout, gi: usize, rect_of: &HashMap<u32, [f32; 4]>) -> Option<[f32; 4]> {
+    let g = &ml.igroups[gi];
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for r in g.members.iter().filter_map(|m| rect_of.get(&(2 + m.0))) {
+        x0 = x0.min(r[0]);
+        y0 = y0.min(r[1]);
+        x1 = x1.max(r[0] + r[2]);
+        y1 = y1.max(r[1] + r[3]);
+    }
+    if x0 > x1 {
+        return None;
+    }
+    let p = g.pad;
+    Some([
+        x0 - p,
+        y0 - p - GROUP_HEADER,
+        x1 - x0 + 2.0 * p,
+        y1 - y0 + 2.0 * p + GROUP_HEADER,
+    ])
+}
+
+/// The chevron of a group (collapsed box: in the header's right corner; expanded frame: left of
+/// the label). Returns its id.
+fn group_chevron(em: &mut Em, gpath: &str, gi: usize, gid: &str, r: [f32; 4], open: bool) -> Id {
+    let id = em.item(
+        ItemKind::Bundle,
+        format!("{gid} chevron"),
+        IdTarget::Group { group: gi },
+        key(&["C", gpath]),
+    );
+    em.ids.group_ids.insert(id, (gi, true));
+    em.ids.drag.insert(id, gid.to_string());
+    let s = 20.0;
+    let (cx, cy) = if open {
+        (r[0] + INSET + 6.0, r[1] + GROUP_HEADER * 0.5)
+    } else {
+        (r[0] + r[2] - INSET - 6.0, r[1] + DEF_Y)
+    };
+    let hit = [cx - s * 0.5, cy - s * 0.5, s, s];
+    em.rect(hit, 5.0, style::ROW, kind::BUNDLE, 0, id, 0.0);
+    em.text(TextRun {
+        text: if open { "\u{25be}" } else { "\u{25b8}" }.into(),
+        pos: [cx, cy],
+        size: 15.0,
+        face: Face::Mono,
+        align: Align::Center,
+        color: paint::TEXT_DIM,
+        clip: hit,
+        keep: true,
+        id: id.0,
+        ..Default::default()
+    });
+    id
 }

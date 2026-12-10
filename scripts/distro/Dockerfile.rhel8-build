@@ -1,0 +1,36 @@
+# RHEL 8 class build environment (AlmaLinux 8 / Rocky Linux 8 / UBI 8) for rtlv, slang and rtlv-slang.
+#   docker build -f scripts/distro/Dockerfile.rhel8-build --build-arg BASE=almalinux:8 \
+#     --build-arg RUST_TOOLCHAIN=<channel of rust-toolchain.toml> -t rtlv-build:alma8 scripts/distro
+# (run_native.sh does this.) glibc 2.28 floor: binaries built here run on every distro with glibc >= 2.28.
+# PLAIN=1: only what the build itself needs on a stock RHEL 8 (system python3 3.6, no `time`);
+# PLAIN=0 adds the T52 workarounds for trees older than the T53 fixes (python3.11 as python3, time).
+ARG BASE=almalinux:8
+FROM ${BASE}
+ARG GCC_TOOLSET=13
+ARG CMAKE_VERSION=3.31.6
+# The repo pins Rust in rust-toolchain.toml; run_native.sh passes its channel here.
+ARG RUST_TOOLCHAIN=stable
+ARG PLAIN=1
+# gcc-toolset-N: C++20 for slang (system gcc 8 is too old). Its libstdc++ uses the
+# "nonshared" scheme: new symbols are linked statically, the rest comes from the
+# system libstdc++ (GLIBCXX <= 3.4.25), so no newer libstdc++ is needed at run time.
+# ninja-build is in powertools (Alma/Rocky); UBI 8 has no powertools, ninja is optional.
+RUN dnf -y install dnf-plugins-core \
+ && (dnf config-manager --set-enabled powertools 2>/dev/null || true) \
+ && dnf -y install gcc-toolset-${GCC_TOOLSET} gcc-toolset-${GCC_TOOLSET}-libstdc++-devel \
+      git make python3 xz tar gzip which findutils diffutils file binutils procps-ng \
+ && (dnf -y install ninja-build || true) \
+ && if [ "${PLAIN}" != 1 ]; then dnf -y install python3.11 time \
+      && alternatives --set python3 /usr/bin/python3.11; fi \
+ && dnf clean all
+# cmake: slang 11 needs >= 3.28; RHEL 8 ships 3.26.
+RUN curl -fsSL https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz \
+    | tar -xz -C /opt && ln -s /opt/cmake-${CMAKE_VERSION}-linux-x86_64/bin/* /usr/local/bin/
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain ${RUST_TOOLCHAIN} -c rustfmt,clippy \
+ && chmod -R a+rwX /opt/rustup /opt/cargo
+LABEL rtlv.rust=${RUST_TOOLCHAIN} rtlv.plain=${PLAIN}
+ENV PATH=/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/bin:/opt/cargo/bin:${PATH} \
+    LD_LIBRARY_PATH=/opt/rh/gcc-toolset-${GCC_TOOLSET}/root/usr/lib64 \
+    CC=gcc CXX=g++
+WORKDIR /work

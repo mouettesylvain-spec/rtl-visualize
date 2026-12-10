@@ -94,12 +94,36 @@ pub(crate) fn is_helper(path: &Path) -> bool {
         .is_ok_and(|(ok, text)| ok && text.lines().nth(1).map(str::trim) == Some(PROTOCOL_LINE))
 }
 
+/// Why a helper cannot be used; `crashed`: the signal it died by.
+struct Rejected {
+    why: String,
+    crashed: Option<String>,
+}
+
+impl From<String> for Rejected {
+    fn from(why: String) -> Self {
+        Rejected { why, crashed: None }
+    }
+}
+
+impl From<&str> for Rejected {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
+}
+
 /// The helper's slang version, or why it cannot be used.
-fn probe(path: &Path, cancel: &CancelToken) -> Result<Result<String, String>, LocateError> {
+fn probe(path: &Path, cancel: &CancelToken) -> Result<Result<String, Rejected>, LocateError> {
     let (ok, text) = match query_version(path, cancel) {
         Ok(x) => x,
         Err(RunError::Cancelled) => return Err(LocateError::Cancelled),
-        Err(RunError::Spawn(e)) => return Ok(Err(format!("cannot be run: {e}"))),
+        Err(RunError::Spawn(e)) => return Ok(Err(format!("cannot be run: {e}").into())),
+        Err(RunError::Crashed(signal)) => {
+            return Ok(Err(Rejected {
+                why: format!("crashed ({signal}) running --version"),
+                crashed: Some(signal),
+            }));
+        }
     };
     if !ok {
         return Ok(Err("`--version` failed".into()));
@@ -110,7 +134,8 @@ fn probe(path: &Path, cancel: &CancelToken) -> Result<Result<String, String>, Lo
     if !version.starts_with("slang version ") || protocol != PROTOCOL_LINE {
         return Ok(Err(format!(
             "unsupported protocol (wanted `{PROTOCOL_LINE}`, got `{protocol}`)"
-        )));
+        )
+        .into()));
     }
     Ok(Ok(version.to_owned()))
 }
@@ -127,6 +152,12 @@ fn stock_runner(path: PathBuf, cancel: &CancelToken) -> Result<SlangRunner, Loca
             path.display()
         )))),
         Err(RunError::Cancelled) => Err(LocateError::Cancelled),
+        Err(RunError::Crashed(signal)) => {
+            Err(LocateError::Unavailable(FrontendError::SlangCrashed {
+                path,
+                signal,
+            }))
+        }
         Err(RunError::Spawn(source)) => Err(LocateError::Unavailable(FrontendError::Spawn {
             path,
             source,
@@ -150,6 +181,12 @@ impl Toolchain {
                 None,
             )),
             Err(RunError::Cancelled) => Err(LocateError::Cancelled),
+            Err(RunError::Crashed(signal)) => {
+                Err(LocateError::Unavailable(FrontendError::SlangCrashed {
+                    path,
+                    signal,
+                }))
+            }
             Err(RunError::Spawn(source)) => Err(LocateError::Unavailable(FrontendError::Spawn {
                 path,
                 source,
@@ -205,12 +242,12 @@ impl Toolchain {
         let Some(path) = helper else {
             return Ok(Self::stock_only(stock?, None));
         };
-        let why = match probe(&path, cancel)? {
+        let rejected = match probe(&path, cancel)? {
             Ok(version) => match &stock {
-                Ok(s) if s.version != version => format!(
+                Ok(s) if s.version != version => Rejected::from(format!(
                     "version mismatch (helper `{version}`, stock `{}`)",
                     s.version
-                ),
+                )),
                 _ => {
                     // `RTLV_SLANG` may name the helper: nothing to retry with then
                     let stock = stock.ok().filter(|s| s.path != path);
@@ -222,11 +259,21 @@ impl Toolchain {
                     });
                 }
             },
-            Err(why) => why,
+            Err(r) => r,
         };
-        let notice = format!("slang helper {} not used: {why}", path.display());
+        let notice = format!("slang helper {} not used: {}", path.display(), rejected.why);
         match stock {
             Ok(s) => Ok(Self::stock_only(s, Some(notice))),
+            // a crash is never reported as "not found" (T52 proposal item 5)
+            Err(LocateError::Unavailable(e @ FrontendError::SlangCrashed { .. })) => {
+                Err(LocateError::Unavailable(e))
+            }
+            Err(LocateError::Unavailable(_)) if rejected.crashed.is_some() => {
+                Err(LocateError::Unavailable(FrontendError::SlangCrashed {
+                    path,
+                    signal: rejected.crashed.unwrap_or_default(),
+                }))
+            }
             Err(LocateError::Unavailable(e)) => {
                 Err(LocateError::Unavailable(FrontendError::SlangNotFound {
                     tried: vec![notice, e.to_string()],
@@ -436,7 +483,10 @@ mod tests {
                 "unsupported protocol",
             ),
             (d.script("f", "echo oops; exit 3"), "`--version` failed"),
-            (d.script("s", "kill -SEGV $$"), "`--version` failed"),
+            (
+                d.script("s", "kill -SEGV $$"),
+                "crashed (SIGSEGV) running --version",
+            ),
             (
                 {
                     let p = d.0.path().join("noexec");
@@ -476,6 +526,71 @@ mod tests {
         ));
         assert!(m.contains("RTLV_SLANG="), "{m}");
         assert!(message(resolve(None, None, &d.missing())).contains("not found"));
+    }
+
+    /// T53 (T52 proposal item 5): a slang that dies by a signal answering `--version`
+    /// (mimalloc build on glibc 2.44) is reported as a crash with its path, not "not found".
+    #[test]
+    fn a_crashing_slang_is_not_reported_as_missing() {
+        let d = Dir::new();
+        let bad = d.script("crash/slang", "kill -SEGV $$");
+        let bad_s = bad.to_str().unwrap();
+        let want = format!("slang crashed (SIGSEGV) running --version: {bad_s}");
+        let check = |e: FrontendError| {
+            assert!(
+                matches!(&e, FrontendError::SlangCrashed { path, signal }
+                    if path == &bad && signal == "SIGSEGV"),
+                "{e:?}"
+            );
+            assert_eq!(e.to_string(), want);
+        };
+        // stock alone, via the default path, via RTLV_SLANG, and as an explicit binary
+        check(resolve(None, None, &bad).err().unwrap().into());
+        check(
+            Toolchain::resolve(
+                None,
+                None,
+                Some(bad.as_os_str()),
+                &d.missing(),
+                None,
+                &CancelToken::new(),
+            )
+            .err()
+            .unwrap()
+            .into(),
+        );
+        check(
+            Toolchain::explicit(bad.clone(), &CancelToken::new())
+                .err()
+                .unwrap()
+                .into(),
+        );
+        check(SlangRunner::at(bad.clone()).err().unwrap());
+        // a working helper still stands in for a crashing stock slang
+        let h = d.helper("h", V, PROTOCOL_LINE);
+        let t = resolve(Some(&h), None, &bad).unwrap();
+        assert!(t.helper && t.stock.is_none());
+        // both crash (the bundle case): the stock crash is reported
+        let hc = d.script("hc", "kill -SEGV $$");
+        check(resolve(Some(&hc), None, &bad).err().unwrap().into());
+        // a crashing helper without stock: the helper's crash, not "not found"
+        let m = message(resolve(Some(&hc), None, &d.missing()));
+        assert_eq!(
+            m,
+            format!(
+                "slang crashed (SIGSEGV) running --version: {}",
+                hc.display()
+            )
+        );
+        // other signals are named too; plain failures keep their message
+        let abrt = d.script("abrt", "kill -ABRT $$");
+        assert!(message(resolve(None, None, &abrt)).contains("(SIGABRT)"));
+        let fail = d.script("fail", "exit 3");
+        let m = message(resolve(None, None, &fail));
+        assert!(
+            m.contains("--version` failed") && !m.contains("crashed"),
+            "{m}"
+        );
     }
 
     #[test]

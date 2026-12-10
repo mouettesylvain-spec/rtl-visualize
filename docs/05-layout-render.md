@@ -42,3 +42,5 @@ Triangle = warning (open/undriven), diamond = info (unread/unused), hollow = par
 Tests: golden placement for `uvm_apb` env/agent levels, flow direction, lifted connections, status styles in both themes (snapshot).
 ## Interface member pins (ADR-0014)
 `IfaceMember` nets end on member pins of the interface instance box (after real ports, label = member text in the secondary text colour), routed and bundled like port wires; trace/selection highlight them as wires.
+## Instance groups (ADR-0015)
+Collapsed group = one box (label, `×N <def>`, chevron) with the union of member pins and merged wires; expanded = framed region, members in a sqrt(N)-column grid in natural order, outside wires enter at the frame edge. Trace/selection of a member highlights the collapsed box. Group box positions persist by group id.

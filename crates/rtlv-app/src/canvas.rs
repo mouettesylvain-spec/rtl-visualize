@@ -25,6 +25,8 @@ pub enum CanvasEvent {
         pos: [f32; 2],
     },
     DoubleClick(Id),
+    /// Secondary click on an item (or on nothing): open the context menu there.
+    Context(Option<Id>),
     Background,
     /// Wheel / pinch zoomed far into a box: dive.
     ZoomInto(Id),
@@ -349,6 +351,8 @@ mod gpu {
         /// Click with Ctrl or Shift held.
         Toggle,
         DoubleClick,
+        /// Secondary click.
+        Context,
     }
 
     /// What the last painted frame showed besides the camera.
@@ -449,6 +453,7 @@ mod gpu {
                         (PickFor::Click, None) => events.push(CanvasEvent::Background),
                         (PickFor::Toggle, Some(id)) => events.push(CanvasEvent::Toggle(id)),
                         (PickFor::Toggle, None) => {}
+                        (PickFor::Context, id) => events.push(CanvasEvent::Context(id)),
                     },
                 }
             }
@@ -461,6 +466,8 @@ mod gpu {
                 Some(PickFor::DoubleClick)
             } else if resp.clicked() {
                 Some(PickFor::Click)
+            } else if resp.secondary_clicked() {
+                Some(PickFor::Context)
             } else {
                 None
             };
@@ -512,7 +519,7 @@ mod gpu {
                 .hover_pos()
                 .filter(|_| !resp.dragged())
                 .and_then(|p| self.hit(ui, p));
-            if !resp.clicked() {
+            if !resp.clicked() && !resp.secondary_clicked() {
                 return events;
             }
             let Some(p) = resp.interact_pointer_pos() else {
@@ -523,7 +530,9 @@ mod gpu {
             }
             let hit = self.hit(ui, p);
             let held = ui.input(|i| i.modifiers);
-            if held.shift || held.ctrl || held.command {
+            if resp.secondary_clicked() {
+                events.push(CanvasEvent::Context(hit));
+            } else if held.shift || held.ctrl || held.command {
                 events.extend(hit.map(CanvasEvent::Toggle));
             } else if resp.double_clicked() {
                 match hit {

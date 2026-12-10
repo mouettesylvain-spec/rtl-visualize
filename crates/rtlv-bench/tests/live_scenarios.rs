@@ -1170,10 +1170,61 @@ fn a_latin1_byte_in_a_string_literal() {
     assert_eq!(r.instances(), ["u_mid", "u1", "u2"]);
 }
 
+/// Highest `VmHWM` (kB) of the processes whose PIDs are appended to a file, sampled every 5 ms
+/// until `stop`. A process is sampled while it lives, so the peak it reached is seen up to the
+/// last sample (a few MB at most for a runaway slang).
+struct PeakMonitor {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    thread: std::thread::JoinHandle<(u64, usize)>,
+}
+
+impl PeakMonitor {
+    fn start(pids: PathBuf) -> Self {
+        use std::sync::atomic::Ordering;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        let thread = std::thread::spawn(move || {
+            let mut peak = 0u64;
+            let mut seen = std::collections::HashSet::new();
+            loop {
+                let done = flag.load(Ordering::Relaxed);
+                for pid in std::fs::read_to_string(&pids).unwrap_or_default().lines() {
+                    let pid = pid.trim();
+                    if pid.is_empty() {
+                        continue;
+                    }
+                    seen.insert(pid.to_string());
+                    let status = std::fs::read_to_string(format!("/proc/{pid}/status"));
+                    let hwm = status.ok().and_then(|s| {
+                        s.lines()
+                            .find_map(|l| l.strip_prefix("VmHWM:"))
+                            .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+                    });
+                    peak = peak.max(hwm.unwrap_or(0));
+                }
+                if done {
+                    return (peak, seen.len());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        PeakMonitor { stop, thread }
+    }
+    /// (peak kB, number of slang runs recorded)
+    fn stop(self) -> (u64, usize) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.thread.join().unwrap()
+    }
+}
+
 /// Instantiating a parent inside a child that the parent instantiates twice: a plausible
 /// copy-paste slip. slang diagnoses it but keeps elaborating exponentially (7 GB after 20 s).
 /// The slang run here is capped at 3 GB of address space so the test cannot take the machine
 /// down; the assertion is that the viewer limits it by itself.
+/// Peak memory: the wrapper records its PID and then `exec`s slang, so the PID is slang's; a
+/// thread samples `VmHWM` (peak RSS) from `/proc/<pid>/status` (no `/usr/bin/time`, which
+/// minimal systems lack; `getrusage(RUSAGE_CHILDREN)` would mix in the runaway slang of
+/// parallel tests).
 #[test]
 fn branching_recursion_does_not_exhaust_memory() {
     if !have_slang() {
@@ -1182,33 +1233,30 @@ fn branching_recursion_does_not_exhaust_memory() {
     let w = Work::new();
     let real = SlangRunner::locate().unwrap().path;
     let capped = w.root().join("capped-slang");
-    let peak = w.root().join("peak");
+    let pids = w.root().join("pids");
     std::fs::write(
         &capped,
         format!(
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then exec '{0}' --version; fi\nulimit -v 3000000\nexec /usr/bin/time -a -o '{1}' -f %M '{0}' \"$@\"\n",
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then exec '{0}' --version; fi\nulimit -v 3000000\necho $$ >> '{1}'\nexec '{0}' \"$@\"\n",
             real.display(),
-            peak.display()
+            pids.display()
         ),
     )
     .unwrap();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(&capped, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut r = Rig::live_with(&w, w.source(), Some(capped));
-    std::fs::remove_file(&peak).ok();
+    std::fs::remove_file(&pids).ok();
+    let monitor = PeakMonitor::start(pids);
     let v = r.save("leaf instantiates mid, which has two leaves", || {
         w.write(
             "leaf.sv",
             &LEAF.replace("  assign y = a;", "  mid u_r (.a(a), .y(y), .bus());"),
         );
     });
-    let kb: u64 = std::fs::read_to_string(&peak)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| l.trim().parse().ok())
-        .max()
-        .unwrap_or(0);
-    eprintln!("{v:?}, slang peak {} MB", kb / 1024);
+    let (kb, runs) = monitor.stop();
+    eprintln!("{v:?}, slang peak {} MB over {runs} run(s)", kb / 1024);
+    assert!(runs > 0, "no slang run was recorded");
     assert_eq!(r.instances_at(0), ["u_mid", "u1"]);
     assert!(
         kb < 500_000,

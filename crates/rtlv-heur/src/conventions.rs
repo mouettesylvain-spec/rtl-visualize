@@ -57,13 +57,24 @@ pub struct ConventionSet {
     rules: Vec<Rule>,
     set: RegexSet,
     warnings: Vec<ConventionWarning>,
+    /// `[instance_groups] min_members` of the highest layer that sets it.
+    instance_groups_min: Option<usize>,
 }
+
+/// Default of `[instance_groups] min_members` (ADR-0015).
+pub const DEFAULT_INSTANCE_GROUP_MIN: usize = 8;
 
 #[derive(Deserialize)]
 struct RawFile {
     schema_version: Option<Spanned<i64>>,
     #[serde(default)]
     bundle: Vec<RawBundle>,
+    instance_groups: Option<RawInstanceGroups>,
+}
+
+#[derive(Deserialize)]
+struct RawInstanceGroups {
+    min_members: Option<Spanned<i64>>,
 }
 
 #[derive(Deserialize)]
@@ -126,10 +137,14 @@ fn check_unknown(
 impl ConventionSet {
     /// Empty set.
     pub fn empty() -> Self {
-        Self::compile(Vec::new(), Vec::new())
+        Self::compile(Vec::new(), Vec::new(), None)
     }
 
-    fn compile(rules: Vec<Rule>, warnings: Vec<ConventionWarning>) -> Self {
+    fn compile(
+        rules: Vec<Rule>,
+        warnings: Vec<ConventionWarning>,
+        instance_groups_min: Option<usize>,
+    ) -> Self {
         let set: RegexSet = RegexSetBuilder::new(rules.iter().map(|r| r.pattern.as_str()))
             .size_limit(REGEX_SIZE_LIMIT)
             .build()
@@ -138,6 +153,7 @@ impl ConventionSet {
             rules,
             set,
             warnings,
+            instance_groups_min,
         }
     }
 
@@ -161,10 +177,13 @@ impl ConventionSet {
         check_unknown(
             src,
             &table,
-            &["schema_version", "bundle"],
+            &["schema_version", "bundle", "instance_groups"],
             "top level",
             &mut warnings,
         );
+        if let Some(toml::Value::Table(t)) = table.get("instance_groups") {
+            check_unknown(src, t, &["min_members"], "[instance_groups]", &mut warnings);
+        }
         if let Some(toml::Value::Array(bs)) = table.get("bundle") {
             for b in bs {
                 if let toml::Value::Table(t) = b {
@@ -200,6 +219,17 @@ impl ConventionSet {
             }
             _ => {}
         }
+
+        let instance_groups_min = match raw.instance_groups.and_then(|g| g.min_members) {
+            Some(m) if *m.get_ref() < 0 => {
+                return Err(err(
+                    Some(line_of(src, m.span().start)),
+                    "[instance_groups] min_members must be >= 0 (0 disables)".into(),
+                ));
+            }
+            Some(m) => Some(*m.get_ref() as usize),
+            None => None,
+        };
 
         let mut rules = Vec::new();
         for b in raw.bundle {
@@ -260,7 +290,7 @@ impl ConventionSet {
                 regex,
             });
         }
-        Ok(Self::compile(rules, warnings))
+        Ok(Self::compile(rules, warnings, instance_groups_min))
     }
 
     /// Layer sets: `presets` < `user` < `workspace`. A rule with the same
@@ -268,15 +298,25 @@ impl ConventionSet {
     pub fn merge(presets: ConventionSet, user: ConventionSet, workspace: ConventionSet) -> Self {
         let mut rules: Vec<Rule> = Vec::new();
         let mut warnings = Vec::new();
+        let mut instance_groups_min = None;
         for (prio, layer) in [presets, user, workspace].into_iter().enumerate() {
             warnings.extend(layer.warnings);
+            instance_groups_min = layer.instance_groups_min.or(instance_groups_min);
             for mut r in layer.rules {
                 r.priority = prio as u8;
                 rules.retain(|o| o.name != r.name);
                 rules.push(r);
             }
         }
-        Self::compile(rules, warnings)
+        Self::compile(rules, warnings, instance_groups_min)
+    }
+
+    /// `[instance_groups] min_members` (ADR-0015): auto groups need at least this many
+    /// sibling instances of one definition; 0 disables auto groups. The highest layer
+    /// that sets it wins; default [`DEFAULT_INSTANCE_GROUP_MIN`].
+    pub fn instance_group_min_members(&self) -> usize {
+        self.instance_groups_min
+            .unwrap_or(DEFAULT_INSTANCE_GROUP_MIN)
     }
 
     pub fn rules(&self) -> &[Rule] {
@@ -317,6 +357,11 @@ impl ConventionSet {
             s(r.color.as_deref().unwrap_or("\0none"));
             s(&r.priority.to_string());
             s("\0rule");
+        }
+        // Only when set, so fingerprints of files without the table are unchanged.
+        if let Some(m) = self.instance_groups_min {
+            s("\0instance_groups");
+            s(&m.to_string());
         }
         *h.finalize().as_bytes()
     }

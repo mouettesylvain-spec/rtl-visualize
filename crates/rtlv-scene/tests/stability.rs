@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use rtlv_db::*;
 use rtlv_frontend::{SlangConfig, SlangRunner, build_design};
-use rtlv_heur::builtin_presets;
+use rtlv_heur::{ConventionSet, builtin_presets};
 use rtlv_scene::*;
 
 use PortDir::{Input, Output};
@@ -17,10 +17,15 @@ struct Fx {
 }
 
 impl Fx {
+    /// Random tops repeat definitions: instance groups (ADR-0015, tested in t51_groups) are
+    /// off so that every instance is a box of its own here.
     fn builder(&self) -> SceneBuilder {
+        let no_groups =
+            ConventionSet::from_toml("schema_version = 1\n[instance_groups]\nmin_members = 0\n")
+                .unwrap();
         SceneBuilder::new(
             self.design.clone(),
-            builtin_presets(),
+            ConventionSet::merge(builtin_presets(), no_groups, ConventionSet::empty()),
             SceneOptions::default(),
         )
     }

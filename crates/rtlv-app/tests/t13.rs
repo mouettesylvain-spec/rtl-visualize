@@ -706,6 +706,15 @@ fn a_large_module_opens_readable_on_the_inputs_side_and_f_shows_all() {
         return;
     };
     let mut r = rig(Session::default(), None);
+    // 140 identical blocks would form one instance group (ADR-0015): this is about a module
+    // that is large as drawn, so auto groups are off
+    let ws = b.dir.path().join("ws.toml");
+    std::fs::write(
+        &ws,
+        "schema_version = 1\n[instance_groups]\nmin_members = 0\n",
+    )
+    .unwrap();
+    r.app_mut().set_convention_files(None, Some(ws));
     r.attach(&b.index);
     let v = r.app().view_info().unwrap();
     assert!(v.cropped && v.zoom > v.fit_zoom * 1.5, "{v:?}");

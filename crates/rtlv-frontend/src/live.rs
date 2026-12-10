@@ -710,6 +710,10 @@ fn run_slang(slang: &Path, config: &SlangConfig, cancel: &CancelToken) -> Result
             FailureKind::SlangUnavailable,
             format!("failed to run slang at {}: {e}", slang.display()),
         ),
+        RunError::Crashed(signal) => Fail::new(
+            FailureKind::SlangUnavailable,
+            format!("slang crashed ({signal}) at {}", slang.display()),
+        ),
     })?;
     Ok(SlangRun {
         status: out.status,

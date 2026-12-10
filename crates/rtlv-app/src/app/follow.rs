@@ -296,6 +296,7 @@ impl App {
         svc.send(crate::pipeline::Req::Arrangement(
             self.arrangement().clone(),
         ));
+        svc.send(crate::pipeline::Req::Groups(s.groups_expanded.clone()));
         svc.send(crate::pipeline::Req::Markers(s.markers));
         svc.send(crate::pipeline::Req::Sources(self.source_context(None)));
         if let Some(old) = &self.service {

@@ -11,6 +11,7 @@ mod arrange;
 mod build;
 mod diff;
 mod emit;
+mod groups;
 mod hint;
 mod info;
 mod issues;
@@ -22,12 +23,12 @@ mod params;
 mod select;
 mod tb;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use rtlv_db::{ChildRef, Design, HierPath, InstId, ModuleDb, ModuleKey};
-use rtlv_heur::ConventionSet;
+use rtlv_heur::{ConventionSet, GroupPrefs};
 use rtlv_layout::Placed;
 use rtlv_render::{Id, Scene};
 
@@ -36,6 +37,7 @@ pub use build::ModuleLayout;
 pub use diff::{
     Delta, ItemCounts, LogicLink, ModuleChanges, NamePath, PinRef, SceneChanges, diff_module,
 };
+pub use groups::{GroupHit, GroupView};
 pub use hint::{LayoutHint, LayoutHints};
 pub use issues::{DesignIssues, Issue, IssueFocus, IssueKind, IssueSubject, ModuleIssues, RefSeed};
 pub use marks::{Mark, Severity};
@@ -84,7 +86,13 @@ struct CacheKey {
     options: [u8; 16],
     /// Order hint of the module definition (zero without one).
     hint: [u8; 16],
+    /// Group preferences and expanded groups of the definition.
+    groups: [u8; 16],
 }
+
+/// Expanded instance groups (ADR-0015) per module definition name: group ids. Personal state
+/// (the session file); groups are collapsed unless listed.
+pub type GroupExpansion = BTreeMap<String, BTreeSet<String>>;
 
 pub struct SceneBuilder {
     design: Arc<Design>,
@@ -104,6 +112,8 @@ pub struct SceneBuilder {
     latest: Mutex<BTreeMap<String, Arc<ModuleLayout>>>,
     /// Connectivity per module (markers and issues).
     conn: Arc<ConnCache>,
+    /// Expanded instance groups.
+    open_groups: RwLock<GroupExpansion>,
 }
 
 type Hinted = ([u8; 16], Arc<LayoutHint>);
@@ -124,6 +134,7 @@ impl SceneBuilder {
             hints: RwLock::new(BTreeMap::new()),
             latest: Mutex::new(BTreeMap::new()),
             conn: Arc::default(),
+            open_groups: RwLock::new(GroupExpansion::new()),
         }
     }
 
@@ -184,8 +195,104 @@ impl SceneBuilder {
         self.arrangement.write().unwrap().set(def_name, key, pos);
     }
 
-    /// "Reset layout" for one module definition: forgets user positions and the order hint, so
-    /// the next scene is the plain automatic layout. `true` if there was either.
+    // ---- instance groups (ADR-0015) -------------------------------------------------------
+
+    /// User groups and dismissed auto groups of `def_name` (part of the arrangement, i.e. the
+    /// project file).
+    pub fn group_prefs(&self, def_name: &str) -> GroupPrefs {
+        self.arrangement
+            .read()
+            .unwrap()
+            .group_prefs(def_name)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Makes a user group of the instances named `members` (instance display names, see
+    /// [`ModuleScene::instance_names`]) of the module definition `def_name`, called `name` or,
+    /// if `None`, the first free "group", "group 2", ... Members are taken out of other user
+    /// groups. Returns the new group id (`user:<name>`), `None` without members. The next
+    /// `build_scene` shows it (collapsed unless its id is expanded).
+    pub fn create_group(
+        &self,
+        def_name: &str,
+        name: Option<&str>,
+        members: &[String],
+    ) -> Option<String> {
+        if members.is_empty() {
+            return None;
+        }
+        let mut a = self.arrangement.write().unwrap();
+        let mut prefs = a.group_prefs(def_name).cloned().unwrap_or_default();
+        let name = match name {
+            Some(n) if !n.trim().is_empty() => n.trim().to_string(),
+            _ => prefs.unused_name("group"),
+        };
+        let id = prefs.add_user_group(&name, members);
+        a.set_group_prefs(def_name, prefs);
+        Some(id)
+    }
+
+    /// "Ungroup": deletes a user group, or dismisses an auto group (it stays dismissed until
+    /// "reset layout"). Also forgets its expanded state. `false` if `id` is not a group id.
+    pub fn ungroup(&self, def_name: &str, id: &str) -> bool {
+        if !(id.starts_with("user:") || id.starts_with("auto:")) {
+            return false;
+        }
+        let mut a = self.arrangement.write().unwrap();
+        let mut prefs = a.group_prefs(def_name).cloned().unwrap_or_default();
+        prefs.ungroup(id);
+        a.set_group_prefs(def_name, prefs);
+        a.remove(def_name, id);
+        drop(a);
+        self.set_group_expanded(def_name, id, false);
+        true
+    }
+
+    /// Expanded groups of every definition (what the session file keeps).
+    pub fn expanded_groups(&self) -> GroupExpansion {
+        self.open_groups.read().unwrap().clone()
+    }
+
+    /// Replaces the expanded groups (session loaded).
+    pub fn set_expanded_groups(&self, e: GroupExpansion) {
+        let mut e = e;
+        e.retain(|_, v| !v.is_empty());
+        *self.open_groups.write().unwrap() = e;
+    }
+
+    pub fn is_group_expanded(&self, def_name: &str, id: &str) -> bool {
+        self.open_groups
+            .read()
+            .unwrap()
+            .get(def_name)
+            .is_some_and(|s| s.contains(id))
+    }
+
+    pub fn set_group_expanded(&self, def_name: &str, id: &str, expanded: bool) {
+        let mut o = self.open_groups.write().unwrap();
+        if expanded {
+            o.entry(def_name.to_string())
+                .or_default()
+                .insert(id.to_string());
+        } else if let Some(s) = o.get_mut(def_name) {
+            s.remove(id);
+            if s.is_empty() {
+                o.remove(def_name);
+            }
+        }
+    }
+
+    /// Expands a collapsed group or collapses an expanded one; `true` if it is now expanded.
+    pub fn toggle_group(&self, def_name: &str, id: &str) -> bool {
+        let now = !self.is_group_expanded(def_name, id);
+        self.set_group_expanded(def_name, id, now);
+        now
+    }
+
+    /// "Reset layout" for one module definition: forgets user positions, user groups and
+    /// dismissed groups, and the order hint, so the next scene is the plain automatic layout.
+    /// `true` if there was any.
     pub fn reset_positions(&self, def_name: &str) -> bool {
         let arranged = self.arrangement.write().unwrap().reset(def_name);
         self.clear_hint(def_name) || arranged
@@ -312,12 +419,17 @@ impl SceneBuilder {
         let options: [u8; 16] = blake3::hash(desc.as_bytes()).as_bytes()[..16]
             .try_into()
             .unwrap();
+        let groups = format!("{:?} {:?}", ctx.prefs, ctx.open_groups);
+        let groups: [u8; 16] = blake3::hash(groups.as_bytes()).as_bytes()[..16]
+            .try_into()
+            .unwrap();
         Ok(CacheKey {
             module: *key,
             conventions: self.fingerprint,
             expand,
             options,
             hint: hint.map_or([0; 16], |h| h.0),
+            groups,
         })
     }
 
@@ -346,14 +458,22 @@ impl SceneBuilder {
     /// its boundary ports, bundles, edges and rails.
     pub fn build_scene(&self, hier: &HierPath) -> Result<ModuleScene, SceneError> {
         let key = self.key_of(hier)?;
+        let db = self.design.module(&key)?;
         let ctx = Arc::new(Ctx {
             design: self.design.clone(),
             conv: self.conv.clone(),
             opts: self.options(),
             conn: self.conn.clone(),
+            prefs: self.group_prefs(db.def_name()),
+            open_groups: self
+                .open_groups
+                .read()
+                .unwrap()
+                .get(db.def_name())
+                .cloned()
+                .unwrap_or_default(),
         });
         let layout = self.layout_for(&ctx, &key)?;
-        let db = self.design.module(&key)?;
         let name = info::display_path(&self.design, hier)?;
         self.latest
             .lock()

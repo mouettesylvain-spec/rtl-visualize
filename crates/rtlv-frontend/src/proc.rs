@@ -34,6 +34,34 @@ impl CancelToken {
 pub(crate) enum RunError {
     Spawn(std::io::Error),
     Cancelled,
+    /// Killed by this signal (`SIGSEGV`) before it could answer (only from `--version`).
+    Crashed(String),
+}
+
+/// `SIGSEGV`-style name of the signal that killed the child, if one did.
+pub(crate) fn death_signal(status: ExitStatus) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        let s = status.signal()?;
+        let name = match s {
+            libc::SIGSEGV => "SIGSEGV",
+            libc::SIGABRT => "SIGABRT",
+            libc::SIGBUS => "SIGBUS",
+            libc::SIGILL => "SIGILL",
+            libc::SIGFPE => "SIGFPE",
+            libc::SIGKILL => "SIGKILL",
+            libc::SIGTERM => "SIGTERM",
+            libc::SIGTRAP => "SIGTRAP",
+            _ => return Some(format!("signal {s}")),
+        };
+        Some(name.to_owned())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
 }
 
 pub(crate) struct Output {

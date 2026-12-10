@@ -95,6 +95,12 @@ pub enum IdTarget {
     Edge {
         group: usize,
     },
+    /// An instance group (ADR-0015): its collapsed box, the frame of the expanded group, or the
+    /// chevron of either (see [`crate::ModuleScene::group_hit`]). Index into
+    /// [`crate::ModuleScene::groups`].
+    Group {
+        group: usize,
+    },
 }
 
 /// Scene id -> target, aligned with `Scene::items`.
@@ -117,6 +123,10 @@ pub struct IdMap {
     pub(crate) shelf: BTreeMap<Id, usize>,
     /// Ids that move with a draggable item -> that item's stable key.
     pub(crate) drag: BTreeMap<Id, String>,
+    /// Id of a group box / frame / chevron -> (group index, is the chevron).
+    pub(crate) group_ids: BTreeMap<Id, (usize, bool)>,
+    /// Pin of a collapsed group -> its layout (node, item): it stands for the member pins.
+    pub(crate) group_pin: BTreeMap<Id, (u32, u32)>,
 }
 
 impl IdMap {
@@ -143,8 +153,13 @@ impl IdMap {
     pub fn net_ids(&self, net: NetId) -> &[Id] {
         self.by_net.get(&net).map(Vec::as_slice).unwrap_or(&[])
     }
+    /// Id of the box showing `inst`: its own, or the box of the collapsed group holding it.
     pub fn inst_id(&self, inst: InstId) -> Option<Id> {
         self.by_inst.get(&inst).copied()
+    }
+    /// A pin of a collapsed group box (it stands for the same pin of every member).
+    pub fn is_group_pin(&self, id: Id) -> bool {
+        self.group_pin.contains_key(&id)
     }
 }
 

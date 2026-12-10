@@ -3,9 +3,17 @@
 cmake_minimum_required(VERSION 3.20)
 project(rtlv-slang LANGUAGES CXX)
 
-set(RTLV_SLANG_BUILD "" CACHE PATH "slang build directory (contains lib/libsvlang.a)")
-if(NOT EXISTS "${RTLV_SLANG_BUILD}/lib/libsvlang.a")
-  message(FATAL_ERROR "no lib/libsvlang.a in RTLV_SLANG_BUILD='${RTLV_SLANG_BUILD}'")
+set(RTLV_SLANG_BUILD "" CACHE PATH "slang build directory (contains lib/ or lib64/libsvlang.a)")
+# slang's build tree uses GNUInstallDirs: `lib`, or `lib64` on RHEL/Fedora/openSUSE.
+# Looked up again at each configure (RTLV_SLANG_BUILD may change).
+unset(SVLANG_LIB CACHE)
+unset(FMT_LIB CACHE)
+find_library(SVLANG_LIB NAMES libsvlang.a svlang PATHS "${RTLV_SLANG_BUILD}"
+  PATH_SUFFIXES lib lib64 NO_DEFAULT_PATH)
+find_library(FMT_LIB NAMES libfmt.a fmt PATHS "${RTLV_SLANG_BUILD}"
+  PATH_SUFFIXES lib lib64 NO_DEFAULT_PATH)
+if(NOT SVLANG_LIB OR NOT FMT_LIB)
+  message(FATAL_ERROR "no libsvlang.a/libfmt.a in lib or lib64 of RTLV_SLANG_BUILD='${RTLV_SLANG_BUILD}'")
 endif()
 if(APPLE OR WIN32)
   message(FATAL_ERROR "rtlv-slang is only supported with an ELF toolchain (GNU objcopy)")
@@ -35,10 +43,10 @@ add_custom_command(
   OUTPUT "${SERIALIZER_OBJ}"
   COMMAND "${CMAKE_COMMAND}"
     -DAR=${CMAKE_AR} -DNM=${CMAKE_NM} -DOBJCOPY=${CMAKE_OBJCOPY}
-    -DLIB=${RTLV_SLANG_BUILD}/lib/libsvlang.a -DSYM=${CV_TOSTRING}
+    -DLIB=${SVLANG_LIB} -DSYM=${CV_TOSTRING}
     -DORIG=${SERIALIZER_ORIG} -DOUT=${SERIALIZER_OBJ}
     -P "${CMAKE_CURRENT_SOURCE_DIR}/redirect.cmake"
-  DEPENDS "${RTLV_SLANG_BUILD}/lib/libsvlang.a" "${CMAKE_CURRENT_SOURCE_DIR}/redirect.cmake"
+  DEPENDS "${SVLANG_LIB}" "${CMAKE_CURRENT_SOURCE_DIR}/redirect.cmake"
   VERBATIM)
 
 add_executable(rtlv-slang src/main.cpp src/elide.cpp "${SERIALIZER_OBJ}")
@@ -56,6 +64,6 @@ target_include_directories(rtlv-slang SYSTEM PRIVATE
 find_package(Threads REQUIRED)
 # The redirected object precedes the archive, so the archive's own copy is never pulled in.
 target_link_libraries(rtlv-slang PRIVATE
-  "${RTLV_SLANG_BUILD}/lib/libsvlang.a"
-  "${RTLV_SLANG_BUILD}/lib/libfmt.a"
+  "${SVLANG_LIB}"
+  "${FMT_LIB}"
   Threads::Threads ${CMAKE_DL_LIBS})

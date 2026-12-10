@@ -620,6 +620,7 @@ impl App {
                 .collect(),
         ));
         service.send(Req::Arrangement(self.arrangement().clone()));
+        service.send(Req::Groups(self.state.session.groups_expanded.clone()));
         for p in &needs.tree {
             service.send(Req::Children(p.clone()));
         }

@@ -35,3 +35,6 @@ Required tests: selection round-trips through TOML to exactly the reported match
 
 ## Format-preserving edits (ADR-0012)
 Insert, replace and remove one `[[bundle]]` block preserving all other bytes; refuse unparsable input.
+
+## Instance groups (ADR-0015)
+`instance_groups(&ModuleDb, &Conventions, &GroupPrefs)` and `instance_groups_with_defs(.., child_defs)` (caller passes child definition names; use this one when child dbs are loaded): auto groups by child definition (>= `[instance_groups] min_members`, default 8), user groups and dismissals from `GroupPrefs` (project file), label from common prefix/suffix. Required tests: determinism, lossless (each instance in at most one group), threshold and disable, user group precedence, dismissal, label patterns (`rvfi_csr_*_if`, `x[*]`, none), conventions parse errors, perf (10k instances < 50 ms).

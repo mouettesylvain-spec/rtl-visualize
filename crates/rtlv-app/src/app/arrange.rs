@@ -73,20 +73,19 @@ impl App {
     /// Would undo change what is on screen?
     fn undo_shows_here(&self) -> bool {
         self.arranged_key().is_some_and(|k| {
-            self.layout
-                .undo
-                .last()
-                .is_some_and(|a| a.positions(&k) != self.layout.arrangement.positions(&k))
+            let now = &self.layout.arrangement;
+            self.layout.undo.last().is_some_and(|a| {
+                a.positions(&k) != now.positions(&k) || a.group_prefs(&k) != now.group_prefs(&k)
+            })
         })
     }
 
-    /// Does the module on screen have moved items?
+    /// Does the module on screen have moved items, user groups or dismissed groups?
     pub fn is_arranged(&self) -> bool {
         self.arranged_key().is_some_and(|k| {
-            self.layout
-                .arrangement
-                .positions(&k)
-                .is_some_and(|p| !p.is_empty())
+            let a = &self.layout.arrangement;
+            a.positions(&k).is_some_and(|p| !p.is_empty())
+                || a.group_prefs(&k).is_some_and(|g| !g.is_empty())
         })
     }
 
@@ -139,7 +138,7 @@ impl App {
                 }))
     }
 
-    fn remember(&mut self, before: Arrangement) {
+    pub(super) fn remember(&mut self, before: Arrangement) {
         if self.layout.undo.len() == UNDO_DEPTH {
             self.layout.undo.remove(0);
         }
@@ -147,7 +146,7 @@ impl App {
     }
 
     /// Save the project file and rebuild the view.
-    fn commit_layout(&mut self) {
+    pub(super) fn commit_layout(&mut self) {
         if let (Some(dir), None) = (&self.layout.project_dir, &self.layout.error) {
             let saved = if self.layout.arrangement.is_empty() {
                 self.layout.arrangement.save(dir)
@@ -171,6 +170,8 @@ impl App {
         }
         let a = self.layout.arrangement.clone();
         self.send(Req::Arrangement(a));
+        // the tree shows the groups (user groups and dismissals live in the arrangement)
+        self.refresh_children();
         if self.cache.scene.is_some() {
             let f = self.state.focus().clone();
             self.send(Req::Scene(f));

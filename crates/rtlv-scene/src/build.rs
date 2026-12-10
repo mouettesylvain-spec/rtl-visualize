@@ -9,11 +9,13 @@ use rtlv_db::{
     ParamKind, PortDir, PortId,
 };
 use rtlv_heur::{
-    BundleRole, ConventionSet, InstanceEdge, PortItem, ViewOptions, build_view,
-    collapse_typed_ports, find_global_nets, merge_parallel_edges_excluding, rails,
+    BundleRole, ConventionSet, GroupPrefs, GroupSource, InstanceEdge, PortItem, ViewOptions,
+    build_view, collapse_typed_ports, find_global_nets, instance_groups_with_defs,
+    merge_parallel_edges_excluding, rails,
 };
 use rtlv_layout::{
-    EdgeSpec, LayoutInput, NodeKind, NodeSpec, OrderHint, Placed, PortSpec, layout_hinted,
+    Cluster, EdgeSpec, LayoutInput, NodeKind, NodeSpec, OrderHint, Placed, PortSpec,
+    layout_clustered,
 };
 use rtlv_render::text::{Face, measure};
 
@@ -30,6 +32,10 @@ pub(crate) struct Ctx {
     pub conv: Arc<ConventionSet>,
     pub opts: SceneOptions,
     pub conn: Arc<ConnCache>,
+    /// User groups and dismissals of the focus module's definition (ADR-0015).
+    pub prefs: GroupPrefs,
+    /// Ids of the focus module's instance groups shown expanded.
+    pub open_groups: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -129,11 +135,66 @@ pub(crate) struct NodeDef {
     pub h: f32,
     /// Boundary nodes: tall tags (see `metrics::tag_size`).
     pub far_tags: bool,
+    /// Member of a collapsed instance group: not laid out or drawn (its group box is).
+    pub hidden: bool,
+    /// The node of an instance group: its collapsed box, or (expanded) the region of its grid.
+    pub group: Option<GroupTag>,
+    /// Collapsed group box: per item, the member `(node, item)`s it stands for.
+    pub merged: Vec<Vec<(u32, u32)>>,
+    /// Member of an expanded group: a compact card titled with this (the varying part of the
+    /// member names); definition and parameters are in the group frame header.
+    pub compact: Option<String>,
+    /// Compact card: pins without a wire, not drawn ("+k").
+    pub more: usize,
+}
+
+/// What makes a node the box of an instance group.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GroupTag {
+    /// Index into `ModuleLayout::igroups`.
+    pub index: usize,
+    pub label: String,
+    pub count: usize,
+    pub def: String,
+}
+
+/// One instance group of the focus module (ADR-0015).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GroupDef {
+    pub id: String,
+    pub label: String,
+    /// Child definition (empty for a user group mixing definitions).
+    pub def: String,
+    pub members: Vec<InstId>,
+    pub user: bool,
+    pub expanded: bool,
+    /// Layout node: the group box (collapsed) or the grid region (expanded).
+    pub node: u32,
+    /// Automatic frame of the expanded grid `[x, y, w, h]` in scene coordinates.
+    pub frame: [f32; 4],
+    /// Inner margin of the expanded frame around its members.
+    pub pad: f32,
 }
 
 impl NodeDef {
+    /// Title of the card (the group label for a group box, the short name of a compact card).
+    pub fn title(&self) -> &str {
+        match (&self.group, &self.compact) {
+            (Some(g), _) => &g.label,
+            (None, Some(c)) => c,
+            (None, None) => &self.name,
+        }
+    }
+
     /// Second header line.
     pub fn def_line(&self) -> String {
+        if let Some(g) = &self.group {
+            return if g.def.is_empty() {
+                format!("\u{d7}{} instances", g.count)
+            } else {
+                format!("\u{d7}{} {}", g.count, g.def)
+            };
+        }
         if self.ghost {
             format!("{} \u{b7} unresolved", self.def_name)
         } else {
@@ -208,6 +269,10 @@ pub struct ModuleLayout {
     pub(crate) loose: Vec<Loose>,
     /// Stubs of unused nets, drawn below the layout.
     pub(crate) shelf: Shelf,
+    /// Instance groups (ADR-0015), in `rtlv_heur::instance_groups` order.
+    pub(crate) igroups: Vec<GroupDef>,
+    /// Interface members shown on the real port of the same name: `(net, node, item)`.
+    pub(crate) member_ports: Vec<(NetId, u32, u32)>,
 }
 
 /// More than [`DENSE_MAX`] ports of one boundary side that no wire reaches.
@@ -502,6 +567,11 @@ pub(crate) fn compute_layout(
         w: 0.0,
         h: 0.0,
         far_tags: false,
+        hidden: false,
+        group: None,
+        merged: vec![],
+        compact: None,
+        more: 0,
     };
     nodes.push(blank("<in>"));
     nodes.push(blank("<out>"));
@@ -558,6 +628,11 @@ pub(crate) fn compute_layout(
                     w: 0.0,
                     h: 0.0,
                     far_tags: false,
+                    hidden: false,
+                    group: None,
+                    merged: vec![],
+                    compact: None,
+                    more: 0,
                 });
                 child_of.push(Some(ci));
             }
@@ -614,6 +689,11 @@ pub(crate) fn compute_layout(
                     w: 0.0,
                     h: 0.0,
                     far_tags: false,
+                    hidden: false,
+                    group: None,
+                    merged: vec![],
+                    compact: None,
+                    more: 0,
                 });
                 child_of.push(None);
             }
@@ -622,6 +702,8 @@ pub(crate) fn compute_layout(
 
     // ---- member pins of interface instances (ADR-0014) ---------------------------------------
     let mut member_item: BTreeMap<NetId, (u32, u32)> = BTreeMap::new();
+    // a member named like a real port of the interface is that port (one row per name)
+    let mut member_port: Vec<(NetId, u32, u32, PortId)> = Vec::new();
     for (ni, n) in db.nets.iter().enumerate() {
         let NetKind::IfaceMember { inst, member } = n.kind else {
             continue;
@@ -630,10 +712,27 @@ pub(crate) fn compute_layout(
             continue;
         };
         let net = NetId(ni as u32);
+        if let Some(ci) = child_of.get(inst.idx()).and_then(Option::as_ref) {
+            let name = db.string(member);
+            let port = ci
+                .db
+                .ports
+                .iter()
+                .position(|p| ci.db.string(p.name) == name);
+            if let Some(p) = port
+                && ci.port_item[p] != u32::MAX
+            {
+                member_port.push((net, 2 + inst.0, ci.port_item[p], PortId(p as u32)));
+                continue;
+            }
+        }
         member_item.insert(net, (2 + inst.0, node.items.len() as u32));
         node.items
             .push(member_item_def(db.string(member), net, n.width));
     }
+
+    // ---- instance groups (ADR-0015) ----------------------------------------------------------
+    let (mut igroups, remap) = group_nodes(ctx, &db, &mut nodes);
 
     // ---- connectivity -----------------------------------------------------------------------
     let child_db = |i: InstId| child_of.get(i.idx())?.as_ref().map(|c| c.db.clone());
@@ -736,7 +835,15 @@ pub(crate) fn compute_layout(
         }
     }
     // a member pin is driven or read by whatever the rest of the net does
-    for (&net, &(node, item)) in &member_item {
+    let members = member_item
+        .iter()
+        .map(|(&net, &(node, item))| (net, node, item, None))
+        .chain(
+            member_port
+                .iter()
+                .map(|&(net, node, item, p)| (net, node, item, Some(p))),
+        );
+    for (net, node, item, port) in members {
         let w = db.nets[net.idx()].width.max(1);
         let (class, offset) = rep[net.idx()];
         pins.push((
@@ -744,12 +851,34 @@ pub(crate) fn compute_layout(
             Pin {
                 node,
                 item,
-                port: None,
+                port,
                 role: Role::Unk,
                 lo: offset,
                 hi: offset + w - 1,
             },
         ));
+    }
+    // a merged pin of a collapsed group counts the members connected there
+    let connected: BTreeSet<(u32, u32)> = pins.iter().map(|(_, p)| (p.node, p.item)).collect();
+    for n in nodes.iter_mut().filter(|n| !n.merged.is_empty()) {
+        for (it, from) in n.items.iter_mut().zip(&n.merged) {
+            let k = from.iter().filter(|e| connected.contains(e)).count();
+            if k > 1 {
+                let x = format!("\u{d7}{k}");
+                it.label = format!("{} {x}", it.label);
+                match &mut it.chip {
+                    Some(c) => *c = format!("{c} {x}"),
+                    None if it.suffix.is_empty() => it.suffix = x,
+                    None => it.suffix = format!("{} {x}", it.suffix),
+                }
+            }
+        }
+    }
+    for (_, p) in &mut pins {
+        if let Some(&(n, i)) = remap.get(&(p.node, p.item)) {
+            p.node = n;
+            p.item = i;
+        }
     }
     pins.sort_by_key(|(n, p)| (*n, p.node, p.item, p.port.map(|x| x.0)));
 
@@ -760,6 +889,7 @@ pub(crate) fn compute_layout(
         if node < 2 { 2 - r } else { r }
     };
     let is_bundle = |node: u32, item: u32| nodes[node as usize].items[item as usize].is_bundle();
+    let is_group = |n: u32| nodes[n as usize].group.is_some();
     type Key = ((u32, u32), (u32, u32));
     let mut acc: BTreeMap<Key, Vec<Signal>> = BTreeMap::new();
     let mut i = 0;
@@ -792,7 +922,8 @@ pub(crate) fn compute_layout(
         let quad = drv.len() * loads.len() <= 4096;
         for l in &loads {
             let mut conn = |d: &Pin| {
-                if d.node == l.node && d.item == l.item {
+                // a collapsed group does not show the wires between its members
+                if d.node == l.node && (d.item == l.item || is_group(d.node)) {
                     return;
                 }
                 let (mut s, mut t) = ((d.node, d.item), (l.node, l.item));
@@ -864,7 +995,20 @@ pub(crate) fn compute_layout(
         });
     }
     // a member pin is labelled on the side its wires leave from
-    for &(node, item) in member_item.values() {
+    let merged_members = nodes.iter().enumerate().flat_map(|(ni, n)| {
+        n.items
+            .iter()
+            .enumerate()
+            .filter(move |_| !n.merged.is_empty())
+            .filter(|(_, it)| matches!(it.body, ItemBody::Member(_)))
+            .map(move |(ii, _)| (ni as u32, ii as u32))
+    });
+    let member_pins: Vec<(u32, u32)> = member_item
+        .values()
+        .copied()
+        .chain(merged_members)
+        .collect();
+    for &(node, item) in &member_pins {
         let src = groups.iter().any(|g| g.src == (node, item));
         let dst = groups.iter().any(|g| g.dst == (node, item));
         nodes[node as usize].items[item as usize].rank = match (src, dst) {
@@ -1094,6 +1238,22 @@ pub(crate) fn compute_layout(
         shelf = marks::shelf(a, &db, key, &ctx.opts, &rail_nets, child_db);
     }
 
+    // ---- compact cards show only their wired pins -------------------------------------------
+    let used: BTreeSet<(u32, u32)> = groups.iter().flat_map(|g| [g.src, g.dst]).collect();
+    for (ni, n) in nodes.iter_mut().enumerate() {
+        if n.compact.is_none() {
+            continue;
+        }
+        for (ii, it) in n.items.iter_mut().enumerate() {
+            if it.rail.is_none() && !it.absorbed && !used.contains(&(ni as u32, ii as u32)) {
+                it.absorbed = true;
+                it.cue = None;
+                it.mark = None;
+                n.more += 1;
+            }
+        }
+    }
+
     // ---- pin sides, rows and node sizes ----------------------------------------------------
     let crowded = groups.len() > CROWDED_WIRES;
     let stub_max = if crowded {
@@ -1189,7 +1349,7 @@ pub(crate) fn compute_layout(
     // ---- layout -------------------------------------------------------------------------
     let mut specs: Vec<NodeSpec> = Vec::new();
     for (ni, n) in nodes.iter().enumerate() {
-        if ni < 2 && n.in_pins.is_empty() && n.out_pins.is_empty() {
+        if (ni < 2 && n.in_pins.is_empty() && n.out_pins.is_empty()) || n.hidden {
             continue;
         }
         let mut s = NodeSpec::new(ni as u32, n.w, n.h);
@@ -1261,7 +1421,35 @@ pub(crate) fn compute_layout(
         },
     };
     let hint = hint.map(|h| h.resolve(&nodes));
-    let (placed, order) = layout_hinted(&flat_input, hint.as_ref());
+    let clusters: Vec<Cluster> = igroups
+        .iter()
+        .filter(|g| g.expanded)
+        .map(|g| {
+            let members: Vec<u32> = g.members.iter().map(|m| 2 + m.0).collect();
+            let side = |f: fn(&NodeDef) -> f32| {
+                members
+                    .iter()
+                    .map(|&m| f(&nodes[m as usize]))
+                    .fold(0.0, f32::max)
+            };
+            // about a quarter of a card between columns, room for stubs and tracks
+            let gap = (
+                (side(|n| n.w) * 0.25).max(GROUP_GAP_X) + side(|n| n.stub_l) + side(|n| n.stub_r),
+                GROUP_GAP_Y,
+            );
+            let pad = GROUP_PAD.max(side(|n| n.stub_l).max(side(|n| n.stub_r)) + 8.0);
+            Cluster {
+                id: g.node,
+                columns: Cluster::default_columns(members.len()),
+                members,
+                header: GROUP_HEADER,
+                pad,
+                gap,
+            }
+        })
+        .collect();
+    let laid = layout_clustered(&flat_input, &clusters, hint.as_ref());
+    let (placed, order) = (laid.placed, laid.order);
     let placed = Arc::new(placed);
 
     // ---- frame --------------------------------------------------------------------------
@@ -1311,12 +1499,23 @@ pub(crate) fn compute_layout(
     let ox = ((frame_w - bw) * 0.5).floor() - b.x;
     let origin = (ox, top - b.y);
     let frame = [0.0, 0.0, frame_w, frame_h];
+    for ((g, r), c) in igroups
+        .iter_mut()
+        .filter(|g| g.expanded)
+        .zip(&laid.frames)
+        .zip(&clusters)
+    {
+        g.frame = [r.x + origin.0, r.y + origin.1, r.w, r.h];
+        g.pad = c.pad;
+    }
     let flat = crate::arrange::flatten(&nodes, &placed, origin, &flat_input);
     Ok(ModuleLayout {
         key: *key,
         flat,
         loose,
         shelf,
+        igroups,
+        member_ports: member_port.iter().map(|m| (m.0, m.1, m.2)).collect(),
         nodes,
         groups,
         rails: rail_defs,
@@ -1329,6 +1528,161 @@ pub(crate) fn compute_layout(
         subtitle,
         stub_max,
     })
+}
+
+/// Member `(node, item)` -> group box `(node, item)`.
+type Remap = HashMap<(u32, u32), (u32, u32)>;
+
+/// What differs between `names`: each without the prefix and suffix they all share (cut at a
+/// separator, brackets kept balanced); a name left empty stays whole.
+pub(crate) fn varying_parts(names: &[&str]) -> Vec<String> {
+    let first = names.first().copied().unwrap_or("");
+    let balanced = |t: &str| t.matches('[').count() == t.matches(']').count();
+    let sep = |c: char| !c.is_alphanumeric();
+    let mut pre = first.len();
+    let mut suf = first.len();
+    for n in names {
+        pre = pre.min(
+            first
+                .bytes()
+                .zip(n.bytes())
+                .take_while(|(a, b)| a == b)
+                .count(),
+        );
+        suf = suf.min(
+            first
+                .bytes()
+                .rev()
+                .zip(n.bytes().rev())
+                .take_while(|(a, b)| a == b)
+                .count(),
+        );
+    }
+    // the prefix ends with a separator, the suffix starts with one
+    while pre > 0
+        && !(first.is_char_boundary(pre) && first[..pre].ends_with(sep) && balanced(&first[..pre]))
+    {
+        pre -= 1;
+    }
+    while suf > 0
+        && !(first.is_char_boundary(first.len() - suf)
+            && first[first.len() - suf..].starts_with(|c: char| sep(c) && c != ']')
+            && balanced(&first[first.len() - suf..]))
+    {
+        suf -= 1;
+    }
+    names
+        .iter()
+        .map(|n| {
+            let (a, b) = (pre.min(n.len()), n.len().saturating_sub(suf));
+            match n.get(a..b.max(a)) {
+                Some(m) if !m.is_empty() && names.len() > 1 => m.to_string(),
+                _ => n.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// Identity of an item across the members of a group: what merges into one pin.
+fn merge_key(it: &ItemDef) -> String {
+    match &it.body {
+        ItemBody::Single(_) | ItemBody::Ghost(_) => format!("port:{}", it.name),
+        ItemBody::Bundle { key, .. } => format!("bundle:{key}"),
+        ItemBody::Member(_) => format!("member:{}", it.name),
+        ItemBody::Dense { key, .. } => key.clone(),
+    }
+}
+
+/// Instance groups of the focus module (ADR-0015). Appends one node per group: a collapsed
+/// group is a box whose items are the union (by name) of its members' items, the members
+/// become hidden; an expanded one is the region of its grid (hidden itself, its members stay).
+/// Returns the groups and, for collapsed ones, member `(node, item)` -> group `(node, item)`.
+fn group_nodes(ctx: &Ctx, db: &ModuleDb, nodes: &mut Vec<NodeDef>) -> (Vec<GroupDef>, Remap) {
+    let mut remap = HashMap::new();
+    let defs: Vec<&str> = nodes[2..].iter().map(|n| n.def_name.as_str()).collect();
+    let found = instance_groups_with_defs(db, &ctx.conv, &ctx.prefs, &defs);
+    let mut out = Vec::with_capacity(found.len());
+    for g in found {
+        let index = out.len();
+        let node = nodes.len() as u32;
+        let expanded = ctx.open_groups.contains(&g.id);
+        let first = &nodes[2 + g.members[0].idx()];
+        let mut n = NodeDef {
+            inst: first.inst,
+            name: g.id.clone(),
+            def_name: g.def.clone(),
+            child: first.child,
+            ghost: first.ghost,
+            expandable: false,
+            items: vec![],
+            chips: vec![],
+            rails: vec![],
+            in_pins: vec![],
+            out_pins: vec![],
+            rows: vec![],
+            dual: vec![],
+            stub_l: 0.0,
+            stub_r: 0.0,
+            w: 0.0,
+            h: 0.0,
+            far_tags: false,
+            hidden: expanded,
+            group: Some(GroupTag {
+                index,
+                label: g.label.clone(),
+                count: g.members.len(),
+                def: g.def.clone(),
+            }),
+            merged: vec![],
+            compact: None,
+            more: 0,
+        };
+        if expanded {
+            // the frame header shows what the members share
+            n.chips = first.chips.clone();
+            let names: Vec<&str> = g
+                .members
+                .iter()
+                .map(|m| nodes[2 + m.idx()].name.as_str())
+                .collect();
+            let short = varying_parts(&names);
+            for (m, t) in g.members.iter().zip(short) {
+                let member = &mut nodes[2 + m.idx()];
+                member.compact = Some(t);
+                member.chips.clear();
+            }
+        } else {
+            let mut at: HashMap<String, u32> = HashMap::new();
+            for m in &g.members {
+                let mi = 2 + m.0;
+                let member = &mut nodes[mi as usize];
+                member.hidden = true;
+                for (ii, it) in member.items.iter().enumerate() {
+                    let k = merge_key(it);
+                    let slot = *at.entry(k).or_insert_with(|| {
+                        n.items.push(it.clone());
+                        n.merged.push(vec![]);
+                        n.items.len() as u32 - 1
+                    });
+                    n.merged[slot as usize].push((mi, ii as u32));
+                    remap.insert((mi, ii as u32), (node, slot));
+                }
+            }
+        }
+        nodes.push(n);
+        out.push(GroupDef {
+            id: g.id,
+            label: g.label,
+            def: g.def,
+            members: g.members,
+            user: g.source == GroupSource::User,
+            expanded,
+            node,
+            frame: [0.0; 4],
+            pad: GROUP_PAD,
+        });
+    }
+    (out, remap)
 }
 
 /// Replaces more than [`DENSE_MAX`] unbundled wires between the same two boxes (or a box and one

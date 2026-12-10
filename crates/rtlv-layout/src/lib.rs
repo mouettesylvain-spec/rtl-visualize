@@ -9,12 +9,14 @@
 #![allow(clippy::needless_range_loop)]
 
 mod cache;
+mod cluster;
 mod grid;
 mod hint;
 mod route;
 mod sugiyama;
 
 pub use cache::{LayoutCache, layout_cached};
+pub use cluster::{Cluster, ClusteredLayout, layout_clustered};
 pub use hint::{NodeOrder, OrderHint, SLACK_DIV, SLACK_MIN};
 pub use route::{RouteOptions, arrange};
 

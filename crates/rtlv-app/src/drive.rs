@@ -107,6 +107,12 @@ pub enum Step {
     Issue(String),
     /// Switch the unconnected markers.
     Markers,
+    /// Expand / collapse the instance group of the focus module with this label or id.
+    Group(String),
+    /// Make a user group of these instances of the focus module.
+    GroupSel(Vec<String>),
+    /// Ungroup the group with this label or id.
+    Ungroup(String),
     /// Rest the pointer on the named item.
     Hover(String),
     /// Raw input at logical positions.
@@ -287,6 +293,15 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
             }),
             "issue" => Step::Issue(need()?),
             "markers" => Step::Markers,
+            "group" => Step::Group(need()?),
+            "groupsel" => Step::GroupSel(
+                need()?
+                    .split(',')
+                    .map(|n| n.trim().to_owned())
+                    .filter(|n| !n.is_empty())
+                    .collect(),
+            ),
+            "ungroup" => Step::Ungroup(need()?),
             "hover" => Step::Hover(need()?),
             "pointer" => {
                 let [x, y] = numbers(&need()?)?;
@@ -578,6 +593,16 @@ impl Driven {
                     self.app.notify_socket(),
                     self.app.editor_server()
                 );
+                for g in self.app.groups() {
+                    println!(
+                        "report: group {} `{}` ×{} {} expanded {}",
+                        g.id,
+                        g.label,
+                        g.insts.len(),
+                        g.def,
+                        g.expanded
+                    );
+                }
                 for (i, r) in self.app.suggestion_rows().iter().enumerate().take(12) {
                     println!("report: suggestion {i} {} {:?}", r.suggestion.name, r.names);
                 }
@@ -730,6 +755,29 @@ impl Driven {
                         }
                     }
                     Step::Markers => self.app.dispatch(Action::ToggleMarkers),
+                    Step::Group(g) => {
+                        if !self.app.toggle_group(&g) {
+                            eprintln!(
+                                "rtlv: script: no group `{g}` in the focus module (groups: {:?})",
+                                self.app
+                                    .groups()
+                                    .iter()
+                                    .map(|g| format!("{} {}", g.id, g.label))
+                                    .collect::<Vec<_>>()
+                            );
+                        }
+                    }
+                    Step::GroupSel(names) => {
+                        if self.app.group_instances(&names, None).is_none() {
+                            eprintln!("rtlv: script: cannot group {names:?}");
+                        }
+                    }
+                    Step::Ungroup(g) => match self.app.find_group(&g).map(|g| g.id) {
+                        Some(id) => {
+                            self.app.ungroup(&id);
+                        }
+                        None => eprintln!("rtlv: script: no group `{g}` in the focus module"),
+                    },
                     Step::Hover(n) => {
                         if let Some(r) = self.item(&n) {
                             self.pointer(&[r.center() - egui::vec2(3.0, 0.0), r.center()], false);
@@ -892,6 +940,11 @@ mod tests {
             parse_script("key=F11").unwrap()[1],
             Step::Press(Key::F11)
         ));
+        let s = parse_script("group=rvfi_csr_*;groupsel=u_a, u_b,;ungroup=user:group").unwrap();
+        assert_eq!(s[1], Step::Group("rvfi_csr_*".into()));
+        assert_eq!(s[3], Step::GroupSel(vec!["u_a".into(), "u_b".into()]));
+        assert_eq!(s[5], Step::Ungroup("user:group".into()));
+        assert!(parse_script("group").is_err() && parse_script("groupsel=").is_err());
     }
 
     #[test]

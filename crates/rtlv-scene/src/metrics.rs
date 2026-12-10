@@ -92,6 +92,20 @@ pub const SHELF_SPACE: f32 = 18.0;
 pub const SHELF_LEAD: f32 = 22.0;
 // ---- focus frame
 pub const FRAME_PAD: f32 = 34.0;
+// expanded instance group (ADR-0015): header band, inner margin and gaps of the member grid
+pub const GROUP_HEADER: f32 = 52.0;
+pub const GROUP_TITLE_SIZE: f32 = 26.0;
+/// Smallest size of the large title a card shows when zoomed out.
+pub const FAR_TITLE_MIN: f32 = 19.0;
+pub const GROUP_PAD: f32 = 22.0;
+pub const GROUP_GAP_X: f32 = 28.0;
+pub const GROUP_GAP_Y: f32 = 18.0;
+/// Header of a compact card (member of an expanded group): the name line only.
+pub const COMPACT_HEADER_H: f32 = 30.0;
+/// Smallest compact card.
+pub const COMPACT_MIN_W: f32 = 120.0;
+/// Offset of each of the two cards stacked behind a collapsed group box.
+pub const GROUP_STACK: f32 = 4.0;
 pub const TITLE_H: f32 = 60.0;
 pub const CONTENT_TOP: f32 = 18.0;
 pub const FRAME_RADIUS: f32 = 18.0;
@@ -180,7 +194,15 @@ pub fn item_w(it: &ItemDef) -> f32 {
 
 /// Height of the header band of a card.
 pub fn header_h(n: &NodeDef) -> f32 {
+    if n.compact.is_some() {
+        return COMPACT_HEADER_H;
+    }
     HEADER_H + if n.chips.is_empty() { 0.0 } else { CHIPS_H }
+}
+
+/// "+k" of a compact card: its pins not drawn.
+pub fn more_text(n: &NodeDef) -> Option<String> {
+    (n.compact.is_some() && n.more > 0).then(|| format!("+{}", n.more))
 }
 
 /// Vertical centre of port row `r`, from the card top.
@@ -200,7 +222,14 @@ pub fn card_h(n: &NodeDef) -> f32 {
 /// Width needed by the header of a card (name + rail dots, module name, chips).
 pub fn header_w(n: &NodeDef) -> f32 {
     let dots = n.rails.len() as f32 * RAIL_STEP;
-    let name = NAME_X + measure(Face::Semibold, NAME_SIZE, &n.name) + dots + 16.0;
+    let name = NAME_X + measure(Face::Semibold, NAME_SIZE, n.title()) + dots + 16.0;
+    if n.compact.is_some() {
+        let more = more_text(n).map_or(0.0, |t| measure(Face::Regular, DEF_SIZE, &t) + 8.0);
+        // the far title (centred, at least FAR_TITLE_MIN) fits too: members are read from far
+        // (the title run's width limit applies to both sizes)
+        let far = measure(Face::Semibold, FAR_TITLE_MIN, n.title()) + NAME_X + INSET + dots + more;
+        return (name + more).max(far + 4.0);
+    }
     let more = if n.expandable { 18.0 } else { 0.0 };
     let def = INSET + measure(Face::Regular, DEF_SIZE, &n.def_line()) + more + INSET;
     let chips: f32 = n
@@ -234,7 +263,12 @@ pub fn card_w(n: &NodeDef) -> f32 {
             }
         })
         .fold(0.0, f32::max);
-    rows.max(header_w(n)).ceil().clamp(CARD_MIN_W, CARD_MAX_W)
+    let min = if n.compact.is_some() {
+        COMPACT_MIN_W
+    } else {
+        CARD_MIN_W
+    };
+    rows.max(header_w(n)).ceil().clamp(min, CARD_MAX_W)
 }
 
 /// Widths granted to the left and right label of a row in a card `w` wide.

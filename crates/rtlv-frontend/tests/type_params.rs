@@ -101,27 +101,114 @@ impl Src {
 }
 
 /// Relocate every slang address (declarations and references alike), as a run with a
-/// different memory layout would; reverses their relative order too.
+/// different memory layout would; reverses their relative order too. Structural (T53,
+/// T52 proposal item 6): `addr` field values and symbol references in strings, whatever
+/// their digit count (glibc malloc / non-PIE builds give 8-9 digits). The JSON text is
+/// rewritten in place, so key order is kept.
 fn relocate(json: &str) -> String {
-    let mut out = String::new();
-    let mut digits = String::new();
-    for c in json.chars().chain(['\0']) {
-        if c.is_ascii_digit() {
-            digits.push(c);
-            continue;
-        }
-        if digits.len() >= 12 {
-            let v: u64 = digits.parse().unwrap();
-            out += &(999_999_999_999_999 - v).to_string();
-        } else {
-            out += &digits;
-        }
-        digits.clear();
-        if c != '\0' {
-            out.push(c);
+    let moved = |v: &str| (999_999_999_999_999u64 - v.parse::<u64>().unwrap()).to_string();
+    let b = json.as_bytes();
+    let mut out = String::with_capacity(json.len());
+    let mut last_key = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' => {
+                let mut j = i + 1;
+                while b[j] != b'"' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                let content = &json[i + 1..j];
+                let mut k = j + 1;
+                while k < b.len() && b[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                let is_key = k < b.len() && b[k] == b':';
+                out.push('"');
+                if is_key || last_key == "literal" {
+                    out += content;
+                } else {
+                    out += &map_refs(content, moved);
+                }
+                out.push('"');
+                if is_key {
+                    content.clone_into(&mut last_key);
+                }
+                i = j + 1;
+            }
+            c if c.is_ascii_digit() => {
+                let mut j = i;
+                while j < b.len() && b[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if last_key == "addr" {
+                    out += &moved(&json[i..j]);
+                } else {
+                    out += &json[i..j];
+                }
+                i = j;
+            }
+            _ => {
+                let c = json[i..].chars().next().unwrap();
+                out.push(c);
+                i += c.len_utf8();
+            }
         }
     }
     out
+}
+
+/// Ranges of the symbol references (`<n> name`, `<n> ` at the end) in a string: a digit
+/// run at the start or after `( , < { [ ;` or a space, followed by a space and an
+/// identifier or the end.
+fn ref_numbers(s: &str) -> Vec<(usize, usize)> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let starts = b[i].is_ascii_digit()
+            && (i == 0 || matches!(b[i - 1], b'(' | b',' | b'<' | b'{' | b'[' | b';' | b' '));
+        if !starts {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < b.len() && b[j].is_ascii_digit() {
+            j += 1;
+        }
+        let after = b.get(j + 1).copied();
+        if b.get(j) == Some(&b' ')
+            && after.is_none_or(|c| c.is_ascii_alphabetic() || matches!(c, b'_' | b'$' | b'\\'))
+        {
+            out.push((i, j));
+        }
+        i = j;
+    }
+    out
+}
+
+fn map_refs(s: &str, f: impl Fn(&str) -> String) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut last = 0;
+    for (a, z) in ref_numbers(s) {
+        out += &s[last..a];
+        out += &f(&s[a..z]);
+        last = z;
+    }
+    out += &s[last..];
+    out
+}
+
+#[test]
+fn relocation_is_structural() {
+    let j = r#"{"addr":12345678,"type":"t#(23456789 x,7 y)","literal":"12 apples","s":"9 ","v":"8'h1 2"}"#;
+    let m = relocate(j);
+    assert_eq!(
+        m,
+        r#"{"addr":999999987654321,"type":"t#(999999976543210 x,999999999999992 y)","literal":"12 apples","s":"999999999999990 ","v":"8'h1 2"}"#
+    );
+    assert!(has_run_id("pair#(12345678 x)") && !has_run_id("logic[3:0]"));
+    assert!(has_run_id("struct packed{1234 a b;1234 a c;}"));
 }
 
 fn parse(json: &str) -> AstJson {
@@ -151,11 +238,9 @@ fn specs<'a>(s: &'a BuildStats, def: &str) -> Vec<&'a ModuleTiming> {
     s.timings.iter().filter(|t| t.def_name == def).collect()
 }
 
-/// Has a `<long number> name` reference or a `$<n>` counter.
+/// Has a `<number> name` symbol reference (any length) or a `$<n>` counter.
 fn has_run_id(s: &str) -> bool {
-    let addr = s
-        .match_indices(' ')
-        .any(|(i, _)| s[..i].bytes().rev().take_while(u8::is_ascii_digit).count() >= 10);
+    let addr = !ref_numbers(s).is_empty();
     let counter = s
         .match_indices('$')
         .any(|(i, _)| s[i + 1..].starts_with(|c: char| c.is_ascii_digit()));
@@ -222,7 +307,10 @@ fn stored_strings_have_no_run_ids_and_widths_are_resolved() {
         for (_, v) in &t.params {
             assert!(!has_run_id(v), "{v}");
         }
-        assert!(!has_run_id(&db.debug_dump().replace(&t.key.to_hex(), "")));
+        // every stored string (the debug dump has `net 0 clk`-like text of its own)
+        for x in &db.strings {
+            assert!(!has_run_id(x), "{}: {x}", t.def_name);
+        }
     }
     // ports typed by a `parameter type` get the width of the bound type
     let mut widths: Vec<u32> = specs(&s, "tp_leaf")

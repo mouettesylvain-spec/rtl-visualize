@@ -198,6 +198,7 @@ impl SlangRunner {
             }),
             Err(RunError::Spawn(source)) => Err(FrontendError::Spawn { path, source }),
             Err(RunError::Cancelled) => Err(FrontendError::Build("cancelled".into())),
+            Err(RunError::Crashed(signal)) => Err(FrontendError::SlangCrashed { path, signal }),
         }
     }
 
@@ -227,6 +228,10 @@ impl SlangRunner {
                     source,
                 },
                 RunError::Cancelled => FrontendError::Build("cancelled".into()),
+                RunError::Crashed(signal) => FrontendError::SlangCrashed {
+                    path: self.path.clone(),
+                    signal,
+                },
             },
         )?;
         let diagnostics = run_diagnostics(&out);
@@ -319,6 +324,7 @@ pub(crate) fn stopped_message(b: &Breach) -> &'static str {
 type Binary = (PathBuf, u64, Option<SystemTime>);
 
 /// Cached `--version`: (succeeded, whole output). Only successful queries are remembered.
+/// Death by a signal is `RunError::Crashed`, so it is never mistaken for "not found".
 pub(crate) fn query_version(path: &Path, cancel: &CancelToken) -> Result<(bool, String), RunError> {
     static CACHE: Mutex<Option<HashMap<Binary, String>>> = Mutex::new(None);
     let meta = std::fs::metadata(path).ok();
@@ -332,6 +338,9 @@ pub(crate) fn query_version(path: &Path, cancel: &CancelToken) -> Result<(bool, 
         return Ok((true, v.clone()));
     }
     let out = run_killable(path, &["--version".into()], cancel)?;
+    if let Some(signal) = crate::proc::death_signal(out.status) {
+        return Err(RunError::Crashed(signal));
+    }
     let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if out.status.success() {
         lock().get_or_insert_default().insert(id, version.clone());

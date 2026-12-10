@@ -243,6 +243,7 @@ fn show(sc: &ModuleScene, id: Id) -> String {
         IdTarget::Edge { group: _ } => format!("thick {name}"),
         IdTarget::Net { rail: true, .. } => format!("rail {name}"),
         IdTarget::Net { .. } => format!("net {name}"),
+        IdTarget::Group { .. } => format!("group {name}"),
         IdTarget::None => "none".into(),
     }
 }

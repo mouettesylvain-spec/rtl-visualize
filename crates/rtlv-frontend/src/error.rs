@@ -5,6 +5,10 @@ use std::path::PathBuf;
 pub enum FrontendError {
     #[error("slang binary not found; tried: {}", .tried.join(", "))]
     SlangNotFound { tried: Vec<String> },
+    /// The binary died by a signal answering `--version` (e.g. a mimalloc build on
+    /// glibc >= 2.44): it exists, so this is not `SlangNotFound`.
+    #[error("slang crashed ({signal}) running --version: {path}")]
+    SlangCrashed { path: PathBuf, signal: String },
     #[error("failed to run slang at {path}: {source}")]
     Spawn {
         path: PathBuf,

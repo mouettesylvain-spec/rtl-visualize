@@ -176,6 +176,28 @@ impl ModuleScene {
         let fdb = self.focus_db().ok()?;
         match t {
             IdTarget::None => None,
+            IdTarget::Group { group } => {
+                let g = self.layout.igroups.get(group)?;
+                let path = display_path(design, &self.hier).ok()?;
+                let mut i = blank(InfoKind::Module);
+                i.name = g.label.clone();
+                i.def_name = g.def.clone();
+                i.instance_path = format!("{path}.{}", g.label);
+                i.child_count = g.members.len();
+                i.detail = if g.user { "user group" } else { "group" }.into();
+                i.members = g
+                    .members
+                    .iter()
+                    .map(|m| self.layout.nodes[2 + m.idx()].name.clone())
+                    .collect();
+                if let Some((key, db)) = self.module_of(g.members.first().copied()) {
+                    i.module_key_hex = key.to_hex();
+                    i.source_file = db.string(db.meta.source_file).to_string();
+                    i.line = db.meta.line_start;
+                    i.ports = port_groups(&db, &items_for(&self.ctx, &db, &key));
+                }
+                Some(i)
+            }
             IdTarget::Module { inst } => {
                 let hier = self.child_hier(inst);
                 let path = display_path(design, &hier).ok()?;
@@ -439,6 +461,23 @@ impl ModuleScene {
         };
         let mut set: BTreeSet<(u8, Id)> = BTreeSet::new();
         match target {
+            // a pin of a collapsed group stands for the pins of its members
+            Some(_) if self.ids.group_pin.contains_key(&id) => {
+                let (n, i) = self.ids.group_pin[&id];
+                for &(mn, mi) in &self.layout.nodes[n as usize].merged[i as usize] {
+                    let node = &self.layout.nodes[mn as usize];
+                    match &node.items[mi as usize].body {
+                        ItemBody::Single(p) => seeds.extend(port_net(node.inst, *p)),
+                        ItemBody::Bundle { members, .. } => {
+                            for p in members {
+                                seeds.extend(port_net(node.inst, *p));
+                            }
+                        }
+                        ItemBody::Member(net) => seeds.push((self.hier.clone(), *net)),
+                        ItemBody::Ghost(_) | ItemBody::Dense { .. } => {}
+                    }
+                }
+            }
             Some(IdTarget::Port { inst, port }) => seeds.extend(port_net(inst, port)),
             Some(IdTarget::Bundle {
                 inst, members, key, ..
@@ -537,6 +576,29 @@ impl ModuleScene {
                 }
             }
         }
+        // a lit pin of a collapsed group lights its box
+        // (and so does a lit wire ending on it)
+        let wire_ends = set.iter().filter_map(|(_, i)| {
+            let g = match self.ids.get(*i) {
+                Some(IdTarget::Edge { group }) => *group,
+                _ => *self.ids.wire_group.get(i)?,
+            };
+            let g = &self.layout.groups[g];
+            Some([g.src.0, g.dst.0])
+        });
+        let nodes: BTreeSet<u32> = set
+            .iter()
+            .filter_map(|(_, i)| self.ids.group_pin.get(i).map(|p| p.0))
+            .chain(wire_ends.flatten())
+            .collect();
+        let boxes: Vec<Id> = nodes
+            .into_iter()
+            .map(|n| &self.layout.nodes[n as usize])
+            .filter(|n| n.group.is_some())
+            .filter_map(|n| self.ids.by_inst.get(&n.inst?))
+            .copied()
+            .collect();
+        set.extend(boxes.into_iter().map(|b| (2, b)));
         let mut by_layer: BTreeMap<u8, Vec<Id>> = BTreeMap::new();
         for (l, i) in set {
             by_layer.entry(l).or_default().push(i);

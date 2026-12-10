@@ -104,6 +104,13 @@ fn list(v: &[String]) -> String {
 }
 
 /// Serialize drafts as a `rtlv-conventions.toml` document.
+/// `[instance_groups] min_members` of a conventions file that parses (ADR-0015).
+fn group_min_of(text: &str) -> Option<usize> {
+    let t: toml::Table = text.parse().ok()?;
+    let n = t.get("instance_groups")?.get("min_members")?.as_integer()?;
+    usize::try_from(n).ok()
+}
+
 pub fn to_toml(rules: &[RuleDraft]) -> String {
     let mut s = String::from("schema_version = 1\n");
     for r in rules {
@@ -402,6 +409,9 @@ pub struct Editor {
     /// The `[[bundle]]` blocks of each file, or why it cannot be edited block by block.
     blocks: [Result<Vec<BundleBlock>, String>; 2],
     warns: [Vec<FileProblem>; 2],
+    /// `[instance_groups] min_members` of the user / workspace file, when it sets it
+    /// (ADR-0015; not a rule, so kept beside them).
+    group_min: [Option<usize>; 2],
     undo: Vec<Change>,
 }
 
@@ -462,6 +472,7 @@ impl Editor {
             broken: [None, None],
             blocks: [Ok(Vec::new()), Ok(Vec::new())],
             warns: [Vec::new(), Vec::new()],
+            group_min: [None, None],
             undo: Vec::new(),
         };
         e.reload();
@@ -581,6 +592,10 @@ impl Editor {
         self.blocks[i] = match &text {
             Ok(Some(t)) if broken.is_none() => list_blocks(t).map_err(|e| e.to_string()),
             _ => Ok(Vec::new()),
+        };
+        self.group_min[i] = match (&text, &broken) {
+            (Ok(Some(t)), None) => group_min_of(t),
+            _ => None,
         };
         self.seen[i] = text.ok().flatten();
         self.broken[i] = broken;
@@ -811,10 +826,32 @@ impl Editor {
     /// Merged conventions (presets < user < workspace). Never fails: layers are validated
     /// before they are stored.
     pub fn effective(&self) -> ConventionSet {
-        let parse = |r: &[RuleDraft]| {
-            ConventionSet::from_toml(&to_toml(r)).unwrap_or_else(|_| ConventionSet::empty())
+        let parse = |r: &[RuleDraft], i: usize| {
+            ConventionSet::from_toml(&self.layer_toml(r, i))
+                .unwrap_or_else(|_| ConventionSet::empty())
         };
-        ConventionSet::merge(all_presets(), parse(&self.user), parse(&self.workspace))
+        ConventionSet::merge(
+            all_presets(),
+            parse(&self.user, 0),
+            parse(&self.workspace, 1),
+        )
+    }
+
+    /// `[instance_groups] min_members` a layer file sets (ADR-0015).
+    pub fn instance_group_min(&self, layer: Layer) -> Option<usize> {
+        match layer {
+            Layer::Preset => None,
+            l => self.group_min[slot(l)],
+        }
+    }
+
+    /// Rules of layer slot `i` as TOML, with the layer's instance group setting.
+    fn layer_toml(&self, rules: &[RuleDraft], i: usize) -> String {
+        let mut t = to_toml(rules);
+        if let Some(n) = self.group_min[i] {
+            t.push_str(&format!("\n[instance_groups]\nmin_members = {n}\n"));
+        }
+        t
     }
 
     /// Only rule `index` of `layer` (for its match preview).
@@ -840,12 +877,13 @@ impl Editor {
             Some(i) if i < v.len() => v[i] = draft.clone(),
             _ => v.push(draft.clone()),
         }
-        let parse =
-            |r: &[RuleDraft]| ConventionSet::from_toml(&to_toml(r)).map_err(|e| e.to_string());
+        let parse = |r: &[RuleDraft], i: usize| {
+            ConventionSet::from_toml(&self.layer_toml(r, i)).map_err(|e| e.to_string())
+        };
         Ok(ConventionSet::merge(
             all_presets(),
-            parse(&layers[0])?,
-            parse(&layers[1])?,
+            parse(&layers[0], 0)?,
+            parse(&layers[1], 1)?,
         ))
     }
 

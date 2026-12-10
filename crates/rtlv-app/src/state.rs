@@ -84,6 +84,9 @@ pub struct Session {
     pub tb_selection: Option<String>,
     /// The test chosen in the test picker.
     pub uvm_test: Option<String>,
+    /// Expanded instance groups (ADR-0015): module definition name -> group ids. Groups are
+    /// collapsed unless listed.
+    pub groups_expanded: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Default for Session {
@@ -110,6 +113,7 @@ impl Default for Session {
             tb_focus: String::new(),
             tb_selection: None,
             uvm_test: None,
+            groups_expanded: BTreeMap::new(),
         }
     }
 }
@@ -205,6 +209,13 @@ pub enum Action {
     ExpandBundles(Vec<(String, String)>),
     /// Global "collapse all".
     CollapseAllBundles,
+    /// Expand (`Some(true)`), collapse or flip (`None`) instance group `id` of module
+    /// definition `def` (ADR-0015).
+    SetGroupExpanded {
+        def: String,
+        id: String,
+        open: Option<bool>,
+    },
     OpenSearch,
     CloseSearch,
     SetSearchQuery(String),
@@ -253,6 +264,8 @@ pub enum Effect {
     },
     /// The expanded-bundle set changed (`session.bundle_expanded`): push it and re-lay out.
     Bundles,
+    /// The expanded instance groups changed (`session.groups_expanded`): push and re-lay out.
+    Groups,
     ApplyTheme(ThemePref),
     /// The unconnected markers were switched: push it and redraw.
     Markers(bool),
@@ -457,6 +470,24 @@ impl AppState {
                     fx.push(Effect::Bundles);
                 }
             }
+            Action::SetGroupExpanded { def, id, open } => {
+                let set = self.session.groups_expanded.entry(def.clone()).or_default();
+                let was = set.contains(&id);
+                let now = open.unwrap_or(!was);
+                if now {
+                    set.insert(id);
+                } else {
+                    set.remove(&id);
+                }
+                if set.is_empty() {
+                    self.session.groups_expanded.remove(&def);
+                }
+                if now == was {
+                    save = false;
+                } else {
+                    fx.push(Effect::Groups);
+                }
+            }
             Action::OpenSearch => {
                 self.search.open = true;
                 self.search.sel = 0;
@@ -593,6 +624,35 @@ mod tests {
 
     fn st() -> AppState {
         AppState::new(Session::default())
+    }
+
+    #[test]
+    fn group_expansion_toggles_persists_and_round_trips() {
+        let mut s = st();
+        let flip = |id: &str| Action::SetGroupExpanded {
+            def: "top".into(),
+            id: id.into(),
+            open: None,
+        };
+        let fx = s.update(flip("auto:1"));
+        assert!(fx.contains(&Effect::Groups) && fx.contains(&Effect::SaveSession));
+        assert!(s.session.groups_expanded["top"].contains("auto:1"));
+        // already open: nothing to do
+        let fx = s.update(Action::SetGroupExpanded {
+            def: "top".into(),
+            id: "auto:1".into(),
+            open: Some(true),
+        });
+        assert!(fx.is_empty());
+        let back = Session::from_json(&s.session.to_json()).unwrap();
+        assert_eq!(back.groups_expanded, s.session.groups_expanded);
+        s.update(flip("auto:1"));
+        assert!(
+            s.session.groups_expanded.is_empty(),
+            "collapsed is the default"
+        );
+        // an old session file without the field loads
+        assert!(Session::from_json("{\"version\":1}").is_ok());
     }
 
     #[test]

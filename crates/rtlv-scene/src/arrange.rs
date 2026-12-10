@@ -2,9 +2,10 @@
 //! definition name, and their application on top of the automatic layout.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use rtlv_heur::GroupPrefs;
 use rtlv_layout::{LayoutInput, NodeSpec, Placed, PlacedNode, Rect, RouteOptions, arrange};
 use serde_json::{Map, Value, json};
 
@@ -20,22 +21,44 @@ pub const LAYOUT_FILE: &str = "rtlv-layout.json";
 /// Item key -> top-left corner in scene coordinates.
 pub type Positions = BTreeMap<String, [f32; 2]>;
 
-/// Positions the user gave to items, per module definition name (all instances share them).
+/// Positions the user gave to items, per module definition name (all instances share them),
+/// and the instance groups the user made or dismissed there (ADR-0015).
 ///
 /// Item keys are stable names: a child box is its instance (generate) path; a boundary tag is
-/// `in:<port>` / `out:<port>`, `in:bundle:<kind>:<name>` or `in:group:<peer instance>`. Entries
-/// naming nothing in the module are ignored (and kept).
+/// `in:<port>` / `out:<port>`, `in:bundle:<kind>:<name>` or `in:group:<peer instance>`; an
+/// instance group (its box, or the frame when expanded) is its group id (`auto:<hex>`,
+/// `user:<name>`). Entries naming nothing in the module are ignored (and kept).
+///
+/// File format: `{"version": 1|2, "modules": {"<def>": {"<key>": [x, y], ...,
+/// "groups": [{"name", "members"}], "dismissed_groups": ["<id>"]}}}`; the group fields are
+/// written (as version 2) only when set. A `groups` / `dismissed_groups` entry holding a
+/// position is a position (an instance may be named so).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Arrangement {
     modules: BTreeMap<String, Positions>,
+    groups: BTreeMap<String, GroupPrefs>,
 }
+
+const PREF_KEYS: [&str; 2] = ["groups", "dismissed_groups"];
 
 impl Arrangement {
     pub fn is_empty(&self) -> bool {
-        self.modules.is_empty()
+        self.modules.is_empty() && self.groups.is_empty()
     }
     pub fn positions(&self, def_name: &str) -> Option<&Positions> {
         self.modules.get(def_name)
+    }
+    /// User groups and dismissed auto groups of one module definition.
+    pub fn group_prefs(&self, def_name: &str) -> Option<&GroupPrefs> {
+        self.groups.get(def_name)
+    }
+    /// Replaces the group preferences of one definition (empty ones are removed).
+    pub fn set_group_prefs(&mut self, def_name: &str, prefs: GroupPrefs) {
+        if prefs.is_empty() {
+            self.groups.remove(def_name);
+        } else {
+            self.groups.insert(def_name.to_string(), prefs);
+        }
     }
     /// Non-finite positions are ignored.
     pub fn set(&mut self, def_name: &str, key: &str, pos: [f32; 2]) {
@@ -57,25 +80,41 @@ impl Arrangement {
         }
         had
     }
-    /// "Reset layout" of one module; `true` if anything was arranged.
+    /// "Reset layout" of one module: positions, user groups and dismissals; `true` if anything
+    /// was set.
     pub fn reset(&mut self, def_name: &str) -> bool {
-        self.modules.remove(def_name).is_some()
+        let groups = self.groups.remove(def_name).is_some();
+        self.modules.remove(def_name).is_some() || groups
     }
     pub fn clear(&mut self) {
         self.modules.clear();
+        self.groups.clear();
     }
 
     pub fn to_json(&self) -> String {
-        let modules: Map<String, Value> = self
-            .modules
-            .iter()
-            .map(|(m, p)| {
-                let items: Map<String, Value> =
-                    p.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+        let defs: BTreeSet<&String> = self.modules.keys().chain(self.groups.keys()).collect();
+        let modules: Map<String, Value> = defs
+            .into_iter()
+            .map(|m| {
+                let mut items: Map<String, Value> = self
+                    .modules
+                    .get(m)
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, v)| (k.clone(), json!(v)))
+                    .collect();
+                if let Some(Value::Object(prefs)) = self
+                    .groups
+                    .get(m)
+                    .and_then(|g| serde_json::to_value(g).ok())
+                {
+                    items.extend(prefs);
+                }
                 (m.clone(), Value::Object(items))
             })
             .collect();
-        let mut s = serde_json::to_string_pretty(&json!({"version": 1, "modules": modules}))
+        let version = if self.groups.is_empty() { 1 } else { 2 };
+        let mut s = serde_json::to_string_pretty(&json!({"version": version, "modules": modules}))
             .expect("plain data");
         s.push('\n');
         s
@@ -85,7 +124,7 @@ impl Arrangement {
     pub fn from_json(text: &str) -> Result<Arrangement, String> {
         let v: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         match v.get("version").and_then(Value::as_u64) {
-            Some(1) => {}
+            Some(1 | 2) => {}
             other => return Err(format!("unsupported layout file version {other:?}")),
         }
         let modules = v
@@ -97,13 +136,24 @@ impl Arrangement {
             let items = items
                 .as_object()
                 .ok_or_else(|| format!("module `{m}` is not an object"))?;
+            let mut prefs = Map::new();
             for (k, p) in items {
                 let at = p
                     .as_array()
                     .filter(|a| a.len() == 2)
-                    .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32]))
-                    .ok_or_else(|| format!("`{m}.{k}` is not a position"))?;
-                out.set(m, k, at);
+                    .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32]));
+                match at {
+                    Some(at) => out.set(m, k, at),
+                    None if PREF_KEYS.contains(&k.as_str()) => {
+                        prefs.insert(k.clone(), p.clone());
+                    }
+                    None => return Err(format!("`{m}.{k}` is not a position")),
+                }
+            }
+            if !prefs.is_empty() {
+                let g: GroupPrefs = serde_json::from_value(Value::Object(prefs))
+                    .map_err(|e| format!("`{m}` groups: {e}"))?;
+                out.set_group_prefs(m, g);
             }
         }
         Ok(out)
@@ -266,10 +316,28 @@ pub(crate) fn arranged<'a>(ml: &'a ModuleLayout, moved: &Positions, live: bool) 
     let (input, base) = &ml.flat;
     let mut fixed = Vec::new();
     if !moved.is_empty() {
+        // a moved expanded group carries its members along (unless moved themselves)
+        let mut carried: BTreeMap<u32, (f32, f32)> = BTreeMap::new();
+        for g in ml.igroups.iter().filter(|g| g.expanded) {
+            let Some(p) = moved.get(&g.id) else { continue };
+            let d = (p[0] - g.frame[0], p[1] - g.frame[1]);
+            for m in &g.members {
+                carried.insert(2 + m.0, d);
+            }
+        }
+        let auto: BTreeMap<u32, Rect> = if carried.is_empty() {
+            BTreeMap::new()
+        } else {
+            base.nodes.iter().map(|n| (n.id, n.rect)).collect()
+        };
         for (ni, n) in ml.nodes.iter().enumerate() {
             if ni >= 2 {
                 if let Some(p) = moved.get(&n.name) {
                     fixed.push((ni as u32, (p[0], p[1])));
+                } else if let (Some(d), Some(r)) =
+                    (carried.get(&(ni as u32)), auto.get(&(ni as u32)))
+                {
+                    fixed.push((ni as u32, (r.x + d.0, r.y + d.1)));
                 }
                 continue;
             }

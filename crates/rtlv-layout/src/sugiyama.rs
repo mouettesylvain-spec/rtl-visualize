@@ -23,6 +23,80 @@ fn expired(d: Option<Instant>) -> bool {
 }
 
 /// `nodes`: global node indices; `edges`: indices into `m.edges`; `local`: global -> local node index.
+/// A layer wraps when it is taller than this many times the drawing is wide (or this minimum).
+const WRAP_RATIO: f32 = 2.0;
+const WRAP_MIN: f32 = 1200.0;
+/// Target height / width of the drawing after wrapping.
+const WRAP_ASPECT: f32 = 0.8;
+
+/// Splits a layer much taller than the drawing is wide (dozens of boxes fed by the same source)
+/// into several adjacent layers, in node order, so that the drawing gets closer to landscape.
+/// Wires to and from the later columns pass the earlier ones as long edges. Boundary layers
+/// never wrap. Deterministic; a no-op for ordinary drawings.
+fn wrap_tall_layers(layer: &mut [usize], m: &Model, nodes: &[usize], o: &LayoutOptions) {
+    let n = layer.len();
+    let mut frozen: Vec<bool> = Vec::new();
+    for _ in 0..n {
+        let nl = layer.iter().copied().max().unwrap_or(0) + 1;
+        frozen.resize(nl, false);
+        let mut members: Vec<Vec<usize>> = vec![vec![]; nl];
+        for i in 0..n {
+            members[layer[i]].push(i);
+        }
+        let spec = |i: usize| &m.nodes[nodes[i]];
+        let height = |l: usize| {
+            let c = members[l].len() as f32;
+            members[l].iter().map(|&i| spec(i).h).sum::<f32>() + (c - 1.0).max(0.0) * o.node_gap
+        };
+        let col = |l: usize| {
+            let w = members[l].iter().map(|&i| spec(i).w).fold(0.0, f32::max);
+            let gap = members[l]
+                .iter()
+                .map(|&i| spec(i).label_gap + spec(i).label_gap_in)
+                .fold(0.0, f32::max);
+            w + gap + o.min_layer_gap + 4.0 * o.track_spacing
+        };
+        let width: f32 = (0..nl).map(col).sum();
+        let Some(l) = (0..nl)
+            .filter(|&l| !frozen[l] && members[l].len() >= 4)
+            .filter(|&l| members[l].iter().all(|&i| spec(i).kind == NodeKind::Normal))
+            .max_by(|&a, &b| height(a).total_cmp(&height(b)).then(b.cmp(&a)))
+        else {
+            return;
+        };
+        let h = height(l);
+        if h <= WRAP_RATIO * width.max(WRAP_MIN) {
+            return;
+        }
+        let c = members[l].len();
+        let k = (2..=c / 2)
+            .find(|&k| h / k as f32 <= (width + (k - 1) as f32 * col(l)) * WRAP_ASPECT)
+            .unwrap_or(c / 2);
+        // consecutive runs of about equal height
+        let target = h / k as f32;
+        let (mut j, mut acc) = (0usize, 0.0f32);
+        let mut sub = vec![0usize; n];
+        for (p, &i) in members[l].iter().enumerate() {
+            let hi = spec(i).h + o.node_gap;
+            let left = c - p;
+            if acc > 0.0 && j + 1 < k && (acc + hi * 0.5 > target || left < k - j) {
+                j += 1;
+                acc = 0.0;
+            }
+            sub[i] = j;
+            acc += hi;
+        }
+        for i in 0..n {
+            if layer[i] > l {
+                layer[i] += k - 1;
+            } else if layer[i] == l {
+                layer[i] += sub[i];
+            }
+        }
+        frozen.splice(l..=l, std::iter::repeat_n(true, k));
+    }
+}
+
 pub(crate) fn layout_component(
     m: &Model,
     nodes: &[usize],
@@ -121,6 +195,9 @@ pub(crate) fn layout_component(
         {
             layer[i] = layer[i].max(l + 1);
         }
+    }
+    if !hinted {
+        wrap_tall_layers(&mut layer, m, nodes, o);
     }
     let nl = layer.iter().copied().max().unwrap_or(0) + 1;
     if expired(deadline) {

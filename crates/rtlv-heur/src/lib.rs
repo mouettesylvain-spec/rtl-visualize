@@ -5,7 +5,8 @@ mod edit;
 mod view;
 
 pub use conventions::{
-    ConventionError, ConventionSet, ConventionWarning, PRESET_APB, Rule, builtin_presets,
+    ConventionError, ConventionSet, ConventionWarning, DEFAULT_INSTANCE_GROUP_MIN, PRESET_APB,
+    Rule, builtin_presets,
 };
 pub use edit::{BundleBlock, insert_block, list_blocks, remove_block, replace_block};
 pub use view::{Bundle, BundleOrigin, BundleRole, BundledView, PortItem, ViewOptions, build_view};
@@ -41,3 +42,10 @@ pub use infer::{
     infer_rule_for_ports,
 };
 pub use suggest::{SuggestOptions, Suggestion, SuggestionKind, suggest, suggest_global_options};
+
+mod groups;
+pub use groups::{
+    Conventions, GroupPrefs, GroupSource, InstanceGroup, UserGroup, auto_group_id,
+    child_def_fallback, group_index, instance_display_name, instance_groups,
+    instance_groups_with_defs, name_pattern, natural_cmp, user_group_id,
+};

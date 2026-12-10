@@ -942,6 +942,12 @@ impl ModuleScene {
                     combine(members.iter().map(|p| m.port_status(*inst, *p)))
                 }
                 IdTarget::Edge { group } => m.group_status(*group),
+                IdTarget::Group { group } => combine(
+                    ml.igroups[*group]
+                        .members
+                        .iter()
+                        .filter_map(|i| Some(m.inst_status(&m.inst_name(Some(*i))?))),
+                ),
                 IdTarget::Net { net, rail: true } => m.rail_status(*net),
                 IdTarget::Net { net, rail: false } => match self.ids.wire_group.get(&id) {
                     Some(&g) => m.group_status(g),

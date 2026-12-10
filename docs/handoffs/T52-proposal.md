@@ -1,0 +1,20 @@
+# T52 proposal: portability fixes outside qa ownership (no crate code edited)
+Found while building/testing on AlmaLinux/Rocky 8 (scripts/distro/, docs/distro-compat.md). All have workarounds in the T52 scripts; none blocks the bundle.
+
+1. **Helper build ignores `lib64` (scripts/build_helper.sh, helper/rtlv-slang/CMakeLists.txt; owner: frontend/helper).**
+   slang uses GNUInstallDirs for its build-tree output, so on RHEL/Alma/Rocky/Fedora/openSUSE a default slang build puts `libsvlang.a`/`libfmt.a` in `<build>/lib64/`; both files hard-code `<build>/lib/` and fail ("libsvlang.a not found").
+   Fix: look in `lib` then `lib64` (shell: first existing of the two; CMake: `find_library(... PATHS ${RTLV_SLANG_BUILD} PATH_SUFFIXES lib lib64 NO_DEFAULT_PATH)` for svlang and fmt). Workaround used: configure slang with `-DCMAKE_INSTALL_LIBDIR=lib`.
+2. **No pinned Rust toolchain (repo root; orchestrator).** With today's stable (rustc/cargo 1.100.1) `cargo fmt --check` fails on committed code
+   (`crates/rtlv-db/src/hash.rs:46`, `model.rs:24`: doc-commented `hash_newtype!`/`dense_id!` calls are re-wrapped), so `scripts/check.sh` is red on a fresh rustup install.
+   Fix: add `rust-toolchain.toml` (`channel = "1.94.0"`, `components = ["rustfmt", "clippy"]`) or reformat those calls in a form both versions accept. Workaround used: the build image installs 1.94.0. clippy on 1.100 was not tried.
+3. **helper/test/compare.py needs Python >= 3.7** (`subprocess.run(capture_output=...)`, line 156); RHEL 8's `python3` is 3.6, so `check.sh --helper` fails there.
+   Fix: `stdout=subprocess.PIPE, stderr=subprocess.PIPE`, or state the requirement in README. Workaround used: `python3.11` + `alternatives --set python3`.
+4. **live_scenarios test hard-requires `/usr/bin/time` (crates/rtlv-bench/tests/live_scenarios.rs, `branching_recursion_does_not_exhaust_memory`; owner: qa/bench).**
+   Without the `time` package (minimal RHEL/UBI/Debian images) the capped-slang wrapper exits 127 and the test fails after 60 s instead of skipping; because `cargo test` stops at the first failing test binary, later suites do not run.
+   Fix: skip with a message when `/usr/bin/time` is missing, or measure via `getrusage(RUSAGE_CHILDREN)`/`wait4` instead. Workaround used: `dnf install time` in the build image.
+5. **slang built with mimalloc crashes on glibc 2.44 (Fedora 45); rtlv then says "slang was not found" (rtlv-frontend).**
+   slang's default build replaces malloc/free in the executable (mimalloc, MI_OVERRIDE); glibc 2.44's `newlocale()` hands that `free` memory it did not allocate -> SIGSEGV before `main` (both `slang` and `rtlv-slang`; also the host's own dynamically linked slang build, on Fedora 45 and Arch). The T52 bundle builds slang with `-DSLANG_USE_MIMALLOC=OFF`; users building slang themselves on such systems need the same (or an upstream mimalloc fix).
+   The viewer/CLI report this as "slang was not found. Install slang or set RTLV_SLANG ... `--version` failed: )" (docs/handoffs/img/t52-fedora45-slang-crash.png). Fix: when the probe dies by a signal, say "slang crashed (SIGSEGV) running --version" instead of "not found".
+6. **Tests assume mimalloc-sized AST addresses (qa/frontend tests, helper/test/compare.py).** With slang built without mimalloc (glibc malloc, non-PIE) the JSON `addr` values have 8-9 digits.
+   `compare.py` renumbers only `\d{9,}` (9 of 87 parity cases then differ in raw addresses only) and `rtlv-frontend/tests/type_params.rs::relocated_addresses_give_identical_keys_and_bytes` relocates only >= 10-digit numbers (`assert_ne!(text, moved)` fails). Everything else, incl. helper/stock DB parity, passes (859/860). Fix: match addresses structurally (`addr` fields and the leading number of `"<n> name"` references) instead of by digit count.
+7. **(info) WSLg on distros without Mesa's d3d12 driver (EL8 Mesa 23.1).** rtlv-app runs, but on llvmpipe (software); no error. Nothing to fix in rtlv; a status-strip hint ("software renderer: llvmpipe") could help users notice. Optional.

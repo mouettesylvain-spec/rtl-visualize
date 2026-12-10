@@ -182,6 +182,22 @@ pub struct ChildRow {
     pub resolved: bool,
     /// Definition name, known only for unresolved children (resolved ones are not loaded).
     pub def_name: Option<String>,
+    /// The instance group holding this child (ADR-0015), shared by its members.
+    pub group: Option<Arc<TreeGroup>>,
+}
+
+/// An instance group as the hierarchy tree shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeGroup {
+    pub id: String,
+    pub label: String,
+    /// Definition name of the module that holds the group.
+    pub parent_def: String,
+    /// Definition of the members (empty: a user group mixing definitions).
+    pub def: String,
+    /// Members (`InstId.0`), in natural order of their names.
+    pub members: Vec<u32>,
+    pub user: bool,
 }
 
 /// A connection the frontend could not turn into nets ("expression not traced").
@@ -293,6 +309,8 @@ pub enum Req {
         raw: bool,
         show_globals: bool,
     },
+    /// Replace the set of expanded instance groups (ADR-0015).
+    Groups(rtlv_scene::GroupExpansion),
     /// Replace the convention set (rebuilds the scene builder: new fingerprint, new cache keys).
     Conventions(ConventionSet),
     /// Replace the set of expanded bundles.
@@ -497,7 +515,17 @@ fn hit_entry(h: &Hit) -> SearchEntry {
     }
 }
 
-fn children(design: &Design, root: usize, path: &NodePath) -> Result<Vec<ChildRow>, String> {
+/// The children of the module at `path`; with `groups`, their instance groups too (that needs
+/// the child definitions' names: only asked once the module was drawn, which loaded them, so
+/// expanding the tree stays lazy).
+fn children(
+    builder: &SceneBuilder,
+    conv: &ConventionSet,
+    root: usize,
+    path: &NodePath,
+    groups: bool,
+) -> Result<Vec<ChildRow>, String> {
+    let design = builder.design();
     let hier = hier_of(design, root, path).ok_or("no such root")?;
     let chain = design.module_chain(&hier).map_err(|e| e.to_string())?;
     let key = chain
@@ -506,7 +534,7 @@ fn children(design: &Design, root: usize, path: &NodePath) -> Result<Vec<ChildRo
         .flatten()
         .ok_or_else(|| "unresolved module".to_owned())?;
     let db = design.module(&key).map_err(|e| e.to_string())?;
-    Ok(db
+    let mut rows = db
         .instances
         .iter()
         .enumerate()
@@ -520,9 +548,44 @@ fn children(design: &Design, root: usize, path: &NodePath) -> Result<Vec<ChildRo
                 name: db.string(inst.name).to_owned(),
                 resolved,
                 def_name,
+                group: None,
             }
         })
-        .collect())
+        .collect::<Vec<_>>();
+    if !groups {
+        return Ok(rows);
+    }
+    // the same groups as the module's scene: real child definition names, its preferences
+    let defs: Vec<String> = db
+        .instances
+        .iter()
+        .enumerate()
+        .map(|(i, inst)| match &inst.child {
+            ChildRef::Resolved { key, .. } => design
+                .module(key)
+                .map(|m| m.def_name().to_owned())
+                .unwrap_or_else(|_| rtlv_heur::child_def_fallback(&db, InstId(i as u32))),
+            ChildRef::Unresolved { def_name } => db.string(*def_name).to_owned(),
+        })
+        .collect();
+    let parent_def = db.def_name().to_owned();
+    let prefs = builder.group_prefs(&parent_def);
+    for g in rtlv_heur::instance_groups_with_defs(&db, conv, &prefs, &defs) {
+        let tg = Arc::new(TreeGroup {
+            id: g.id,
+            label: g.label,
+            parent_def: parent_def.clone(),
+            def: g.def,
+            members: g.members.iter().map(|m| m.0).collect(),
+            user: g.source == rtlv_heur::GroupSource::User,
+        });
+        for m in &tg.members {
+            if let Some(r) = rows.get_mut(*m as usize) {
+                r.group = Some(tg.clone());
+            }
+        }
+    }
+    Ok(rows)
 }
 
 /// Scene id of the focus module itself.
@@ -1359,6 +1422,8 @@ fn worker(
     let mut builder = SceneBuilder::new(design.clone(), conv.clone(), SceneOptions::default());
     let mut sources = SourceContext::default();
     let mut files = SourceCache::default();
+    // modules whose scene was built (their children are loaded)
+    let mut drawn: HashSet<NodePath> = HashSet::new();
     // fill in the code of the member the panel is to show
     let with_code =
         |t: &mut TraceResult, member: usize, ctx: &SourceContext, c: &mut SourceCache| {
@@ -1371,7 +1436,7 @@ fn worker(
     for req in rx {
         let resp = match req {
             Req::Children(p) => {
-                let r = children(&design, root, &p);
+                let r = children(&builder, &conv, root, &p, drawn.contains(&p));
                 Resp::Children(p, r)
             }
             Req::Scene(p) => {
@@ -1380,6 +1445,7 @@ fn worker(
                     .and_then(|h| builder.build_scene(&h).map_err(|e| e.to_string()))
                     .map(Arc::new);
                 if let Ok(sc) = &r {
+                    drawn.insert(p.clone());
                     let def = sc.def_name();
                     let mut h = hinting.lock().unwrap();
                     h.all.insert(def.to_owned(), sc.layout_hint());
@@ -1393,6 +1459,12 @@ fn worker(
             }
             Req::Info(p) => {
                 let i = info(&builder, root, &p).map(Box::new);
+                // the info of an instance draws its parent
+                if let Some((_, parent)) = p.split_last()
+                    && i.is_some()
+                {
+                    drawn.insert(parent.to_vec());
+                }
                 let f = flags(&design, root, &p);
                 Resp::Info(p, i, f)
             }
@@ -1474,9 +1546,11 @@ fn worker(
             Req::Conventions(c) => {
                 conv = c;
                 let (hints, arrangement) = (builder.hints(), builder.arrangement());
+                let open = builder.expanded_groups();
                 builder = SceneBuilder::new(design.clone(), conv.clone(), builder.options());
                 builder.set_arrangement(arrangement);
                 builder.set_hints(hints);
+                builder.set_expanded_groups(open);
                 continue;
             }
             Req::Arrangement(a) => {
@@ -1512,6 +1586,10 @@ fn worker(
             }
             Req::Options { raw, show_globals } => {
                 builder.set_options(options_with(builder.options(), raw, show_globals));
+                continue;
+            }
+            Req::Groups(open) => {
+                builder.set_expanded_groups(open);
                 continue;
             }
         };
@@ -1585,6 +1663,7 @@ impl Service {
         if !matches!(
             req,
             Req::Options { .. }
+                | Req::Groups(_)
                 | Req::Conventions(_)
                 | Req::Expanded(_)
                 | Req::Arrangement(_)

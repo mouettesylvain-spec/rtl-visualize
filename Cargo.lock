@@ -3331,6 +3331,7 @@ dependencies = [
  "regex",
  "rtlv-db",
  "serde",
+ "serde_json",
  "toml",
 ]
 

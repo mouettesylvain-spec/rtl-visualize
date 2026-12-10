@@ -19,8 +19,8 @@ use crate::widgets::{
     primary_button, row, section, strip_type_hashes, strong, tint,
 };
 
-const ROW_H: f32 = 27.0;
-const INDENT: f32 = 15.0;
+pub(super) const ROW_H: f32 = 27.0;
+pub(super) const INDENT: f32 = 15.0;
 
 /// Top / status bar frame.
 pub(super) fn bar_frame(t: &Theme, v: i8) -> Frame {
@@ -369,6 +369,8 @@ impl App {
                 }
                 if self.dialog.is_none() && !tb {
                     self.selection_bar(ui, area, out);
+                    self.block_bar(ui, area, out);
+                    self.member_chip(ui, area, out);
                 }
                 events
             }
@@ -635,7 +637,7 @@ impl App {
     }
 
     /// Does the (loaded part of the) subtree below `p` contain a row matching the filter?
-    fn subtree_matches(&self, p: &NodePath) -> bool {
+    pub(super) fn subtree_matches(&self, p: &NodePath) -> bool {
         let f = &self.state.filter;
         let Some(Ok(rows)) = self.cache.children.get(p) else {
             return false;
@@ -647,7 +649,7 @@ impl App {
         })
     }
 
-    fn tree_node(&self, ui: &mut Ui, path: &NodePath, depth: usize, out: &mut Out) {
+    pub(super) fn tree_node(&self, ui: &mut Ui, path: &NodePath, depth: usize, out: &mut Out) {
         let t = &self.theme;
         let name = self.node_name(path);
         let filtering = !self.state.filter.is_empty();
@@ -764,11 +766,7 @@ impl App {
                 if rows.is_empty() {
                     note(ui, "(no children)");
                 }
-                for r in rows {
-                    let mut c = path.clone();
-                    c.push(r.inst);
-                    self.tree_node(ui, &c, depth + 1, out);
-                }
+                self.tree_children(ui, path, rows, depth + 1, out);
             }
         }
     }
@@ -913,6 +911,9 @@ impl App {
     }
 
     fn info_panel(&self, ui: &mut Ui, out: &mut Out) {
+        if self.group_card(ui, out) {
+            return;
+        }
         let t = &self.theme;
         let path = self
             .state

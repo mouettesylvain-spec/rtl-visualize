@@ -478,6 +478,12 @@ fn synthetic(n: usize) -> Fx {
 fn ten_thousand_instances_fall_back_within_budget() {
     let fx = synthetic(10_000);
     let b = fx.builder();
+    // 10k instances of one definition are one instance group (ADR-0015) until dismissed
+    let grouped = b.build_scene(&fx.root()).unwrap();
+    assert_eq!(grouped.render_scene.modules.len(), 3);
+    let g = grouped.groups();
+    assert_eq!((g.len(), g[0].members.len()), (1, 10_000));
+    assert!(b.ungroup("big", &g[0].id));
     let t = Instant::now();
     let sc = b.build_scene(&fx.root()).unwrap();
     let el = t.elapsed();

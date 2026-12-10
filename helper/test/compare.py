@@ -27,7 +27,14 @@ LIMIT = 1024
 # A quoted SV string inside a constant (never rewritten), or a sized integer literal.
 TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|(?<![\w$])(-?)(\d+)\'(s?)([bdh])(?!elided:)([0-9a-fxzXZ]+)', re.S)
 ELIDED = re.compile(r"(\d+)'s?helided:[0-9a-f]{16}")
-ADDR = re.compile(r"(?<![\w'$])(\d{9,})(?= )")
+# slang symbol references: `"<addr> name"`, also inside type texts (`uvm_driver#(<addr> item)`),
+# and `"<addr> "` for unnamed blocks. Matched by position (start of the string or after
+# `( , < { [ ;` or a space; followed by a space and an identifier or the end), not by digit
+# count: addresses have 8-15 digits depending on the allocator and PIE
+# (docs/handoffs/T52-proposal.md item 6). `addr` fields are numbers.
+ADDR = re.compile(r"(?:^|(?<=[(,<{\[; ]))(\d+)(?= (?:[A-Za-z_$\\]|$))")
+# string values that are source text, never references
+NO_ADDR_KEYS = {"literal"}
 # Keys whose strings are printed from a ConstantValue by slang's serializer.
 CONSTANT_KEYS = {"value", "constant", "rejectLimit", "errorLimit"}
 
@@ -78,7 +85,8 @@ class Normalizer:
         return self.ids.setdefault(a, len(self.ids))
 
     def text(self, key, s):
-        s = ADDR.sub(lambda m: f"@{self.addr(int(m.group(1)))}", s)
+        if key not in NO_ADDR_KEYS:
+            s = ADDR.sub(lambda m: f"@{self.addr(int(m.group(1)))}", s)
         if key in CONSTANT_KEYS:
             if self.canonicalize:
                 s = TOKEN.sub(canonical_literal, s)
@@ -100,6 +108,14 @@ class Normalizer:
         if key == "addr":
             return f"@{self.addr(v)}"
         return v
+
+
+def unlink(p):
+    """`Path.unlink(missing_ok=True)` needs Python 3.8; this script must run on 3.6 (RHEL 8)."""
+    try:
+        p.unlink()
+    except FileNotFoundError:
+        pass
 
 
 def load(path):
@@ -153,7 +169,9 @@ class Suite:
             print(f"PASS {name}")
 
     def run(self, which, args):
-        return subprocess.run([self.bins[which], *args], capture_output=True, cwd=self.tmp)
+        # no `capture_output`: Python 3.6 (RHEL 8) must work
+        return subprocess.run([self.bins[which], *args], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, cwd=self.tmp)
 
     def case(self, name, args, expect=None, ast=True, helper_only=()):
         """Same exit code, same stdout/stderr, same JSON (and depfile) from both.
@@ -197,7 +215,7 @@ class Suite:
         self.report(name, problem)
         for p in (*s[3:], *h[3:]):
             if p and name != "wide":
-                p.unlink(missing_ok=True)
+                unlink(p)
         return res
 
     def check(self, name, cond, detail=""):
@@ -233,7 +251,7 @@ def uvm_case(s, d, top, extra, base):
         r = s.run("helper", [*args, "--ast-json", str(out), "-q", *more])
         text = out.read_text() if r.returncode == 0 and out.exists() else ""
         data = json.loads(text) if text.strip() else None
-        out.unlink(missing_ok=True)
+        unlink(out)
         return data
 
     data = helper_json(*SKIP_UVM)
@@ -370,14 +388,43 @@ def run_suite(s):
     print(f"elided constants by key: {dict(s.elided)}")
 
 
+def self_test():
+    """Address renumbering is structural: any address length, references in type texts,
+    literals untouched; a reference to another symbol is still a difference."""
+    def norm(doc):
+        n = Normalizer(canonicalize=False)
+        return n.walk("$", json.loads(json.dumps(doc), object_pairs_hook=tuple))
+
+    def doc(a, b, lit="12 apples"):
+        return {"members": [{"name": "x", "addr": a, "type": "logic"},
+                            {"name": "y", "addr": b, "type": f"uvm_driver#({a} x,{b} y)"},
+                            {"kind": "NamedValue", "symbol": f"{a} x"},
+                            {"kind": "Block", "block": f"{b} "},
+                            {"kind": "TypeAlias", "target": f"struct packed{{{a} x f;{b} y g;}}"},
+                            {"kind": "StringLiteral", "literal": lit}]}
+    long_, short = doc(140737488355328, 140737488355400), doc(12345678, 23456789)
+    assert first_difference(norm(long_), norm(short)) is None, "renumbering by length"
+    moved = doc(23456789, 12345678)  # the reference now names the other symbol
+    moved["members"][2]["symbol"] = "12345678 x"
+    assert first_difference(norm(short), norm(moved)) is not None, "relocation not detected"
+    assert first_difference(norm(short), norm(doc(12345678, 23456789, "13 apples"))), \
+        "literal renumbered"
+
+
 def main():
+    self_test()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--stock", default=os.environ.get(
         "RTLV_SLANG", "/mnt/d/visualizer/slang/build/bin/slang"))
     ap.add_argument("--helper", default=os.environ.get(
         "RTLV_SLANG_HELPER", str(ROOT / "target" / "rtlv-slang" / "rtlv-slang")))
     ap.add_argument("--pair", nargs=2, metavar=("STOCK_JSON", "HELPER_JSON"))
+    ap.add_argument("--self-test", action="store_true",
+                    help="only check the normalisation (no slang needed)")
     args = ap.parse_args()
+    if args.self_test:
+        print("self-test passed")
+        return 0
 
     if args.pair:
         diff, norm = compare_json(*args.pair)

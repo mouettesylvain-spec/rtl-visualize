@@ -4,6 +4,7 @@
 mod arrange;
 mod conventions;
 mod follow;
+mod groups;
 mod issues;
 mod live;
 mod open;
@@ -122,6 +123,8 @@ enum Cmd {
     ClearIssue,
     /// The testbench view's panels.
     Tb(testbench::TbCmd),
+    /// Instance groups (ADR-0015).
+    Group(groups::GroupCmd),
 }
 
 /// Form state of the rule editor (strings as typed).
@@ -340,6 +343,8 @@ pub struct App {
     pending_jump: Option<Jump>,
     /// The testbench view (ADR-0013).
     tb: testbench::Tb,
+    /// Instance groups: selection, tree nodes, context menu (ADR-0015).
+    group_ui: groups::GroupUi,
 }
 
 impl App {
@@ -401,6 +406,7 @@ impl App {
             issues: Default::default(),
             pending_jump: None,
             tb: Default::default(),
+            group_ui: Default::default(),
         }
     }
 
@@ -500,6 +506,8 @@ impl App {
             let f = self.state.focus().clone();
             self.send(Req::Scene(f));
         }
+        // auto groups follow `[instance_groups]`
+        self.refresh_children();
     }
 
     /// End the signal trace (close button, Esc, or another design).
@@ -672,6 +680,12 @@ impl App {
     pub fn find_item(&self, name: &str) -> Option<Id> {
         if self.testbench_shown() {
             return self.tb_find_item(name);
+        }
+        if let Some(g) = name.strip_prefix("group:") {
+            return self.find_group(g).and_then(|g| g.box_id);
+        }
+        if let Some(g) = name.strip_prefix("chevron:") {
+            return self.find_group(g).and_then(|g| g.chevron);
         }
         let (_, sc) = self.cache.scene.as_ref()?;
         let design = self.design()?;
@@ -879,6 +893,7 @@ impl App {
         let mut svc = Service::spawn(design, self.state.session.root, conv, Some(ctx.clone()));
         svc.send(Req::Expanded(self.expand_set()));
         svc.send(Req::Arrangement(self.layout.arrangement.clone()));
+        svc.send(Req::Groups(self.state.session.groups_expanded.clone()));
         svc.send(Req::Markers(self.state.session.markers));
         svc.send(Req::Sources(self.source_context(None)));
         self.service = Some(svc);
@@ -943,8 +958,12 @@ impl App {
         ) {
             self.touched();
         }
+        let before = self.state.selection().cloned();
         let fx = self.state.update(a);
         self.apply(fx);
+        if self.state.selection() != before.as_ref() {
+            self.reveal_in_tree();
+        }
     }
 
     fn send(&mut self, r: Req) {
@@ -1021,6 +1040,7 @@ impl App {
                         self.send(Req::Scene(f));
                     }
                 }
+                Effect::Groups => self.push_groups(),
                 Effect::RevealComponent(p) => self.tb_reveal(&p),
                 Effect::HighlightNet(p, net) => {
                     self.close_trace();
@@ -1062,6 +1082,7 @@ impl App {
             .trace_row_item()
             .or_else(|| self.issue_item())
             .or_else(|| self.selection_scene_id())
+            .or_else(|| self.selected_group_item())
             .or_else(|| self.traced_net_item());
         self.canvas.set_selection(id);
     }
@@ -1287,9 +1308,11 @@ impl App {
         };
         self.canvas.set_highlight(lit);
         self.marked = None;
+        self.groups_to_tree(&p, &sc);
         self.cache.scene = Some((p, sc));
         self.sync_canvas_selection();
         self.try_fly();
+        self.try_group_fly();
         self.try_net();
     }
 
@@ -1416,9 +1439,20 @@ impl App {
             CanvasEvent::Toggle(id) => self.toggle_signals(&fp, &sc, id),
             CanvasEvent::BoxSelect(r) => self.box_select(&fp, &sc, r),
             CanvasEvent::Moved { def_name, key, pos } => self.item_moved(&def_name, &key, pos),
+            CanvasEvent::Context(id) => {
+                let at = self
+                    .ctx
+                    .as_ref()
+                    .and_then(|c| c.input(|i| i.pointer.interact_pos()))
+                    .unwrap_or_default();
+                self.open_group_menu(id, at);
+            }
             CanvasEvent::Click(id) => {
                 self.clear_issue();
                 self.anchor_selection(&fp, &sc, id);
+                if self.group_click(&sc, id, false) {
+                    return;
+                }
                 if let Some(p) = child_of(id) {
                     self.dispatch(Action::Select(Some(p)));
                 }
@@ -1436,10 +1470,15 @@ impl App {
                     self.send(Req::Trace(fp, sc, id));
                 }
             }
-            CanvasEvent::DoubleClick(id) => match child_of(id) {
-                Some(p) => self.dive_if_resolved(p),
-                None => self.canvas.command(CanvasCmd::Fit),
-            },
+            CanvasEvent::DoubleClick(id) => {
+                if self.group_click(&sc, id, true) {
+                    return;
+                }
+                match child_of(id) {
+                    Some(p) => self.dive_if_resolved(p),
+                    None => self.canvas.command(CanvasCmd::Fit),
+                }
+            }
             CanvasEvent::ZoomInto(id) => {
                 if let Some(p) = child_of(id) {
                     self.dive_if_resolved(p);
@@ -1453,6 +1492,7 @@ impl App {
             CanvasEvent::Background => {
                 self.clear_issue();
                 self.clear_signal_selection();
+                self.deselect_group();
                 self.dispatch(Action::Select(None));
             }
         }
@@ -1568,6 +1608,9 @@ impl App {
             self.conventions_window(ctx);
         }
         self.bundle_dialog(ctx);
+        if !self.testbench_shown() {
+            self.group_menu(ctx, &mut out);
+        }
         self.open_failure_card(ctx);
 
         if std::mem::take(&mut out.expand_all) {
@@ -1651,6 +1694,7 @@ impl App {
             Cmd::Issue(i) => self.focus_issue((*i).clone()),
             Cmd::ClearIssue => self.clear_issue(),
             Cmd::Tb(c) => self.tb_cmd(c),
+            Cmd::Group(c) => self.group_cmd(c),
             Cmd::OpenSource(file, line, col) => self.open_in_editor(&file, line, col),
             Cmd::ChooseEditor(k) => self.choose_editor(k),
             Cmd::PreviewSuggestion(s) => self.preview_suggestion(s),
@@ -1733,7 +1777,10 @@ impl App {
         let tb_sel = tb && self.tb_selection().is_some();
         let selection = self.state.selection().cloned().filter(|_| !tb);
         let dialog = self.dialog.is_some();
-        let picked = !self.picked.is_empty() || self.previews.pinned.is_some();
+        let picked =
+            !self.picked.is_empty() || self.picked.has_blocks() || self.previews.pinned.is_some();
+        let menu = self.group_menu_open();
+        let group_sel = self.selected_group().is_some();
         ctx.input_mut(|i| {
             if i.consume_key(Modifiers::COMMAND, Key::K) || i.consume_key(Modifiers::CTRL, Key::K) {
                 out.actions.push(Action::OpenSearch);
@@ -1762,6 +1809,12 @@ impl App {
             if wants_kb {
                 return;
             }
+            if menu && i.consume_key(Modifiers::NONE, Key::Escape) {
+                out.cmds.push(Cmd::Group(groups::GroupCmd::CloseMenu));
+            }
+            if !tb {
+                self.group_keys(i, out);
+            }
             if i.consume_key(Modifiers::COMMAND, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Z) {
                 out.cmds.push(Cmd::UndoLayout);
             }
@@ -1775,6 +1828,8 @@ impl App {
                     out.close_trace = true;
                 } else if issue {
                     out.cmds.push(Cmd::ClearIssue);
+                } else if group_sel {
+                    out.cmds.push(Cmd::Group(groups::GroupCmd::Deselect));
                 } else if selection.is_some() || tb_sel {
                     out.actions.push(Action::Select(None));
                 }

@@ -538,7 +538,7 @@ impl App {
         self.save_session();
     }
 
-    fn save_session(&self) {
+    pub(super) fn save_session(&self) {
         if let Some(p) = &self.session_path {
             let _ = self.state.session.save(p);
         }
@@ -837,7 +837,7 @@ impl App {
             CanvasEvent::ZoomOut => self.tb_up(),
             CanvasEvent::Background => self.tb_select(None),
             CanvasEvent::Moved { def_name, key, pos } => self.item_moved(&def_name, &key, pos),
-            CanvasEvent::Toggle(_) | CanvasEvent::BoxSelect(_) => {}
+            CanvasEvent::Toggle(_) | CanvasEvent::BoxSelect(_) | CanvasEvent::Context(_) => {}
         }
     }
 
