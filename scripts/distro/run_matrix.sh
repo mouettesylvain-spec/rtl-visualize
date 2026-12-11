@@ -4,7 +4,7 @@
 # Needs target/dist/rtlv-*-linux-x86_64.tar.gz (build_bundle.sh). Results: target/distro-tmp/matrix/
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-UVM="${RTLV_UVM_HOME:-/home/pc/uvm-1.2}"
+UVM="${RTLV_UVM_HOME:-$HOME/uvm-1.2}"
 declare -A IMG=(
   [alma8]=almalinux:8 [rocky8]=rockylinux:8 [ubi8]=registry.access.redhat.com/ubi8/ubi
   [alma9]=almalinux:9 [rocky9]=rockylinux:9 [ubi9]=registry.access.redhat.com/ubi9/ubi

@@ -7,7 +7,7 @@
 # Usage: scripts/uvm_dump_check.sh [extra_dump.json ...]
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SLANG="${RTLV_SLANG:-/mnt/d/visualizer/slang/build/bin/slang}"
+SLANG="${RTLV_SLANG:-slang}"
 FX="$ROOT/tests/fixtures/uvm_apb"
 PKG="$ROOT/uvm/rtlv_uvm_dump.sv"
 fail=0

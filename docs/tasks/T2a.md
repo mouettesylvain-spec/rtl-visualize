@@ -3,7 +3,7 @@
 ## Goal
 A `SlangRunner` that invokes slang robustly and a discovery pass that, given a filelist/sources and a top, returns every unique (definition, resolved parameter set) actually used, with its source file/line and parent->child edges. No DB writing yet (T2b).
 ## Scope
-- Slang binary resolution: `RTLV_SLANG` env, else `/mnt/d/visualizer/slang/build/bin/slang`, else `slang` on PATH; version captured; clear error if missing.
+- Slang binary resolution: `RTLV_SLANG` env, else `$RTLV_SLANG`, else `slang` on PATH; version captured; clear error if missing.
 - `SlangConfig { files, filelists(-f), incdirs, defines, top, param_overrides(-G), extra_args }` -> argv builder (unit-testable without running slang).
 - `run_ast_json(config) -> AstJson` (temp file in a private temp dir, `--ast-json --ast-json-source-info`), capturing diagnostics (parse slang's text output into `Diagnostic{severity,file,line,msg}`); non-zero exit with errors -> `FrontendError::Slang{diagnostics}`.
 - `discover(config) -> Discovery { modules: Vec<ModuleSpec{def_name, params: Vec<(name,value)>, source_file, line}>, edges: Vec<(parent_idx, inst_name, gen_path, child_idx)>, unresolved: Vec<String> }`, de-duplicated by (def, params).

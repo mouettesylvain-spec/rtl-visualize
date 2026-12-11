@@ -1,0 +1,101 @@
+---
+title: Getting started
+description: Install rtl-visualize from the portable bundle or from source, set up slang, and open your first design.
+lead: Install the viewer, point it at slang, and open a sample design in a couple of minutes. Then open your own.
+---
+<div class="note"><p><strong>Status: early development.</strong> rtl-visualize has been exercised on the small designs in <code>tests/fixtures/</code>, on synthetic ones and on the ibex and CVA6 testbenches, on Linux (WSL2 and the distributions listed under <a href="platforms.html">Platforms</a>). Performance on large real designs has not been measured yet.</p></div>
+
+<h2>What you need</h2>
+<ul>
+  <li><strong>Linux on x86_64</strong> with a Wayland or X11 desktop. Under WSLg the app finds the Wayland socket itself and selects the D3D12 GPU driver. See <a href="platforms.html">Platforms</a> for the packages each distribution needs.</li>
+  <li><strong>A <code>slang</code> binary</strong> (developed against slang 11). The portable bundle includes one.</li>
+  <li>To build from source: <strong>Rust</strong> (edition 2024, 1.89 or newer; the repository pins 1.94.0 in <code>rust-toolchain.toml</code>, which rustup installs by itself).</li>
+</ul>
+
+<h2>Install</h2>
+<x-tabs>
+<x-tab label="Portable bundle">
+<p>The bundle is a tarball with everything prebuilt: <code>bin/rtlv</code>, <code>bin/rtlv-app</code>, <code>bin/rtlv-slang</code> (the <a href="#the-faster-slang-helper-optional">helper</a>), <code>bin/slang</code>, plus <code>BUILDINFO.txt</code> and <code>README.txt</code>. It is built on AlmaLinux 8 and runs on any x86_64 Linux with glibc 2.28 or newer: RHEL, Alma and Rocky 8 and later, Debian 10 and later, Ubuntu 20.04 and later, and the others on the <a href="platforms.html">platforms page</a>.</p>
+<p>Unpack it and put <code>bin/</code> on your <code>PATH</code>:</p>
+<x-code lang="bash">
+  tar xzf rtlv-<version>-linux-x86_64.tar.gz && cd rtlv-<version>-linux-x86_64
+  export PATH="$PWD/bin:$PATH"            # rtlv, rtlv-app, rtlv-slang (helper), slang
+  export RTLV_SLANG="$PWD/bin/slang"      # stock slang (also the fallback of rtlv-slang)
+  rtlv-app --sv design/*.sv --top my_top
+</x-code>
+<p>To build the bundle yourself (needs Docker; the build runs in an AlmaLinux 8 container):</p>
+<x-code lang="bash">
+  scripts/distro/build_bundle.sh alma8        # or rocky8
+  # -> target/dist/rtlv-<version>-linux-x86_64.tar.gz (about 21 MB)
+</x-code>
+<p>The bundled slang is built without mimalloc, so it also runs on glibc 2.44 systems (Fedora 45, Arch); see <a href="platforms.html#known-issues">known issues</a>.</p>
+</x-tab>
+<x-tab label="Build from source">
+<p>Clone the repository and build the viewer (<code>rtlv-app</code>) and the command line tool (<code>rtlv</code>):</p>
+<x-code lang="bash">
+  git clone {{repo}}.git
+  cd rtl-visualize
+  cargo build --release -p rtlv-app -p rtlv-cli   # target/release/rtlv-app, target/release/rtlv
+  cargo install --path crates/rtlv-cli            # optional: puts `rtlv` in ~/.cargo/bin
+</x-code>
+<p>Then point the viewer at slang:</p>
+<x-code lang="bash">
+  export RTLV_SLANG=/path/to/slang/build/bin/slang
+</x-code>
+<p>For X11 on Ubuntu or Debian you may need <code>libxkbcommon-x11-0</code>. The full package lists are on the <a href="platforms.html#runtime-packages-for-the-gui">platforms page</a>.</p>
+</x-tab>
+<x-tab label="slang">
+<p>If you build from source, you also need slang itself (the bundle has it). Build it from a git clone of <a href="https://github.com/MikePopoloski/slang" rel="noopener">slang</a> with CMake and a C++20 compiler, following slang's own instructions. A few things learned on the test machines:</p>
+<ul>
+  <li>Build from a <strong>git clone</strong>, not a source archive: slang takes its version from <code>git describe</code>, and an archive reports <code>11.0.0+0</code>.</li>
+  <li>slang needs <strong>CMake 3.28 or newer</strong>. RHEL 8 ships 3.26 and GCC 8 (no C++20): use <code>gcc-toolset-13</code> and a newer CMake there.</li>
+  <li>On <strong>glibc 2.44</strong> (Fedora 45, Arch, Tumbleweed) configure with <code>-DSLANG_USE_MIMALLOC=OFF</code>: slang's default mimalloc allocator crashes at start-up there.</li>
+</ul>
+<p>Rebuild the <a href="#the-faster-slang-helper-optional">helper</a> whenever you update slang.</p>
+</x-tab>
+</x-tabs>
+
+<h2>First run</h2>
+<p>From the repository root, open the <code>mini_riscv</code> fixture, a small RV32 SoC:</p>
+<x-code lang="bash">
+  cargo run --release -p rtlv-app -- --sv tests/fixtures/mini_riscv/*.sv --top rv_top
+</x-code>
+<p>The first build takes a moment; the strip under the canvas shows its progress. Then try the steps below.</p>
+<x-gallery title="First run on mini_riscv">
+  <x-step src="gallery-getting-started-1.png">The top level <code>rv_top</code>: the core, the APB bridge, crossbar, timer and GPIO, with the APB signals drawn as bundles. The hierarchy tree is on the left, the info panel on the right.</x-step>
+  <x-step src="gallery-getting-started-2.png">Click <code>u_core</code> to select it: the info panel shows its source, ports and a naming suggestion.</x-step>
+  <x-step src="gallery-getting-started-3.png">Zoom into <code>u_core</code> (scroll, or double-click it) and keep zooming: once its contents are readable you are inside it. The breadcrumb shows where you are.</x-step>
+  <x-step src="gallery-getting-started-4.png">Click a wire to trace it. The signal panel under the canvas lists its code: declaration, drivers, readers and pin connections.</x-step>
+</x-gallery>
+<p>Other sample designs in the repository:</p>
+<x-code lang="bash">
+  cargo run --release -p rtlv-app -- --sv tests/fixtures/hier.sv --top top
+  cargo run --release -p rtlv-app -- --sv tests/fixtures/axi_ahb/axi_ahb.sv --top ax_top
+</x-code>
+<p>The <a href="features.html#keyboard-and-mouse">keyboard and mouse reference</a> lists every control; <kbd>F</kbd> fits the view and <kbd>Ctrl</kbd>+<kbd>K</kbd> searches.</p>
+
+<h2>Opening your own design</h2>
+<x-code lang="text">
+  rtlv-app <design_dir|index.json> [--session FILE]
+  rtlv-app --sv FILE... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP [--cache DIR] [--no-watch] [--session FILE]
+  either form: [--uvm DIR] [--uvm-test NAME] [--uvm-topology FILE] [--project DIR] [--size WxH] [--ui-scale F] [--screenshot PNG] [--script STEPS]
+</x-code>
+<p>For example, with a file list and an include directory:</p>
+<x-code lang="bash">
+  cargo run --release -p rtlv-app -- --sv -f files.f -I include --top my_top --cache .rtlv-cache
+</x-code>
+<ul>
+  <li>The build is <strong>incremental</strong> when you reuse the same cache directory. Without <code>--cache</code>, a directory under the system temp directory is chosen from the command line arguments.</li>
+  <li>With <code>--sv</code> or <code>-f</code>, the view <a href="live-editing.html">follows your saves</a>. A prebuilt design directory (the first form, for example one made by <code>rtlv build</code>) is not watched.</li>
+  <li>Moved blocks and workspace conventions are saved in the <a href="conventions.html#project-directory">project directory</a>; <code>--project DIR</code> picks it.</li>
+  <li>There is no file-open dialog yet: designs are opened from the command line.</li>
+</ul>
+<p>All flags are described in the <a href="cli.html">command line reference</a>. For a UVM testbench, see the <a href="uvm.html">UVM testbench view</a>.</p>
+
+<h2>The faster slang helper (optional)</h2>
+<p><code>rtlv-slang</code> is a small C++ program linked against your slang build that writes the same AST much faster on large designs. <code>cargo build</code> does not need it, and the bundle already contains it.</p>
+<x-code lang="bash">
+  scripts/build_helper.sh                 # needs cmake and a C++ compiler; Linux
+  RTLV_SLANG_BUILD=/path/to/slang/build scripts/build_helper.sh
+</x-code>
+<p>It builds <code>target/rtlv-slang/rtlv-slang</code>, which the viewer and <code>rtlv</code> pick up by themselves (also an <code>rtlv-slang</code> next to the executable). <code>RTLV_SLANG_HELPER=/path</code> chooses one, <code>RTLV_SLANG_HELPER=off</code> disables it. If it cannot be used (for example it was built against another slang version), stock slang runs instead and the strip under the canvas says why. Rebuild it after updating slang.</p>

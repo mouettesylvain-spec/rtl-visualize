@@ -1,0 +1,102 @@
+---
+title: Command line
+description: Reference for rtlv-app (the viewer) and rtlv (build, inspect, uvm-tree, notify, view), their flags and environment variables.
+lead: Two programs: <code>rtlv-app</code> is the viewer, <code>rtlv</code> is the command line tool that builds and inspects design databases and talks to running viewers.
+---
+<h2>rtlv-app</h2>
+<x-code lang="text">
+  rtlv-app <design_dir|index.json> [--session FILE]
+  rtlv-app --sv FILE... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP [--cache DIR] [--no-watch] [--session FILE]
+  either form: [--uvm DIR] [--uvm-test NAME] [--uvm-topology FILE] [--project DIR] [--size WxH] [--ui-scale F] [--screenshot PNG] [--script STEPS]
+</x-code>
+<p>The first form opens a design already built by <code>rtlv build</code>; it is not watched. The second builds from sources and <a href="live-editing.html">follows your saves</a>.</p>
+<table>
+  <thead><tr><th>Flag</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td><code>--sv FILE...</code></td><td>SystemVerilog sources (every following argument up to the next flag)</td></tr>
+    <tr><td><code>-f FILELIST</code></td><td>a file list; repeatable</td></tr>
+    <tr><td><code>-I DIR</code></td><td>include directory; repeatable</td></tr>
+    <tr><td><code>-D NAME[=VAL]</code></td><td>define a macro; repeatable</td></tr>
+    <tr><td><code>--top TOP</code></td><td>the top module (required with <code>--sv</code>)</td></tr>
+    <tr><td><code>--cache DIR</code></td><td>build cache; reuse it for incremental builds. Default: a directory under the system temp directory chosen from the arguments</td></tr>
+    <tr><td><code>--no-watch</code></td><td>do not rebuild when sources are saved</td></tr>
+    <tr><td><code>--session FILE</code></td><td>view state (place, theme, open groups, dismissed suggestions). Default <code>~/.config/rtlv/session.json</code></td></tr>
+    <tr><td><code>--project DIR</code></td><td>where moved blocks, groups and workspace conventions are saved (<a href="conventions.html#project-directory">project directory</a>)</td></tr>
+    <tr><td><code>--uvm DIR</code></td><td>UVM 1.2 sources (default <code>$RTLV_UVM_HOME</code>), added when the sources use UVM (<a href="uvm.html#opening-a-testbench">details</a>)</td></tr>
+    <tr><td><code>--uvm-test NAME</code></td><td>the UVM test to show</td></tr>
+    <tr><td><code>--uvm-topology FILE</code></td><td>a <a href="uvm.html#checking-against-a-simulation">simulator topology dump</a> laid over the testbench view; watched</td></tr>
+    <tr><td><code>--size WxH</code></td><td>initial window size in logical pixels</td></tr>
+    <tr><td><code>--ui-scale F</code></td><td>UI scale factor, 0.25 to 4</td></tr>
+    <tr><td><code>--screenshot PNG</code></td><td>wait for the design, save the window as PNG and exit</td></tr>
+    <tr><td><code>--script STEPS</code></td><td>run scripted steps, then exit (see below)</td></tr>
+  </tbody>
+</table>
+<p>Exit code 2 means a usage error. There is no file-open dialog yet.</p>
+
+<h3>Scripted runs</h3>
+<p><code>--script</code> drives the real window without anyone clicking: it waits for the design, runs <code>step[=value]</code> steps separated by <code>;</code>, waits for the view to settle after each step that changes it, and closes the window at the end. The clips on this site were recorded this way. A few of the steps:</p>
+<dl class="defs">
+  <dt>fit</dt><dd>fit the view (<kbd>F</kbd>)</dd>
+  <dt>dive=NAME</dt><dd>enter the named instance</dd>
+  <dt>up</dt><dd>go up one level</dd>
+  <dt>search=TEXT</dt><dd>search, as with <kbd>Ctrl</kbd>+<kbd>K</kbd></dd>
+  <dt>theme=light|dark|system</dt><dd>switch the theme</dd>
+  <dt>key=NAME</dt><dd>press a key, for example <code>key=F11</code></dd>
+  <dt>idle=MS</dt><dd>wait</dd>
+  <dt>shot=PNG</dt><dd>save the window as PNG</dd>
+</dl>
+<x-code lang="bash">
+  rtlv-app --sv tests/fixtures/mini_riscv/*.sv --top rv_top --size 1280x800 \
+    --script "dive=u_core; theme=light; idle=500; shot=core.png"
+</x-code>
+<p>The full list of steps is in <a href="{{repo}}/blob/main/crates/rtlv-app/src/drive.rs" rel="noopener"><code>crates/rtlv-app/src/drive.rs</code></a>.</p>
+
+<h2>rtlv</h2>
+<p>Build it with <code>cargo build --release -p rtlv-cli</code>, or install it with <code>cargo install --path crates/rtlv-cli</code> (puts <code>rtlv</code> in <code>~/.cargo/bin</code>). It is in the portable bundle too.</p>
+<x-code lang="text" title="rtlv help">
+  usage: rtlv <command> [args]
+
+  commands:
+    build <FILE>... [-f FILELIST] [-I DIR] [-D NAME[=VAL]] --top TOP --cache DIR [--gc]
+          [--uvm DIR]
+          incremental build into DIR (prints build statistics); --uvm: UVM sources (default
+          $RTLV_UVM_HOME), added when the sources use UVM
+    inspect <DIR|index.json> [PATH]
+          print module info, parameters and ports (PATH: dotted instance path, default: roots)
+    uvm-tree <DIR|index.json> [--test NAME] [--topology FILE]
+          print the UVM component tree of the testbench built into DIR (default test: the
+          run_test("NAME") literal, else the first concrete test class), with a simulator topology dump
+          laid over it
+    notify --file FILE [--line N] [--nvim-server ADDR] [--show]
+          tell the running viewer that watches FILE where you are (for editor plugins; does
+          nothing and succeeds when there is none)
+    view <ARGS>...
+          launch rtlv-app (arguments are passed through; see `rtlv-app --help`)
+    help  show this text
+
+  exit codes: 0 ok, 1 failure, 2 usage error
+</x-code>
+<h3>Examples</h3>
+<x-code lang="bash">
+  cargo run --release -p rtlv-cli -- build tests/fixtures/hier.sv --top top --cache .rtlv-cache
+  cargo run --release -p rtlv-cli -- inspect .rtlv-cache
+  cargo run --release -p rtlv-cli -- help
+</x-code>
+<p>A directory built by <code>rtlv build</code> opens directly in the viewer: <code>rtlv-app .rtlv-cache</code>. <code>rtlv notify</code> is what the <a href="live-editing.html#editor-plugins">editor plugins</a> run; <code>rtlv uvm-tree</code> is shown on the <a href="uvm.html#on-the-command-line">UVM page</a>.</p>
+
+<h2>Environment variables</h2>
+<table>
+  <thead><tr><th>Variable</th><th>Effect</th></tr></thead>
+  <tbody>
+    <tr><td><code>RTLV_SLANG</code></td><td>Path to the slang binary</td></tr>
+    <tr><td><code>RTLV_SLANG_HELPER</code></td><td>Path to <code>rtlv-slang</code>, or <code>off</code></td></tr>
+    <tr><td><code>RTLV_SLANG_BUILD</code></td><td>slang build directory used by <code>scripts/build_helper.sh</code></td></tr>
+    <tr><td><code>RTLV_UVM_HOME</code></td><td>UVM 1.2 sources, used when <code>--uvm</code> is not given</td></tr>
+    <tr><td><code>RTLV_WATCH=poll</code></td><td>Poll for saved files instead of using file notifications</td></tr>
+    <tr><td><code>XDG_RUNTIME_DIR</code></td><td>Where viewers listen for editor notifications (<code>rtlv/</code> inside it)</td></tr>
+    <tr><td><code>XDG_CONFIG_HOME</code></td><td>Where <code>rtlv/</code> settings live (default <code>~/.config</code>): session, editor, user conventions</td></tr>
+    <tr><td><code>RTLV_DECORATIONS=system</code></td><td>Under WSLg, use the system window frame instead of the app's own</td></tr>
+    <tr><td><code>RTLV_SLANG_MAX_MEMORY_MB</code>, <code>RTLV_SLANG_TIMEOUT_SECS</code></td><td>Limits on a slang run (<code>off</code> disables)</td></tr>
+    <tr><td><code>RTLV_IBEX_REPO</code>, <code>RTLV_CVA6_REPO</code>, <code>TARGET_CFG</code></td><td>Used by the <a href="uvm.html#real-testbenches-ibex-and-cva6">ibex and CVA6 scripts</a></td></tr>
+  </tbody>
+</table>

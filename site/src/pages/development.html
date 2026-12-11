@@ -1,0 +1,41 @@
+---
+title: Development
+description: Building and testing rtl-visualize, the crate layout, specifications and how this documentation site is built.
+lead: rtl-visualize is a Rust workspace (wgpu and egui) with a slang frontend and an optional C++ helper. Every feature ships with tests.
+---
+<h2>Checks</h2>
+<x-code lang="bash">
+  scripts/check.sh            # fmt, clippy -D warnings, tests
+  scripts/check.sh --helper   # also build rtlv-slang and compare it with stock slang
+  scripts/check.sh --bench    # also run the benchmark smoke test
+  scripts/validate_fixtures.sh
+</x-code>
+<p>Tests that need slang skip with a message when it is not available; UVM tests also need <code>RTLV_UVM_HOME</code>. <code>scripts/gen_synthetic.py &lt;instances&gt; &lt;nets&gt;</code> generates large synthetic designs for benchmarks.</p>
+
+<h2>Crates</h2>
+<table>
+  <thead><tr><th>Crate</th><th>Role</th></tr></thead>
+  <tbody>
+    <tr><td><code>rtlv-db</code></td><td>Per-module database types, serialization, linking, trace</td></tr>
+    <tr><td><code>rtlv-frontend</code></td><td>Runs slang and builds the database incrementally</td></tr>
+    <tr><td><code>rtlv-heur</code></td><td>Bundling conventions and decluttering</td></tr>
+    <tr><td><code>rtlv-layout</code></td><td>Layered layout and edge routing</td></tr>
+    <tr><td><code>rtlv-render</code></td><td>wgpu renderer, camera, level of detail</td></tr>
+    <tr><td><code>rtlv-scene</code></td><td>Turns the database, heuristics and layout into a scene</td></tr>
+    <tr><td><code>rtlv-app</code></td><td>Desktop UI (egui)</td></tr>
+    <tr><td><code>rtlv-cli</code></td><td><code>rtlv</code> command line tool, and the notification socket</td></tr>
+    <tr><td><code>rtlv-bench</code></td><td>Benchmarks and cross-crate tests</td></tr>
+  </tbody>
+</table>
+<p>The C++ helper is in <code>helper/rtlv-slang</code>, the editor plugins in <code>editors/</code>, the UVM dump package in <code>uvm/</code>, and the sample designs in <code>tests/fixtures/</code>.</p>
+
+<h2>Specifications and decisions</h2>
+<p>Specifications are in <a href="{{repo}}/tree/main/docs" rel="noopener"><code>docs/</code></a> (vision, architecture, database schema, frontend, heuristics, layout and rendering, UI, testing), decisions in <a href="{{repo}}/tree/main/docs/decisions" rel="noopener"><code>docs/decisions/</code></a> and the task board in <a href="{{repo}}/blob/main/docs/tasks/BOARD.md" rel="noopener"><code>docs/tasks/BOARD.md</code></a>. Distribution test details are in <a href="{{repo}}/blob/main/docs/distro-compat.md" rel="noopener"><code>docs/distro-compat.md</code></a>.</p>
+
+<h2>This site</h2>
+<p>The site is plain HTML, CSS and JavaScript with no dependencies. Pages are HTML fragments in <code>site/src/pages/</code>; <code>site/build.mjs</code> (Node 18 or newer) adds the layout, navigation, table of contents and search index, checks internal links and media, and writes <code>site/dist/</code>. Clips and screenshots are in <code>site/media/</code>, recorded with the app's scripted driver by <code>scripts/record_demo.sh [CLIP...|--list|--manifest]</code> (needs ffmpeg; it works on copies of the designs and writes <code>site/media/MANIFEST.md</code>).</p>
+<x-code lang="bash">
+  node site/build.mjs                       # --strict: fail on warnings too
+  python3 -m http.server -d site/dist       # preview on http://localhost:8000
+</x-code>
+<p>A GitHub Actions workflow (<code>.github/workflows/pages.yml</code>) builds and deploys the site to GitHub Pages on pushes to <code>main</code> that touch <code>site/</code>.</p>

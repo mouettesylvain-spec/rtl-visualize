@@ -4,7 +4,7 @@
 # Needs RTLV_UVM_HOME (dir containing src/uvm_pkg.sv); skips with a message otherwise.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SLANG="${RTLV_SLANG:-/mnt/d/visualizer/slang/build/bin/slang}"
+SLANG="${RTLV_SLANG:-slang}"
 HELPER="$ROOT/target/rtlv-slang/rtlv-slang"
 FX="$ROOT/tests/fixtures/uvm_apb"
 if [ -z "${RTLV_UVM_HOME:-}" ] || [ ! -f "$RTLV_UVM_HOME/src/uvm_pkg.sv" ]; then

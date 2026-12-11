@@ -1,0 +1,74 @@
+---
+title: Live editing & editor plugins
+description: The diagram follows your saves, keeps your place, holds back half-written edits, and talks to VS Code and Neovim.
+lead: Keep the viewer open next to your editor. Save a file and the diagram rebuilds in place, without losing your place. The editor plugins tell the viewer where your cursor is, and every source line in the viewer opens in your editor.
+---
+<x-clip name="live-edit" caption="Saving to a copy of a fixture: a half-written edit (partial), then a new instance marked NEW, then a revert.">
+
+<h2>Update on save</h2>
+<p>With <code>--sv</code> (or <code>-f</code>) the view follows your sources: save a file and the diagram updates, keeping your place, selection, trace and moved blocks (matched by name; if what you looked at is gone, the nearest surviving parent is shown and the status bar says so). Saving is what counts: unsaved editor buffers are not read. Prebuilt design directories are not watched. Turn it off with <code>--no-watch</code> or <strong>View &gt; Update on save</strong>.</p>
+<p>The strip under the canvas shows what is going on:</p>
+<dl class="defs">
+  <dt>building</dt><dd>with the elapsed time, and a cancel button.</dd>
+  <dt>errors and warnings</dt><dd>click the count for the list, click a line to open it in your editor.</dd>
+  <dt>partial</dt><dd>the sources have errors but nothing disappeared, so the new version is shown.</dd>
+  <dt>update held back</dt><dd>the half-edited sources would lose instances, ports, nets or connections, or a top module. The last good view stays; <strong>Show anyway</strong> shows what could be recovered.</dd>
+  <dt>build failed</dt><dd>the last good view stays (or, if there never was one, the errors are shown) until a save builds again.</dd>
+  <dt>not in the filelist</dt><dd>a new <code>.sv</code> / <code>.v</code> file appeared next to your sources. It is never added by itself; <strong>Add for this session</strong> compiles it until the viewer is closed.</dd>
+  <dt>slang</dt><dd>which slang is in use (stock or the <a href="getting-started.html#the-faster-slang-helper-optional">helper</a>), and why a fallback happened.</dd>
+</dl>
+<p>Saves are picked up through file notifications; files under <code>/mnt/</code> (Windows drives under WSL) are polled twice a second, as is everything with <code>RTLV_WATCH=poll</code>. The cache directory holds one sub-directory per build (<code>gen-N</code>); a second viewer on the same cache builds into <code>&lt;cache&gt;.&lt;pid&gt;</code>.</p>
+
+<h2>Following your edits</h2>
+<p>After a save the viewer shows what changed, unless you are busy in it:</p>
+<ul>
+  <li>additions are marked <strong>NEW</strong> for a few seconds and framed at a readable zoom; a <strong>+N items</strong> chip offers <strong>Show</strong> to get back to them;</li>
+  <li><strong>Follow edits</strong> (<strong>View</strong> menu, on by default, remembered): if the module on screen was not edited, the view goes to the edited one (the one your editor's cursor is in when a plugin says so), to the instance nearest to where you are. Saving a header or package moves nothing;</li>
+  <li>the view is left alone for 5 s after your last click, scroll or key press in the viewer, while you drag, trace a signal, search or have a dialog open, and with follow off. The chip then offers it.</li>
+</ul>
+<p>Once a broken file builds again, the view jumps to the edited place.</p>
+<h3>Modules the top does not instantiate</h3>
+<p>They become viewable as you write them: modules declared in a file saved (or added) while the viewer runs are elaborated on their own and listed under <strong>Not instantiated</strong> in the hierarchy tree. A module that cannot stand alone (for example a parameter without a default) is listed there with slang's reason. A brand-new file still needs <strong>Add for this session</strong> or an entry in your file list.</p>
+
+<h2>Editor plugins</h2>
+<p>The plugins tell a running viewer where you are, on save and on request ("show this module"). They run <code>rtlv notify</code>; the viewer rebuilds because it watches the files, with or without them. Install the tool first, on the machine that has the sources (under WSL: inside WSL):</p>
+<x-code lang="bash">
+  cargo install --path crates/rtlv-cli        # puts `rtlv` in ~/.cargo/bin
+</x-code>
+<x-code lang="text">
+  rtlv notify --file FILE [--line N] [--nvim-server ADDR] [--show]
+</x-code>
+<p>It reaches the viewer of the same user that watches the file, through a socket in <code>$XDG_RUNTIME_DIR/rtlv/</code>, and does nothing (successfully) when there is none. Only viewers started with <code>--sv</code> / <code>-f</code> listen.</p>
+<x-tabs>
+<x-tab label="Neovim">
+<p>The plugin is in <code>editors/nvim</code>. Add the directory to your runtime path, for example with lazy.nvim <code>{ dir = "/path/to/rtl-visualize/editors/nvim" }</code>, or in <code>init.lua</code>:</p>
+<x-code lang="lua">
+  vim.opt.runtimepath:prepend("/path/to/rtl-visualize/editors/nvim")
+  -- vim.g.rtlv_cmd = "/path/to/.cargo/bin/rtlv"   -- if `rtlv` is not on the PATH
+  -- vim.g.rtlv_notify_on_save = false             -- only :RtlvShow
+</x-code>
+<p>Saving a <code>.sv</code>, <code>.svh</code>, <code>.v</code> or <code>.vh</code> file notifies; <code>:RtlvShow</code> shows the module under the cursor. Neovim also sends its server address, so the viewer's "Open in editor" (Neovim preset, without a configured <code>nvim_server</code>) opens in the Neovim you last saved from.</p>
+</x-tab>
+<x-tab label="VS Code">
+<p>The extension is in <code>editors/vscode</code> (plain JavaScript, nothing to build). In a Remote-WSL window run <strong>Developer: Install Extension from Location...</strong> from the command palette and pick the <code>editors/vscode</code> directory. It runs on the WSL side.</p>
+<ul>
+  <li>Settings: <code>rtlv.path</code> (if <code>rtlv</code> is not on the PATH of the VS Code server), <code>rtlv.notifyOnSave</code>.</li>
+  <li>The command is <strong>rtlv: Show This Module</strong> (also in the editor's context menu).</li>
+</ul>
+<p class="warn"><strong>Untested in VS Code itself.</strong> The extension has only been run under Node with a stand-in for VS Code.</p>
+</x-tab>
+</x-tabs>
+
+<h2>Open in editor</h2>
+<p><strong>Open in editor</strong> (info panel, signal panel and Issues list) opens the source at its line. Pick VS Code, Neovim or Custom in the View menu. The settings are in <code>~/.config/rtlv/editor.toml</code>:</p>
+<x-code lang="toml" title="~/.config/rtlv/editor.toml">
+  editor = "vscode"                  # vscode | neovim | custom
+  nvim_server = "/tmp/nvim.sock"     # neovim; without it, $NVIM (set inside a Neovim terminal)
+  custom = ["emacsclient", "-n", "+{line}:{col}", "{file}"]
+</x-code>
+<ul>
+  <li>The command is run directly, without a shell.</li>
+  <li>VS Code runs <code>code -g file:line:col</code> (under WSL, start the viewer from a Remote-WSL setup so that <code>code</code> is on the path); Neovim is told through its server address.</li>
+  <li>Relative source paths are resolved against the directory the design was built from (for an already built design: the current directory, then the design directory and its parents).</li>
+  <li>If opening fails, the location is copied and the reason shown.</li>
+</ul>

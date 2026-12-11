@@ -4,7 +4,7 @@
 # UVM fixtures (dir `uvm_*`, or flags mentioning $RTLV_UVM_HOME): `$RTLV_UVM_HOME` in the flags is
 # expanded; skipped with a message when RTLV_UVM_HOME is unset (README + expected.md still required).
 set -u
-SLANG="${RTLV_SLANG:-/mnt/d/visualizer/slang/build/bin/slang}"
+SLANG="${RTLV_SLANG:-slang}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FX="$ROOT/tests/fixtures"
 if [ ! -x "$SLANG" ]; then echo "slang not found at $SLANG (set RTLV_SLANG)" >&2; exit 2; fi

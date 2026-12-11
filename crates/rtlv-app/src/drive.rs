@@ -49,6 +49,8 @@ pub enum Step {
     CopyFile(PathBuf, PathBuf),
     Search(String),
     ExpandAll,
+    /// Collapse every expanded bundle (View > collapse all).
+    CollapseAll,
     /// Drag the named box or boundary tag by `(dx, dy)` logical pixels.
     Move(String, f32, f32),
     /// Ctrl-click the named item.
@@ -231,6 +233,7 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
             }
             "search" => Step::Search(need()?),
             "expand" => Step::ExpandAll,
+            "collapse" => Step::CollapseAll,
             "move" => {
                 let v = need()?;
                 let (name, d) = v.split_once(',').ok_or("move=NAME,DX,DY")?;
@@ -703,6 +706,7 @@ impl Driven {
                         self.app.dispatch(Action::SetSearchQuery(q));
                     }
                     Step::ExpandAll => self.app.expand_all_bundles(),
+                    Step::CollapseAll => self.app.dispatch(Action::CollapseAllBundles),
                     Step::Follow(on) => {
                         if self.app.state.session.follow != on {
                             self.app.dispatch(Action::ToggleFollow);
@@ -945,6 +949,16 @@ mod tests {
         assert_eq!(s[3], Step::GroupSel(vec!["u_a".into(), "u_b".into()]));
         assert_eq!(s[5], Step::Ungroup("user:group".into()));
         assert!(parse_script("group").is_err() && parse_script("groupsel=").is_err());
+        let s = parse_script("expand;collapse").unwrap();
+        assert_eq!(
+            &s[1..],
+            [
+                Step::ExpandAll,
+                Step::Settle,
+                Step::CollapseAll,
+                Step::Settle
+            ]
+        );
     }
 
     #[test]

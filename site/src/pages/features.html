@@ -1,0 +1,94 @@
+---
+title: Features
+description: Semantic zoom, search, signal tracing, bundles, unconnected-signal markers, movable blocks, themes and the full keyboard and mouse reference.
+lead: What the viewer does, why, and how to drive it. The clips play when they scroll into view; click one to enlarge it.
+---
+<h2>Semantic zoom through the hierarchy</h2>
+<p>A design is a stack of layers, one per level of hierarchy. Zoom in until a module's text is readable and keep going to enter it: the levels above fade into the background, so you keep your bearings. <kbd>Backspace</kbd>, zooming out or the breadcrumb go back up, and <kbd>F</kbd> fits the module to the window.</p>
+<x-clip name="navigate" caption="Diving from the SoC top into the core, then back up with the breadcrumb.">
+<ul>
+  <li><strong>Zooming in</strong> enters a module once its text is readable. A tall module can first be read and panned; keep scrolling to enter it when the hint says so. Leaf modules are never entered by zooming.</li>
+  <li><strong>Large modules</strong> open at a readable zoom with the inputs in view; <kbd>F</kbd> shows everything.</li>
+  <li>The <strong>hierarchy tree</strong> (left) lists the instances; click one to fly there. The <strong>info panel</strong> (right) shows the selection's parameters (overrides highlighted), ports, bundles, source file and line.</li>
+  <li><strong><code>ƒ</code> tags</strong> mark a pin connected through internal logic (an <code>assign</code>, a process or an expression). <code>const</code> marks a tie-off.</li>
+</ul>
+
+<h2>Search</h2>
+<p><kbd>Ctrl</kbd>+<kbd>K</kbd> opens the search palette: instances, modules, ports, nets and, for a <a href="uvm.html">UVM testbench</a>, components. Pick a result to jump there; choosing a net opens it in the signal panel. A member of a collapsed <a href="conventions.html#instance-groups">instance group</a> is revealed when you go to it.</p>
+<x-clip name="search" caption="Ctrl+K: type part of a name, pick a result, and the view flies there.">
+<p class="note">Search covers the modules of views that are already loaded.</p>
+
+<h2>The signal panel</h2>
+<p>Click a wire, pin, port, rail or unused signal, or choose a net in the search, to light the signal's wires through the hierarchy and open a panel under the canvas. It has two tabs.</p>
+<x-clip name="trace" caption="Tracing a signal: the Code tab lists every use, and the wires light up across the hierarchy.">
+<ul>
+  <li><strong>Code</strong> lists every use of the signal in the sources, grouped by instance as the signal passes up and down the hierarchy, then as <strong>Declaration</strong>, <strong>Drivers</strong>, <strong>Readers</strong>, <strong>Pin connections</strong> and <strong>Other uses</strong> (uses the analysis does not interpret, such as <code>$bits(x)</code>). Each entry shows its source line with the use highlighted (inside a macro: the whole invocation) and the bits it covers, if not all. Click the line to <a href="live-editing.html#open-in-editor">open it in your editor</a>; <strong>on canvas</strong> goes to the place in the diagram.</li>
+  <li><strong>Drivers and loads</strong> is the trace: click a row to go there. A driver row points at the statement that drives the signal. The panel stays open while you navigate.</li>
+  <li>A bundle or a thick wire carries several signals: pick one under <strong>Signals in this wire</strong>.</li>
+  <li>Tick the <strong>downstream</strong> option to also highlight what the signal reaches through assigns and logic. By default only the signal's own wires light up.</li>
+  <li>A line of a file saved since the design on screen was built is marked <strong>file changed since build</strong> (while an update is held back, or for an already built design). The mark goes with the next good build.</li>
+</ul>
+<p>Tracing goes through ports and, in testbench tops, through <a href="uvm.html#interfaces-wired-to-the-dut">interface members</a>: a trace runs from a DUT pin into the interface instance and on to the other readers and drivers of that member. <kbd>Esc</kbd> closes the panel.</p>
+
+<h2>Bundles</h2>
+<p>Signals that follow a protocol or a naming convention are drawn as one thick wire labelled like <code>APB · 7</code>. Presets cover APB, AHB, AXI4, AXI4-Lite, AXI-Stream and others; you can add your own <a href="conventions.html">conventions</a>. Decluttering is always reversible: expand one bundle, expand them all from the View menu, or switch to the raw view.</p>
+<x-clip name="bundles" caption="Bundles: expanding one, selecting signals to create a new bundle, and a suggestion.">
+<ul>
+  <li><strong>Expand</strong> a bundle to see its signals; the layout keeps the other boxes in place.</li>
+  <li><strong>Create bundle:</strong> select signals (<kbd>Ctrl</kbd>/<kbd>Shift</kbd>-click ports or wires, or <kbd>Shift</kbd>-drag a box). The app proposes naming rules (regular expressions) with their matches, extras and misses, and saves the one you choose to your user or workspace conventions.</li>
+  <li><strong>Suggestions</strong> (info panel): ports of a module with similar names. Preview, accept or dismiss; nothing changes until you accept.</li>
+</ul>
+<h3>Dense wires</h3>
+<p>Parallel connections between the same blocks merge into one thick <strong>N signals</strong> wire, so a busy module stays readable. <strong>Expand merged wires</strong> draws them one by one; or click the wire and pick a signal under <strong>Signals in this wire</strong> in the signal panel to trace it.</p>
+<x-clip name="dense" caption="A 12-signal merged wire: expanding it and picking its members.">
+
+<h2>Unconnected items</h2>
+<p>Markers on the canvas flag open, undriven or unread items. Hover a marker for what it means.</p>
+<x-clip name="issues" caption="Markers on the canvas and the Issues list; clicking an issue goes there and highlights it.">
+<table>
+  <thead><tr><th>Marker</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>Triangle</td><td>Warning: an input is open or undriven, or a net or output is read but never driven</td></tr>
+    <tr><td>Diamond</td><td>Note: an output is open or unread, or an input port or net is never read</td></tr>
+    <tr><td>Hollow</td><td>Only part of the item (some bits or some bundle members)</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>Signals that nothing else in the drawing shows appear as small labelled stubs under the diagram; many are merged into one <strong>unused signals</strong> tag, which expands from its signal panel, or by going to one of them in the Issues list.</li>
+  <li>The <strong>Issues</strong> tab of the right panel lists these items for the module on screen or for the <strong>whole design</strong> (each module once), warnings first. Clicking one goes there, expands whatever hides it and highlights it; <kbd>Esc</kbd> removes the highlight.</li>
+  <li>Modules the analysis could not cover completely are not reported on, and the list says so.</li>
+  <li><strong>View &gt; Unconnected markers</strong> (remembered) turns markers, stubs and the list off.</li>
+</ul>
+
+<h2>Moving blocks and stable layout</h2>
+<p>Drag a block or a boundary tag to move it (dragging empty canvas pans); <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes. Moved blocks are saved per project in <code>rtlv-layout.json</code> (see <a href="conventions.html#project-directory">project directory</a>), so they are where you left them next time.</p>
+<x-clip name="arrange" caption="Dragging blocks, then Reset layout.">
+<p>When bundles are expanded or a saved edit is drawn, boxes keep their previous order where possible, so the drawing can differ from what a fresh start would produce. <strong>Reset layout</strong> (shown over the canvas when there is something to reset) returns the module on screen to the plain automatic layout and forgets moved blocks.</p>
+
+<h2>Instance groups</h2>
+<p>Many sibling instances of the same module (eight or more by default) fold into one group box such as <code>rvfi_csr_*_if[*] ×140</code>. Click its chevron, double-click it or press <kbd>Enter</kbd> to open it in place; select blocks and press <kbd>Ctrl</kbd>+<kbd>G</kbd> to make your own group. Details are on the <a href="conventions.html#instance-groups">conventions and groups</a> page.</p>
+
+<h2>Themes</h2>
+<p>Light and dark themes, or follow the system: <strong>View &gt; Theme</strong>. The choice is remembered. Panels, menus and the canvas share the same colours.</p>
+<x-clip name="themes" caption="Switching between the dark and light themes.">
+
+<h2>Keyboard and mouse</h2>
+<table>
+  <thead><tr><th>Action</th><th>Control</th></tr></thead>
+  <tbody>
+    <tr><td>Pan</td><td>Drag empty canvas, or arrow keys</td></tr>
+    <tr><td>Move a block or boundary tag</td><td>Drag it; <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes</td></tr>
+    <tr><td>Select signals</td><td><kbd>Ctrl</kbd>/<kbd>Shift</kbd>-click ports or wires, <kbd>Shift</kbd>-drag a box</td></tr>
+    <tr><td>Zoom</td><td>Scroll wheel, pinch, <kbd>+</kbd> / <kbd>-</kbd></td></tr>
+    <tr><td>Fit to window</td><td><kbd>F</kbd></td></tr>
+    <tr><td>Enter a module</td><td>Double-click, <kbd>Enter</kbd>, or keep zooming into it (modules with instances)</td></tr>
+    <tr><td>Go up</td><td><kbd>Backspace</kbd>, zoom out, or the breadcrumb</td></tr>
+    <tr><td>Open or close an instance group</td><td>Click its chevron, double-click it, or <kbd>Enter</kbd></td></tr>
+    <tr><td>Group selected blocks / ungroup</td><td><kbd>Ctrl</kbd>+<kbd>G</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd></td></tr>
+    <tr><td>Search</td><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td></tr>
+    <tr><td>Fullscreen</td><td><kbd>F11</kbd></td></tr>
+    <tr><td>Close a dialog, selection, trace or palette</td><td><kbd>Esc</kbd></td></tr>
+  </tbody>
+</table>
+<h3>The View menu</h3>
+<p>Theme (system, light, dark); raw (no bundling); unconnected markers; clock and reset as rails; expand or collapse all bundles; the <a href="conventions.html#the-conventions-window">conventions window</a>; the editor to <a href="live-editing.html#open-in-editor">open sources in</a>; <a href="live-editing.html#update-on-save">update on save</a> and <a href="live-editing.html#following-your-edits">follow edits</a>; undo or reset the layout.</p>

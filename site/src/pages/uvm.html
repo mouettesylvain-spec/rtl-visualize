@@ -1,0 +1,154 @@
+---
+title: UVM testbench view
+description: See the UVM 1.2 component tree of a testbench with its TLM connections next to the RTL, statically from the sources, optionally checked against a simulator dump from Questa, VCS or Xcelium.
+lead: Open a UVM 1.2 testbench like any design and a second root appears next to the RTL tops: the component tree of the test, with its TLM connections and the interfaces it drives. It comes from the sources alone; a simulator dump can then confirm what the run really built.
+---
+<x-clip name="uvm-tree" caption="The Testbench root, the test picker, a component view with its ports and connections.">
+
+<h2>Opening a testbench</h2>
+<p>Testbench files are ordinary sources (<code>--sv</code>, <code>-f</code>), and the tops include the testbench top. The viewer adds the UVM library itself (<code>+incdir+DIR/src DIR/src/uvm_pkg.sv</code>, first on the command line), from <code>--uvm DIR</code> or else <code>RTLV_UVM_HOME</code>, when no source in the list is named <code>uvm_pkg.sv</code> and some source mentions <code>uvm_pkg</code> or <code>uvm_macros.svh</code>.</p>
+<x-code lang="bash" title="The uvm_apb fixture">
+  export RTLV_UVM_HOME=/path/to/uvm-1.2
+  cargo run --release -p rtlv-app -- --sv tests/fixtures/uvm_apb/*.sv --top tb_top
+</x-code>
+<p>Which test is shown: <code>--uvm-test NAME</code>, else the literal of <code>run_test("NAME")</code> in a top, else the first concrete test class by name. The <strong>test picker</strong> in the tree switches tests, and the choice is remembered in the session.</p>
+<x-gallery title="The UVM view step by step">
+  <x-step src="gallery-uvm-1.png">The RTL top of the <code>uvm_apb</code> fixture. The hierarchy tree has a <strong>Testbench</strong> section under the RTL tops, with the test picker.</x-step>
+  <x-step src="gallery-uvm-2.png">The testbench view starts at <code>uvm_test_top</code>; the info panel shows the test's class, base chain and source.</x-step>
+  <x-step src="gallery-uvm-3.png">Inside an agent: sequencer, driver and monitor with their ports and connections. The driver's panel shows its class, ports and the virtual interface binding with <strong>Show in RTL</strong>.</x-step>
+  <x-step src="gallery-uvm-4.png">The test picker switched to <code>override_test</code>: the driver is now <code>apb_err_driver</code>, and the panel shows the factory override and where it is set.</x-step>
+</x-gallery>
+
+<h2>What you see</h2>
+<ul>
+  <li>A <strong>Testbench: &lt;test&gt;</strong> root; the breadcrumb starts at <code>uvm_test_top</code>.</li>
+  <li><strong>Components are boxes</strong> with a kind badge: TEST, ENV, AGT, DRV, MON, SQR, SB, SUB, FIFO (and plain components). The kind is the first UVM base class reached, through <code>typedef</code>s of specializations.</li>
+  <li><strong>TLM ports are pins</strong> and connections are wires drawn in data-flow direction, coloured by family (analysis, put, get, peek, transport, seq-item). Connections between deeper ports are lifted to the child boxes at the current level, with pin labels such as <code>mon.ap</code>, as hierarchical nets are.</li>
+  <li>A component created under a condition (such as <code>get_is_active() == UVM_ACTIVE</code>) is <strong>dashed</strong>, with the condition on hover. Names the analysis cannot compute are in <em>italics</em>; a loop with an unknown count is one stacked box, <code>slave[*]</code>.</li>
+  <li>The <strong>info panel</strong> of a component: class (declared and effective), kind, base chain, factory override (from, to, where), condition, source with <strong>Open in editor</strong>, ports with their connections (click one to go there), and the virtual interface binding with <strong>Show in RTL</strong>. In the RTL view, an interface instance bound to components lists them, with a jump back.</li>
+  <li><strong>Search</strong> (<kbd>Ctrl</kbd>+<kbd>K</kbd>) includes components. <a href="live-editing.html">Live editing</a>, follow edits and moved blocks work as for modules: add an agent, save, and it appears marked NEW.</li>
+  <li>Anything the analysis does not understand is listed in the <strong>Issues</strong> tab with its source, never dropped silently.</li>
+</ul>
+
+<h3>What is read from the sources</h3>
+<ul>
+  <li>Children: <code>T::type_id::create(NAME, this)</code> and <code>new(NAME, this)</code> in <code>build_phase</code> and <code>new</code>, with names from literals or <code>$sformatf</code> in loops; enclosing <code>if</code>s and <code>for</code>s give conditions and multiplicity.</li>
+  <li>Connections: <code>A.connect(B)</code> in <code>connect_phase</code>, including inside loops.</li>
+  <li>Factory overrides by type and by name, type and instance overrides.</li>
+  <li><code>uvm_config_db#(T)::set</code> of <code>is_active</code> and of virtual interfaces (in classes and in module <code>initial</code> blocks), to resolve active and passive agents and the interface each component drives.</li>
+  <li>Phase inheritance and <code>super</code> calls; helper methods called from the phases (core-v-verif style), followed up to depth 8; class type parameters substituted through specializations.</li>
+</ul>
+<p>Objects (sequences, items, configs) are not drawn, and run-time behaviour (phases, running sequences, objections) is out of scope. Statement order inside one <code>build_phase</code> is ignored.</p>
+
+<h2>Checking against a simulation</h2>
+<p>The static view is what the code says. To see what a simulation really built, dump the topology from a run and lay it over the tree:</p>
+<x-code lang="bash">
+  rtlv-app --sv -f tb.f --top tb_top --uvm-topology topology.json
+</x-code>
+<x-clip name="uvm-overlay" caption="The uvm_apb fixture with topology_mismatch.json laid over it: confirmed and simulation-only components, and the differences in the status strip.">
+<ul>
+  <li><strong>Confirmed</strong> items look as usual.</li>
+  <li><strong>Static only</strong>: faded and dashed, "not created in the simulated run".</li>
+  <li><strong>Run-time only</strong>: dotted, with a <strong>sim</strong> badge.</li>
+  <li><strong>Different class</strong>: a chip with the run-time class.</li>
+</ul>
+<p>The file is watched like the sources; the status strip shows its source, time and number of differences. UVM-internal items (the sequencer's <code>req_fifo</code>, built-in ports such as <code>rsp_port</code>) are neither drawn nor counted. A static loop <code>slave[*]</code> is matched to the run-time <code>slave_0</code>, <code>slave_1</code>, ... and expanded. A dump alone, without UVM sources, gives a tree of run-time-only items.</p>
+
+<h2>The dump package</h2>
+<p><code>uvm/rtlv_uvm_dump.sv</code> writes the component tree of a simulated UVM 1.2 run as JSON. It uses only the UVM 1.2 API: no DPI, no macros, no simulator-specific code, and no edit to your testbench.</p>
+<h3>How it hooks in</h3>
+<p>The file has a package <code>rtlv_uvm_dump_pkg</code> and a module <code>rtlv_uvm_dump</code>. Nothing instantiates the module, so the simulator elaborates it as a <strong>second top</strong> next to your testbench top. (A package that no design unit imports is not elaborated by every simulator, Questa drops it, so a module is the hook.) Its <code>initial</code> block reads <code>+RTLV_UVM_DUMP=FILE</code>; without the plusarg it returns at once and does nothing. With it, it waits until the common domain's <code>end_of_elaboration</code> phase has ended, when build and connect are complete, then walks <code>uvm_root</code> and writes FILE.</p>
+<ul>
+  <li><strong>Compile order:</strong> put <code>rtlv_uvm_dump.sv</code> anywhere after <code>uvm_pkg</code> (it imports <code>uvm_pkg</code>). It does not depend on your files.</li>
+  <li><strong>Tops:</strong> VCS, Xcelium and Verilator elaborate every uninstantiated module as a top when you give no top option. Questa <code>vsim</code>/<code>vopt</code> take the tops on the command line, so you <strong>must add <code>rtlv_uvm_dump</code></strong> there. With any simulator, if you pass an explicit top list (<code>-top</code>, <code>vopt ... tops</code>), add <code>rtlv_uvm_dump</code> to it.</li>
+</ul>
+<h3>Command lines</h3>
+<p><code>TB</code> stands for your testbench files and <code>tb_top</code> for your top.</p>
+<x-tabs>
+<x-tab label="Questa">
+<x-code lang="bash">
+  vlog -sv +incdir+$UVM_HOME/src $UVM_HOME/src/uvm_pkg.sv rtlv_uvm_dump.sv TB
+  vsim -c tb_top rtlv_uvm_dump +UVM_TESTNAME=base_test +RTLV_UVM_DUMP=topology.json -do "run -all; quit"
+</x-code>
+<p>Keep whatever you already use for UVM DPI (<code>-sv_lib</code>, or <code>+define+UVM_NO_DPI</code>). With Questa's precompiled UVM, compile this file with the same <code>-L</code> as your testbench. With <code>vopt</code>, write <code>vopt tb_top rtlv_uvm_dump -o opt</code>. With <code>qrun</code>, add <code>-top rtlv_uvm_dump</code> if you pass <code>-top</code>.</p>
+</x-tab>
+<x-tab label="VCS">
+<x-code lang="bash">
+  vcs -sverilog -ntb_opts uvm-1.2 rtlv_uvm_dump.sv TB      # with -top tb_top, add -top rtlv_uvm_dump
+  ./simv +UVM_TESTNAME=base_test +RTLV_UVM_DUMP=topology.json
+</x-code>
+</x-tab>
+<x-tab label="Xcelium">
+<x-code lang="bash">
+  xrun -uvm -uvmhome CDNS-1.2 rtlv_uvm_dump.sv TB +UVM_TESTNAME=base_test +RTLV_UVM_DUMP=topology.json
+  # with -top tb_top, add -top rtlv_uvm_dump
+</x-code>
+</x-tab>
+<x-tab label="Verilator">
+<x-code lang="bash">
+  verilator --binary --timing -DUVM_NO_DPI -Wno-MULTITOP +incdir+$UVM_HOME/src \
+    $UVM_HOME/src/uvm_pkg.sv rtlv_uvm_dump.sv TB          # no --top-module: it takes only one top
+  obj_dir/V<first top> +UVM_TESTNAME=base_test +RTLV_UVM_DUMP=topology.json
+</x-code>
+<p class="warn"><strong>Not working yet.</strong> Verilator 5.020 cannot build stock Accellera UVM 1.2 with this command: its preprocessor fails on <code>`UVM_VERSION_STRING</code>, and with that macro patched 7 parse errors remain inside UVM (none in <code>rtlv_uvm_dump.sv</code>). A newer Verilator with a Verilator-adapted UVM may work, but this is untested.</p>
+</x-tab>
+</x-tabs>
+<h3>What the dump contains</h3>
+<p>Every component (port proxies excluded) with <code>get_full_name()</code> and <code>get_type_name()</code>; every port, export and imp with its type, role and <code>get_connected_to</code> names; the test name and <code>uvm_revision_string()</code>. Entries are sorted by path. The format is <code>rtlv-uvm-topology</code> version 1:</p>
+<x-code lang="json">
+  {"format": "rtlv-uvm-topology", "version": 1, "test": "base_test", "uvm_version": "UVM-1.2",
+   "components": [{"path": "uvm_test_top.env.master.drv", "type": "apb_driver"}],
+   "ports": [{"path": "uvm_test_top.env.master.mon.ap", "type": "uvm_analysis_port",
+              "role": "port", "connected_to": ["uvm_test_top.env.sb.item_imp"]}]}
+</x-code>
+<p>The dump lists a few components that <code>print_topology</code> hides: each sequencer's internal fifos (<code>req_fifo</code>, <code>sqr_rsp_analysis_fifo</code>) with their exports, and the built-in driver and sequencer ports. The viewer treats them as UVM internals.</p>
+<p><code>scripts/uvm_dump_check.sh [dump.json ...]</code> compiles the package with the <code>uvm_apb</code> fixture in slang (needs <code>RTLV_UVM_HOME</code>) and validates the committed fixture dumps and any dump you pass, for example one from a Questa or VCS run. The fixture dumps <code>tests/fixtures/uvm_apb/topology_*.json</code> are hand-written, since no simulator here can run UVM; <code>topology_mismatch.json</code> differs from the sources on purpose (a passive slave, an extra coverage subscriber and a different scoreboard class).</p>
+
+<h2>On the command line</h2>
+<p><code>rtlv uvm-tree</code> prints the resolved tree of a built testbench, and the overlay when you pass a dump. Here on the <code>uvm_apb</code> fixture with <code>topology_mismatch.json</code> (excerpt):</p>
+<x-code lang="text" title="rtlv uvm-tree CACHE --topology tests/fixtures/uvm_apb/topology_mismatch.json">
+  test base_test (first concrete test class)
+  overlay topology_mismatch.json: test base_test, 9 difference(s)
+  uvm_test_top  base_test  TEST
+    env  apb_env  ENV
+      cov  apb_coverage  COMP  [sim only]
+        .analysis_export  Analysis Imp  [sim only]
+      master  apb_agent  AGT
+        drv  apb_driver  DRV
+          .seq_item_port  SeqItem Port #(apb_item)
+        mon  apb_monitor  MON
+          .ap  Analysis Port #(apb_item)
+        sqr  apb_sequencer  SQR
+          .seq_item_export  SeqItem Export #(apb_item)
+      sb  apb_scoreboard  SB  [sim class apb_strict_scoreboard]
+        .item_imp  Analysis Imp #(apb_item)
+      ...
+      slave_1  apb_agent  AGT
+        drv  apb_driver  DRV  [static only]
+</x-code>
+<p>See the <a href="cli.html">command line reference</a>.</p>
+
+<h2>Real testbenches: ibex and CVA6</h2>
+<p>Two scripts open the UVM testbenches of two open-source RISC-V cores. They only read your checkout; filtered file lists, patched copies and the cache go to <code>${XDG_CACHE_HOME:-~/.cache}/rtlv/</code>. Both need slang (<code>RTLV_SLANG</code>) and UVM 1.2 (<code>RTLV_UVM_HOME</code>, default <code>~/uvm-1.2</code>), and build <code>target/release/rtlv-app</code> if it is missing. Extra arguments go to <code>rtlv-app</code>.</p>
+<x-tabs>
+<x-tab label="ibex">
+<x-code lang="bash">
+  scripts/view_ibex_uvm.sh [IBEX_DIR] [rtlv-app options, e.g. --uvm-test core_ibex_base_test]
+</x-code>
+<p>Opens <code>dv/uvm/core_ibex</code> with top <code>core_ibex_tb_top</code>. <code>IBEX_DIR</code> defaults to <code>$RTLV_IBEX_REPO</code>, then <code>~/rtl-designs/ibex</code>. The C file and the functional-coverage interfaces are left out of the file list, and the defines of ibex's own compile script are added.</p>
+<x-clip name="uvm-ibex" caption="The ibex UVM environment.">
+</x-tab>
+<x-tab label="CVA6">
+<x-code lang="bash">
+  scripts/view_cva6_uvm.sh [CVA6_DIR] [rtlv-app options, e.g. --uvm-test NAME]
+</x-code>
+<p>Opens <code>verif/tb/uvmt</code> (core-v-verif) with top <code>uvmt_cva6_tb</code>. <code>CVA6_DIR</code> defaults to <code>$RTLV_CVA6_REPO</code>, then <code>~/rtl-designs/cva6</code>, with <code>verif/core-v-verif</code> checked out; <code>TARGET_CFG</code> (default <code>cv32a65x</code>) picks the configuration.</p>
+<p>slang is stricter than VCS here. The script patches copies of two spots (token pasting in <code>uvmt_cva6_macros.sv</code>, and public <code>sample()</code> overrides in the CSR register model); 13 errors remain in testbench class method bodies, so the viewer shows a <strong>partial</strong> build with everything elaborated. The copies are trees of symbolic links: opening any other source from the viewer edits your checkout.</p>
+<x-clip name="groups" caption="The CVA6 testbench top: over a hundred interface instances in one collapsed group, expanded and collapsed again.">
+</x-tab>
+</x-tabs>
+
+<h2>Interfaces wired to the DUT</h2>
+<p>Testbench tops connect the DUT to <em>members</em> of sibling interface instances, as in <code>.debug_req_i(dut_if.debug_req)</code> or <code>assign rvfi_csr_x_if[i].rdata = ...</code>. These connections are drawn: each used member becomes a <strong>member pin</strong> on the interface box (after its real ports, label in the secondary text colour), wired to the DUT, and bundled by the usual heuristics. A trace goes from a DUT pin into the interface member and on to its other readers and drivers. Such nets are never reported as undriven or unread, since the interface body is the other side.</p>
+<x-clip name="iface-members" caption="The ibex testbench top: DUT pins wired to dut_if members; a merged wire expanded and traced.">
+<p>Only members of interface instances in the same module are connections; hierarchical references further away and virtual interface handles in classes are not.</p>

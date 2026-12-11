@@ -14,7 +14,7 @@ use std::process::ExitStatus;
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-pub const DEFAULT_SLANG_PATH: &str = "/mnt/d/visualizer/slang/build/bin/slang";
+pub const DEFAULT_SLANG_PATH: &str = "/usr/local/bin/slang";
 
 /// Inputs for one slang invocation.
 #[derive(Debug, Clone, Default)]

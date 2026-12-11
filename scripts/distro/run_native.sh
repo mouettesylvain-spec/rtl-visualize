@@ -8,7 +8,7 @@
 #   SLANG_LIBDIR=default | lib      default: slang's own layout (lib64 on RHEL); lib: force lib/
 #   SLANG_MIMALLOC=OFF (default) | ON
 #   SKIP_CHECK=1                    build only;  JOBS (default 4)
-# slang comes from a local git clone of RTLV_SLANG_SRC (default /mnt/d/visualizer/slang; never
+# slang comes from a local git clone of RTLV_SLANG_SRC (required; never
 # modified). The Rust toolchain is the channel of the tree's rust-toolchain.toml.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -18,8 +18,8 @@ case "$TAG" in
   *) echo "unknown base $TAG" >&2; exit 2 ;;
 esac
 SRC="${SRC:-head}"; PLAIN="${PLAIN:-1}"
-SLANG_SRC="${RTLV_SLANG_SRC:-/mnt/d/visualizer/slang}"
-UVM="${RTLV_UVM_HOME:-/home/pc/uvm-1.2}"
+SLANG_SRC="${RTLV_SLANG_SRC:?set RTLV_SLANG_SRC to a slang source checkout}"
+UVM="${RTLV_UVM_HOME:-$HOME/uvm-1.2}"
 TMP="$ROOT/target/distro-tmp"
 SNAP="$TMP/src-$SRC"
 mkdir -p "$TMP/$TAG"

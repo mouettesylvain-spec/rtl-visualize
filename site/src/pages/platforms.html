@@ -1,0 +1,132 @@
+---
+title: Platforms
+description: Linux distributions rtl-visualize was tested on (RHEL 8 first), GUI backends, WSL and WSLg, required packages per distribution, and known issues.
+lead: rtl-visualize targets Linux on x86_64. The portable bundle is built on RHEL 8 (AlmaLinux 8) and was tested on 17 distribution images, from RHEL 8 to Arch, plus WSL2 with WSLg.
+---
+<h2>Portable bundle</h2>
+<p>The bundle (<a href="getting-started.html#install">install</a>) holds <code>bin/rtlv</code>, <code>bin/rtlv-app</code>, <code>bin/rtlv-slang</code> and <code>bin/slang</code>. It is built on AlmaLinux 8.10 (glibc 2.28) with Rust 1.94.0 and GCC 13.3 (<code>gcc-toolset-13</code>, with <code>-static-libstdc++ -static-libgcc</code> for the C++ parts), so it <strong>runs on any x86_64 Linux with glibc 2.28 or newer</strong> and needs no C++ runtime.</p>
+<table>
+  <thead><tr><th>Binary</th><th>Max GLIBC_</th><th>GLIBCXX_</th><th>Linked libraries</th></tr></thead>
+  <tbody>
+    <tr><td><code>rtlv</code></td><td>2.28</td><td>none</td><td>libgcc_s, libpthread, libdl, libc</td></tr>
+    <tr><td><code>rtlv-app</code></td><td>2.28</td><td>none</td><td>libdl, libgcc_s, libpthread, libm, libc (X11, Wayland, EGL and Vulkan libraries are loaded at run time)</td></tr>
+    <tr><td><code>rtlv-slang</code></td><td>2.27</td><td>none</td><td>libdl, libpthread, libm, libc</td></tr>
+    <tr><td><code>slang</code></td><td>2.27</td><td>none</td><td>libpthread, libm, libc</td></tr>
+  </tbody>
+</table>
+<p>Put <code>bin/</code> on <code>PATH</code> (or set <code>RTLV_SLANG=&lt;bundle&gt;/bin/slang</code>); <code>rtlv-slang</code> next to the executables is picked up automatically. The bundled slang is built with <code>-DSLANG_USE_MIMALLOC=OFF</code> (see <a href="#known-issues">known issues</a>); on a 10k-instance synthetic design that costs about 10% speed and saves 30% memory.</p>
+
+<h2>Tested distributions</h2>
+<p>Tested on 2026-12-10 with slang 11.0.405, in Docker on WSL2. <strong>CLI</strong>: <code>rtlv help</code>, <code>slang</code> and <code>rtlv-slang --version</code>, <code>rtlv build</code> of <code>mini_riscv</code>, <code>rtlv inspect</code>, and a UVM build of <code>uvm_apb</code> with <code>rtlv uvm-tree</code> matching the expected tree, on the bare image with no packages added. <strong>GUI</strong>: <code>rtlv-app</code> on <code>mini_riscv</code> with a scripted screenshot, headless (Xvfb, or headless weston on EL10), with Mesa's software renderers; it passes when the app exits cleanly, the PNG has a real picture and the build wrote a design index.</p>
+<table>
+  <thead><tr><th>Distribution</th><th>glibc</th><th>Bundle CLI</th><th>GUI, GL (llvmpipe)</th><th>GUI, Vulkan (lavapipe)</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td><strong>RHEL 8.10</strong> (UBI)</td><td>2.28</td><td class="pass">PASS</td><td class="na">n/a</td><td class="na">n/a</td><td>UBI repositories lack Xvfb, Mesa DRI drivers, Vulkan and xkbcommon-x11; the GUI needs the full RHEL repositories (subscription)</td></tr>
+    <tr><td>AlmaLinux 8.10</td><td>2.28</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="fail">FAIL</td><td>Native build: fmt, clippy and all tests pass (one helper comparison script needs Python 3.8). Vulkan: lavapipe fails to initialize (GL works and is chosen)</td></tr>
+    <tr><td>Rocky Linux 8.10</td><td>2.28</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="fail">FAIL</td><td>Native build passes. As Alma 8 for Vulkan. Real window under WSLg (llvmpipe)</td></tr>
+    <tr><td>RHEL 9.9 (UBI)</td><td>2.34</td><td class="pass">PASS</td><td class="na">n/a</td><td class="na">n/a</td><td>No Xvfb or libxkbcommon-x11 in UBI repositories</td></tr>
+    <tr><td>AlmaLinux 9.9</td><td>2.34</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+    <tr><td>Rocky Linux 9.9</td><td>2.34</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+    <tr><td>CentOS Stream 9</td><td>2.34</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+    <tr><td>CentOS Stream 10</td><td>2.39</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td>Wayland only (headless weston)</td></tr>
+    <tr><td>Fedora 45</td><td>2.44</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td>Fails with a slang built with mimalloc</td></tr>
+    <tr><td>Debian 11 (EOL)</td><td>2.31</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="fail">FAIL</td><td>Old lavapipe on Xvfb: "No DRI3 support detected"</td></tr>
+    <tr><td>Debian 12</td><td>2.36</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+    <tr><td>Ubuntu 20.04</td><td>2.31</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+    <tr><td>Ubuntu 22.04</td><td>2.35</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+    <tr><td>Ubuntu 24.04</td><td>2.39</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+    <tr><td>openSUSE Leap 15.6</td><td>2.38</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+    <tr><td>openSUSE Tumbleweed</td><td>2.44</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td></td></tr>
+    <tr><td>Arch Linux</td><td>2.44</td><td class="pass">PASS</td><td class="pass">PASS</td><td class="pass">PASS</td><td>Fails with a slang built with mimalloc</td></tr>
+  </tbody>
+</table>
+<p>A failing Vulkan cell only matters on machines without a GPU, where GL is used anyway.</p>
+
+<h2>GUI backends</h2>
+<ul>
+  <li>The viewer runs on <strong>Wayland or X11</strong>. The windowing and graphics libraries are loaded at run time, so a machine without them still runs <code>rtlv</code> and slang.</li>
+  <li>Rendering goes through wgpu: Vulkan or GL on a GPU. <strong>Without a GPU</strong>, wgpu picks GL with Mesa's llvmpipe by itself. To force a backend, set wgpu's <code>WGPU_BACKEND</code> (for example <code>WGPU_BACKEND=vulkan</code>, which the tests used to check lavapipe).</li>
+  <li>EL10 (CentOS Stream 10) is Wayland only, with no Xorg. For a headless run: <code>weston --backend=headless --socket=wayland-9 &amp;</code> then <code>WAYLAND_DISPLAY=wayland-9 rtlv-app ...</code>.</li>
+</ul>
+
+<h2>WSL and WSLg</h2>
+<ul>
+  <li>Under WSLg the app finds the Wayland socket itself and selects the <strong>D3D12</strong> GPU driver, so rendering uses the Windows GPU on distributions whose Mesa has the d3d12 driver (Ubuntu 22.04 and later, Fedora).</li>
+  <li>On WSLg the app draws its own window frame; <code>RTLV_DECORATIONS=system</code> uses the system one instead.</li>
+  <li>An <strong>EL8 distribution under WSLg</strong> gets a real window but software rendering (llvmpipe): EL8's Mesa has no d3d12 driver.</li>
+  <li>Saves of files under <code>/mnt/</code> (Windows drives) are picked up by polling, twice a second, instead of file notifications.</li>
+  <li>Install the editor plugins and <code>rtlv</code> on the WSL side; VS Code users work from a Remote-WSL window (see <a href="live-editing.html#editor-plugins">editor plugins</a>).</li>
+</ul>
+<h3>A ready-made Rocky Linux 8 WSL distribution</h3>
+<p><code>scripts/distro/wsl_import.sh</code> builds a WSL 2 distribution <code>rtlv-rocky8</code> from a Rocky Linux 8 image, with the GUI runtime, the bundle in <code>/opt/rtlv</code> and the fixtures in <code>/opt/rtlv/fixtures</code> (imported to <code>%LOCALAPPDATA%\rtlv-wsl\rtlv-rocky8</code>, about 716 MB).</p>
+<x-code lang="bash" title="From Windows">
+  wsl.exe -d rtlv-rocky8 --cd / -- bash -lc 'rtlv-app --sv /opt/rtlv/fixtures/mini_riscv/*.sv --top rv_top'
+  wsl.exe --unregister rtlv-rocky8      # to remove it; then delete %LOCALAPPDATA%\rtlv-wsl
+</x-code>
+
+<h2>Runtime packages for the GUI</h2>
+<p>Desktop systems usually have these already. These are the minimal sets used by the tests; the Xvfb or weston packages in parentheses are only needed for headless runs. The command line tools (<code>rtlv</code>, <code>slang</code>, <code>rtlv-slang</code>) need nothing beyond glibc and libgcc_s.</p>
+<x-tabs>
+<x-tab label="RHEL / Alma / Rocky 8-9, Fedora">
+<p>Also CentOS Stream 9.</p>
+<x-code lang="bash">
+  dnf install libX11 libXcursor libXrandr libXi libxkbcommon-x11 mesa-libEGL mesa-dri-drivers vulkan-loader mesa-vulkan-drivers
+  # headless: dnf install xorg-x11-server-Xvfb
+</x-code>
+</x-tab>
+<x-tab label="EL10">
+<p>Wayland only, no Xorg or Xvfb.</p>
+<x-code lang="bash">
+  dnf install libwayland-client libwayland-egl libwayland-cursor libxkbcommon mesa-libEGL mesa-dri-drivers vulkan-loader mesa-vulkan-drivers
+  # headless:
+  dnf install epel-release && dnf config-manager --set-enabled crb && dnf install weston
+  weston --backend=headless --socket=wayland-9 &
+  WAYLAND_DISPLAY=wayland-9 rtlv-app ...
+</x-code>
+</x-tab>
+<x-tab label="Debian / Ubuntu">
+<x-code lang="bash">
+  apt install libx11-6 libx11-xcb1 libxcursor1 libxrandr2 libxi6 libxkbcommon-x11-0 libegl1 libgl1-mesa-dri libvulkan1 mesa-vulkan-drivers
+  # headless: apt install xvfb
+</x-code>
+</x-tab>
+<x-tab label="openSUSE">
+<x-code lang="bash">
+  zypper install libX11-6 libX11-xcb1 libXcursor1 libXrandr2 libXi6 libxkbcommon-x11-0 Mesa-libEGL1 Mesa-dri libvulkan1 libvulkan_lvp
+  # headless: zypper install xorg-x11-server-Xvfb
+</x-code>
+</x-tab>
+<x-tab label="Arch">
+<x-code lang="bash">
+  pacman -S libx11 libxcursor libxrandr libxi libxkbcommon-x11 mesa vulkan-icd-loader vulkan-swrast
+  # headless: pacman -S xorg-server-xvfb
+</x-code>
+</x-tab>
+</x-tabs>
+
+<h2>Known issues</h2>
+<ul>
+  <li><strong>slang with mimalloc on glibc 2.44</strong> (Fedora 45, Arch; Tumbleweed also has 2.44): <code>slang</code> and <code>rtlv-slang</code> crash in <code>free()</code> before <code>main</code>, also for a normal dynamically linked build. Build slang with <code>-DSLANG_USE_MIMALLOC=OFF</code>; the bundle does. <code>rtlv</code> then reports <code>slang crashed (SIGSEGV) running --version: &lt;path&gt;</code>, and a crashing helper falls back to stock slang with "crashed (SIGSEGV)" in the status strip. The viewer's build-failed page still begins with "slang was not found. Install slang or set RTLV_SLANG ..." before the crash text.</li>
+  <li><strong>EL8 lavapipe</strong> (Mesa 23.1.4): no Vulkan without a GPU (<code>vkCreateInstance</code> fails); GL with llvmpipe works and is chosen by default.</li>
+  <li><strong>WSLg with an EL8 distribution</strong>: software rendering only, see <a href="#wsl-and-wslg">above</a>.</li>
+  <li><strong>UBI 8 and 9</strong>: the command line tools work; the GUI needs packages that only the full RHEL repositories have.</li>
+  <li><strong>Debian 11</strong> is end-of-life: <code>deb.debian.org</code> returns 404 for updated packages; use <code>archive.debian.org</code>.</li>
+</ul>
+
+<h2>Building natively on RHEL 8</h2>
+<p><code>scripts/distro/run_native.sh alma8</code> (or <code>rocky8</code>) builds in a container from <code>scripts/distro/Dockerfile.rhel8-build</code> and runs the full check. On top of the base image it needs:</p>
+<ul>
+  <li><code>gcc-toolset-13</code> (the system GCC 8 has no C++20);</li>
+  <li>CMake 3.28 or newer for slang (RHEL 8 has 3.26; the image uses Kitware's 3.31.6 tarball);</li>
+  <li><code>git</code>, for slang's dependencies and its version (build slang from a clone, not an archive, or it reports version 11.0.0+0);</li>
+  <li><code>python3</code> (the system 3.6 is enough, apart from one test script that needs 3.8), <code>ninja-build</code> (optional, from PowerTools), and Rust as pinned by <code>rust-toolchain.toml</code>.</li>
+</ul>
+<p>With 4 jobs, slang takes about 5 minutes and <code>scripts/check.sh --helper</code> about 25.</p>
+<h3>Reproducing the matrix</h3>
+<x-code lang="bash">
+  scripts/distro/run_native.sh alma8          # RHEL 8 native build + scripts/check.sh --helper (SRC=worktree for uncommitted work)
+  scripts/distro/build_bundle.sh alma8        # target/dist/rtlv-<ver>-linux-x86_64.tar.gz
+  scripts/distro/run_matrix.sh [labels...]    # smoke.sh in each distro; results in target/distro-tmp/matrix/out
+  scripts/distro/wsl_import.sh                # WSL distro rtlv-rocky8
+</x-code>
+<p>Environment: <code>RTLV_SLANG_SRC</code> (a slang checkout, cloned, never modified), <code>RTLV_UVM_HOME</code> (mounted read-only), <code>JOBS</code>. Scratch space is <code>target/distro-tmp/</code>, about 19 GB per build base.</p>

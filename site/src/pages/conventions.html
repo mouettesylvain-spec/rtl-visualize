@@ -1,0 +1,91 @@
+---
+title: Conventions & instance groups
+description: The project directory, naming conventions that collapse signals into bundles, the conventions window, and collapsible instance groups.
+lead: Two things decide how much a diagram is simplified: naming conventions, which turn related signals into bundles, and instance groups, which fold many identical siblings into one box. Both are yours to edit, and both are stored next to your design.
+---
+<h2>Project directory</h2>
+<p>Moved blocks and instance groups are saved in <code>rtlv-layout.json</code>, and workspace conventions in <code>rtlv-conventions.toml</code>, both in the project directory: the design directory, or with <code>--sv</code> the directory of the file list (else of the first source file). <code>--project DIR</code> chooses another one.</p>
+<table>
+  <thead><tr><th>File</th><th>Where</th><th>Holds</th></tr></thead>
+  <tbody>
+    <tr><td><code>rtlv-layout.json</code></td><td>project directory</td><td>moved blocks, user instance groups, dismissed auto groups</td></tr>
+    <tr><td><code>rtlv-conventions.toml</code></td><td>project directory (workspace layer)</td><td>bundle rules, <code>[instance_groups]</code> settings</td></tr>
+    <tr><td><code>rtlv-conventions.toml</code></td><td><code>~/.config/rtlv/</code> (user layer)</td><td>your personal bundle rules</td></tr>
+    <tr><td><code>editor.toml</code></td><td><code>~/.config/rtlv/</code></td><td>the <a href="live-editing.html#open-in-editor">editor to open sources in</a></td></tr>
+    <tr><td><code>session.json</code></td><td><code>~/.config/rtlv/</code>, or <code>--session FILE</code></td><td>personal view state, such as dismissed suggestions and which groups are open</td></tr>
+  </tbody>
+</table>
+
+<h2>Naming conventions</h2>
+<p>A convention is a regular expression over signal names. Signals that match, grouped by a capture, become one bundle drawn as a thick wire labelled like <code>APB · 7</code>. Presets cover common buses: APB, AHB, AXI4, AXI4-Lite, AXI-Stream and others. Add your own in the conventions window or in <code>rtlv-conventions.toml</code>.</p>
+<p>Layers, from lowest to highest priority:</p>
+<ol>
+  <li><strong>Built-in presets</strong> (read-only);</li>
+  <li><strong>User</strong>: <code>~/.config/rtlv/rtlv-conventions.toml</code>;</li>
+  <li><strong>Workspace</strong>: the <a href="#project-directory">project directory</a>. A file left in an old cache directory is still read while the project has none.</li>
+</ol>
+<p>A higher layer wins over a lower one, and a signal belongs to at most one bundle.</p>
+<h3>File format</h3>
+<x-code lang="toml" title="rtlv-conventions.toml">
+  schema_version = 1
+
+  [[bundle]]
+  name = "APB"
+  match = '^(?P<pfx>.*?)p(?P<sig>sel|enable|write|addr|wdata|rdata|ready|slverr)$'
+  group_by = "pfx"
+  min_members = 3
+  required = ["sel", "enable"]
+  roles = { master = ["sel", "enable", "write", "addr", "wdata"], slave = ["rdata", "ready", "slverr"] }
+  color = "accent-apb"
+
+  [instance_groups]
+  min_members = 8      # 0 disables automatic groups
+</x-code>
+<dl class="defs">
+  <dt>name</dt><dd>the bundle label.</dd>
+  <dt>match</dt><dd>regular expression over signal names; the <code>sig</code> capture names the member.</dd>
+  <dt>group_by</dt><dd>captures that must be equal for signals to share a bundle (here, the prefix: <code>m_psel</code> and <code>s_psel</code> go to different bundles).</dd>
+  <dt>min_members</dt><dd>fewest matching signals that make a bundle.</dd>
+  <dt>required</dt><dd>members a bundle must have; otherwise it is flagged incomplete.</dd>
+  <dt>roles</dt><dd>which members a master and a slave drive, used for the bundle's direction.</dd>
+  <dt>color</dt><dd>the bundle's accent colour.</dd>
+</dl>
+<p>An invalid expression or file is reported with its <code>file:line</code>. The heuristics are specified in <a href="{{repo}}/blob/main/docs/04-heuristics.md" rel="noopener"><code>docs/04-heuristics.md</code></a>.</p>
+<h3>Rules from a selection, and suggestions</h3>
+<p>You rarely need to write a rule by hand. Select a few signals (<kbd>Ctrl</kbd>/<kbd>Shift</kbd>-click, or <kbd>Shift</kbd>-drag a box) and choose <strong>Create bundle</strong>: the app proposes rules, narrow (this prefix) and general (any prefix), each with its matches, extras and misses, and saves the one you pick to the user or workspace file. The info panel also <strong>suggests</strong> groups of ports with similar names; preview, accept or dismiss them. Nothing changes until you accept. Dismissed suggestions are remembered.</p>
+
+<h2>The conventions window</h2>
+<p>Open <strong>View &gt; Conventions window</strong> (a window of its own) to manage the rules:</p>
+<x-clip name="conventions" caption="The conventions window: the presets, copying the APB preset to the workspace, and the rule details.">
+<ul>
+  <li><strong>Workspace</strong> and <strong>User</strong> tabs: the rules of each file. Select one to see where it is written, whether it is in effect (and which rule wins if not) and what it groups on the current module. Create, edit, delete, copy or move rules; import and export TOML (import replaces rules of the same name and adds the others).</li>
+  <li><strong>Presets</strong> (read-only): pattern, roles and TOML of each, with copy to user or workspace.</li>
+  <li><strong>Raw file</strong>: the text of a file, with parse errors as <code>file:line</code>.</li>
+  <li><strong>Dismissed</strong>: suggestions you dismissed, to restore.</li>
+</ul>
+<h3>Safe edits</h3>
+<ul>
+  <li>A change rewrites only the <code>[[bundle]]</code> block concerned; comments and everything else stay as written.</li>
+  <li><strong>Undo</strong> takes back changes (unless the file has changed since).</li>
+  <li>Each write first copies the file to <code>&lt;name&gt;.bak</code>, deleting asks first, and a file that does not parse is never written.</li>
+  <li>Files changed in another program are loaded again; if the rule you are editing changed and you have unsaved changes, you choose which version to keep.</li>
+</ul>
+
+<h2>Instance groups</h2>
+<p>Some modules instantiate the same thing many times: the CVA6 testbench top has 140 <code>uvma_rvfi_csr_if</code> instances. Groups fold them into one box you can open in place.</p>
+<x-clip name="groups" caption="A collapsed group on the CVA6 testbench top, expanded into a grid, then collapsed.">
+<h3>Automatic groups</h3>
+<p>In a module, sibling instances of the same child definition form a group when there are at least <code>min_members</code> of them (default 8; <code>[instance_groups] min_members</code> in <code>rtlv-conventions.toml</code>, 0 disables). The label is a name pattern from the common prefix and suffix, with <code>*</code> for the varying part (<code>rvfi_csr_*_if</code>; arrays <code>x[*]</code>; otherwise <code>&lt;def&gt; ×N</code>), plus the count and the definition. Members are in natural order (<code>x2</code> before <code>x10</code>).</p>
+<h3>Collapsed and expanded</h3>
+<ul>
+  <li><strong>Collapsed</strong> (the default): one box with the label, <code>×N &lt;def&gt;</code> and a chevron. Its pins are the union of the members' pins by name (merged pins show <code>×k</code>), and wires from a peer to any member merge into one wire per pin. Tracing a member's net highlights the group box and its wire.</li>
+  <li><strong>Expanded</strong>: click the chevron, double-click the box or press <kbd>Enter</kbd>. The group becomes a framed region with its label in the header and the members in a compact grid, each a normal block with its own wires. The header chevron collapses it again. Which groups are open is kept in the session file.</li>
+  <li>The <strong>hierarchy tree</strong> shows a node such as <code>rvfi_csr_*_if[*] ×140</code> holding the members. <strong>Search</strong> reveals a member: its group is highlighted and <strong>Show</strong> expands it. Diving into a member works as for any block.</li>
+</ul>
+<h3>Your own groups</h3>
+<p>Select blocks (<kbd>Shift</kbd>-click or box-select) and choose <strong>Group</strong> (<kbd>Ctrl</kbd>+<kbd>G</kbd>). The group is saved per module definition in <code>rtlv-layout.json</code>. <strong>Ungroup</strong> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd>) deletes a group of yours, or, on an automatic group, remembers that you dismissed it. <strong>Reset layout</strong> clears both.</p>
+<x-gallery title="Instance groups step by step">
+  <x-step src="gallery-groups-1.png">The CVA6 testbench top with its 140 <code>uvma_rvfi_csr_if</code> instances folded into one group box.</x-step>
+  <x-step src="gallery-groups-2.png">The group expanded in place: a framed grid of members, each wired on its own.</x-step>
+  <x-step src="gallery-groups-3.png">A user group: four selected blocks grouped with <kbd>Ctrl</kbd>+<kbd>G</kbd>, listed in the info panel with <strong>Expand</strong> and <strong>Ungroup</strong>.</x-step>
+</x-gallery>

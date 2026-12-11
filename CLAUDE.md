@@ -2,7 +2,7 @@
 
 Fast, modern SystemVerilog RTL visualizer. Rust workspace (wgpu + egui), slang frontend,
 hierarchical per-module database, layered 2.5D semantic-zoom view.
-Slang binary: `/mnt/d/visualizer/slang/build/bin/slang` (override with `RTLV_SLANG`).
+Slang binary: `slang` on PATH (or `/usr/local/bin/slang`); override with `RTLV_SLANG`.
 
 ## Repo map
 - `docs/00-vision.md` … `07-testing.md` — specs. `02`–`06` are **contracts** (source of truth).

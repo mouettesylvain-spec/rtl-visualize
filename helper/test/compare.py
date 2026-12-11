@@ -415,7 +415,7 @@ def main():
     self_test()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--stock", default=os.environ.get(
-        "RTLV_SLANG", "/mnt/d/visualizer/slang/build/bin/slang"))
+        "RTLV_SLANG", "slang"))
     ap.add_argument("--helper", default=os.environ.get(
         "RTLV_SLANG_HELPER", str(ROOT / "target" / "rtlv-slang" / "rtlv-slang")))
     ap.add_argument("--pair", nargs=2, metavar=("STOCK_JSON", "HELPER_JSON"))

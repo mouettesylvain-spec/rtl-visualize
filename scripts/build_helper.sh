@@ -3,7 +3,7 @@
 # RTLV_SLANG_BUILD: slang build directory (read only). cargo build never needs this.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-SLANG_BUILD="${RTLV_SLANG_BUILD:-/mnt/d/visualizer/slang/build}"
+SLANG_BUILD="${RTLV_SLANG_BUILD:?set RTLV_SLANG_BUILD to a slang build directory (see README)}"
 OUT="$ROOT/target/rtlv-slang"
 
 command -v cmake >/dev/null || { echo "build_helper: cmake not found" >&2; exit 2; }

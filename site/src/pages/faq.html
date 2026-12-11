@@ -1,0 +1,39 @@
+---
+title: FAQ & limitations
+description: Common questions about rtl-visualize, its known limitations and what it is not meant to do.
+lead: Short answers to common questions, and an honest list of what does not work yet.
+---
+<h2>Questions</h2>
+<h3>Which designs can it open?</h3>
+<p>Anything slang can elaborate: SystemVerilog and Verilog with packages, interfaces and modports, structs, generates, parameterized and recursive modules, instance arrays, and UVM 1.2 testbenches. You give it the same sources, file lists, include directories and defines you give your simulator, plus a top module. It is a viewer for RTL; gate-level netlists of more than 10 million cells are not a goal.</p>
+<h3>Do I need a simulator?</h3>
+<p>No. Everything, including the <a href="uvm.html">UVM testbench view</a>, comes from the sources. A simulator is only needed if you want to <a href="uvm.html#checking-against-a-simulation">check the testbench view against a real run</a>.</p>
+<h3>Does it modify my sources?</h3>
+<p>No. The viewer reads your files and writes its own: the build cache, and in the <a href="conventions.html#project-directory">project directory</a> <code>rtlv-layout.json</code> and <code>rtlv-conventions.toml</code> once you move blocks or add rules. <code>--project DIR</code> puts them elsewhere. "Open in editor" opens your editor; editing is yours.</p>
+<h3>How fast is it?</h3>
+<p>The design budgets are a cold build of a 300k-line design in under 90 s (modules build in parallel), a rebuild after a leaf change in under 5 s, opening a cached design in under 2 s, and 60 fps pan and zoom. These have not been measured on large real designs yet. For big designs, build the <a href="getting-started.html#the-faster-slang-helper-optional">slang helper</a>.</p>
+<h3>Why is the update held back after I save?</h3>
+<p>Your half-written edit would make instances, ports, nets, connections or a top module disappear, so the viewer keeps the last good view instead of blanking it. Finish the edit and save again, or press <strong>Show anyway</strong>. See <a href="live-editing.html#update-on-save">update on save</a>.</p>
+<h3>Can I use it on Windows or macOS?</h3>
+<p>On Windows, through WSL2 with WSLg (tested; see <a href="platforms.html#wsl-and-wslg">Platforms</a>). macOS and native Windows are untested.</p>
+<h3>Is there a file-open dialog?</h3>
+<p>Not yet. Designs are opened from the <a href="cli.html">command line</a>.</p>
+<h3>Where are my settings?</h3>
+<p>In <code>~/.config/rtlv/</code> (or <code>$XDG_CONFIG_HOME/rtlv/</code>): <code>session.json</code> (view state), <code>editor.toml</code> (<a href="live-editing.html#open-in-editor">open in editor</a>) and your user <code>rtlv-conventions.toml</code>.</p>
+
+<h2>Known limitations</h2>
+<ul>
+  <li>Expressions are not stored, so a one-operand assign such as <code>pc + 4</code> or <code>~a</code> can be drawn as a direct wire.</li>
+  <li>Tracing does not walk backward through the logic that feeds a signal.</li>
+  <li>Search only covers modules in views already loaded.</li>
+  <li>Performance on large real designs has not been measured.</li>
+  <li>The VS Code extension has only been run under Node with a stand-in for VS Code, not in VS Code itself.</li>
+  <li>The UVM dump does not work with Verilator 5.020 and stock UVM 1.2 (<a href="uvm.html#command-lines">details</a>).</li>
+  <li>In the UVM view, statement order inside one <code>build_phase</code> is ignored, and sequences, items and configuration objects are not drawn.</li>
+</ul>
+
+<h2>Not goals</h2>
+<p>Simulation and waveforms, editing RTL from the viewer, gate-level netlists beyond about 10 million cells, and expression-level dataflow.</p>
+
+<h2>Fonts and licences</h2>
+<p>rtl-visualize is licensed under either of <a href="{{repo}}/blob/main/LICENSE-MIT" rel="noopener">MIT</a> or <a href="{{repo}}/blob/main/LICENSE-APACHE" rel="noopener">Apache-2.0</a>, at your option. The app bundles the Lato and DejaVu Sans Mono fonts, which keep their own licences, included next to them in the <code>assets/</code> directories of the crates. ibex and CVA6, used for some clips on this site, are third-party projects under their own licences (Apache-2.0 and Solderpad); they are not part of this repository.</p>
